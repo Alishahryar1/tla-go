@@ -12,6 +12,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/packages"
@@ -21,6 +22,7 @@ import (
 
 // Package is a loaded Go package and its //tla: functions.
 type Package struct {
+	dir        string
 	fset       *token.FileSet
 	ssa        *ssa.Package
 	Models     []*ssa.Function
@@ -28,6 +30,11 @@ type Package struct {
 
 	shims map[string]*ssa.Package // by the path of the package they replace
 	calls map[token.Pos]generated // functions for single calls
+
+	graph    graph
+	followed map[string]*ssa.Package // other packages that are translated, by path
+	library  map[string]bool         // the files of those that are in the standard library
+	set      map[types.Object]string // variables that no Go code sets, and the directive that does
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -42,46 +49,100 @@ func (e *UnsupportedError) Error() string {
 
 // Load loads the package in dir and finds its models and invariants.
 func Load(dir string) (*Package, error) {
-	cfg := &packages.Config{Mode: packages.LoadSyntax, Dir: dir}
-	pkgs, err := packages.Load(cfg, ".")
+	p := &Package{dir: dir}
+	return p, p.load(nil)
+}
+
+// load loads the package from its directory, and the packages at paths, which
+// share its types.
+func (p *Package) load(paths []string) error {
+	cfg := &packages.Config{Mode: packages.LoadSyntax, Dir: p.dir}
+	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
 	if err != nil {
-		return nil, fmt.Errorf("loading %s: %w", dir, err)
+		return fmt.Errorf("loading %s: %w", p.dir, err)
 	}
-	if len(pkgs) != 1 {
-		return nil, fmt.Errorf("loading %s: found %d packages, want 1", dir, len(pkgs))
+	if len(pkgs) != 1+len(paths) {
+		return fmt.Errorf("loading %s: found %d packages, want %d", p.dir, len(pkgs), 1+len(paths))
 	}
+	main := slices.IndexFunc(pkgs, func(pkg *packages.Package) bool { return !slices.Contains(paths, pkg.PkgPath) })
+	pkgs[0], pkgs[main] = pkgs[main], pkgs[0]
 	var errs []error
-	for _, e := range pkgs[0].Errors {
-		errs = append(errs, e)
+	for _, pkg := range pkgs {
+		for _, e := range pkg.Errors {
+			errs = append(errs, e)
+		}
 	}
 	if len(errs) > 0 {
-		return nil, errors.Join(errs...)
+		return errors.Join(errs...)
 	}
 
 	// GlobalDebug keeps the source position of variable reads.
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.GlobalDebug|ssa.BareInits|ssa.InstantiateGenerics)
-	if ssaPkgs[0] == nil {
-		return nil, fmt.Errorf("loading %s: could not build SSA", dir)
+	if slices.Contains(ssaPkgs, nil) {
+		return fmt.Errorf("loading %s: could not build SSA", p.dir)
 	}
-	p := &Package{fset: prog.Fset, ssa: ssaPkgs[0]}
+	*p = Package{dir: p.dir, graph: p.graph, fset: prog.Fset, ssa: ssaPkgs[0],
+		followed: map[string]*ssa.Package{}, library: map[string]bool{}, set: map[types.Object]string{}}
 	imports := map[string]*types.Package{}
-	for path, imported := range pkgs[0].Imports {
-		imports[path] = imported.Types
+	for i, pkg := range pkgs {
+		for path, imported := range pkg.Imports {
+			imports[path] = imported.Types
+		}
+		for _, file := range pkg.Syntax {
+			p.addSet(file, pkg)
+		}
+		if i == 0 {
+			continue
+		}
+		p.followed[pkg.PkgPath] = ssaPkgs[i]
+		if p.graph.standard(pkg.PkgPath) {
+			for _, file := range pkg.CompiledGoFiles {
+				p.library[file] = true
+			}
+		}
 	}
-	if err := p.addShims(imports, newGenerator(pkgs[0])); err != nil {
-		return nil, err
+	if err := p.addShims(imports, newGenerator(pkgs)); err != nil {
+		return err
 	}
 	prog.Build()
 
 	for _, file := range pkgs[0].Syntax {
 		if err := p.addDirectives(file, pkgs[0].TypesInfo); err != nil {
-			return nil, err
+			return err
 		}
 	}
 	if len(p.Models) == 0 {
-		return nil, fmt.Errorf("%s has no //tla:model function", dir)
+		return fmt.Errorf("%s has no //tla:model function", p.dir)
 	}
-	return p, nil
+	return nil
+}
+
+// addSet finds the variables in file that the compiler or the linker sets.
+func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
+	for _, group := range file.Comments {
+		for _, c := range group.List {
+			words := strings.Fields(c.Text)
+			switch {
+			case words[0] == "//go:linkname" && len(words) > 1:
+				if v, ok := pkg.Types.Scope().Lookup(words[1]).(*types.Var); ok {
+					p.set[v] = words[0]
+				}
+			case words[0] == "//go:embed": // for the next variable
+				var next *ast.ValueSpec
+				ast.Inspect(file, func(n ast.Node) bool {
+					if v, ok := n.(*ast.ValueSpec); ok && next == nil && v.Pos() > c.Pos() {
+						next = v
+					}
+					return next == nil
+				})
+				if next != nil {
+					for _, name := range next.Names {
+						p.set[pkg.TypesInfo.Defs[name]] = words[0]
+					}
+				}
+			}
+		}
+	}
 }
 
 func (p *Package) addDirectives(file *ast.File, info *types.Info) error {

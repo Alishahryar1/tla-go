@@ -67,9 +67,8 @@ func (u *usage) implementers(t types.Type) []int {
 // funcValue returns the value of fn with the captured values.
 func (c *compiler) funcValue(fn *ssa.Function, captured []string, pos token.Pos) string {
 	fn = c.pkg.function(fn)
-	if len(fn.Blocks) == 0 {
-		c.unsupported(pos, "using %s, which is outside the package", fn)
-	}
+	c.needsBody(fn, pos, "using")
+	c.entered(fn, pos)
 	return tuple(append([]string{fmt.Sprint(c.uses.funcNumber(fn))}, captured...))
 }
 
@@ -139,13 +138,14 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 	common, pos := call.Common(), c.pos(call)
 	fn, why := c.pkg.callee(common)
 	if why != "" {
+		c.require(c.pkg.calls[common.Pos()].needs)
 		c.unsupported(pos, "%s", why)
 	}
 	if b, ok := common.Value.(*ssa.Builtin); ok {
 		c.unsupported(pos, "the builtin %s", b.Name())
 	}
-	if fn != nil && len(fn.Blocks) == 0 {
-		c.unsupported(pos, "calling %s, which is outside the package", fn)
+	if fn != nil {
+		c.needsBody(fn, pos, "calling")
 	}
 	if common.IsInvoke() && common.Method.Pkg() != nil && common.Method.Pkg().Path() == "context" && common.Method.Name() == "Deadline" {
 		c.unsupported(pos, "the Deadline of a context")
@@ -166,7 +166,12 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 // perform runs call in new frames, given what evaluate returned. The call is at
 // instruction i of b, or deferred at site.
 func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, call *ssa.CallCommon, callee string, args []string) string {
+	pos := c.pos(b.Instrs[i])
+	if site != nil {
+		pos = c.pos(site)
+	}
 	if fn, _ := c.pkg.callee(call); fn != nil {
+		c.entered(fn, pos)
 		return c.enter(r, fn, callee, args)
 	}
 	type target struct {
@@ -194,9 +199,8 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 	var out strings.Builder
 	fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
 	for k, t := range targets {
-		if len(t.fn.Blocks) == 0 {
-			c.unsupported(c.pos(b.Instrs[i]), "calling %s, which is outside the package", t.fn)
-		}
+		c.needsBody(t.fn, pos, "calling")
+		c.entered(t.fn, pos)
 		branch := r.clone()
 		if len(targets) > 1 {
 			branch.branches++
@@ -211,16 +215,16 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 }
 
 // describeCall names what call calls as the source would.
-func describeCall(call *ssa.CallCommon) string {
+func (p *Package) describeCall(call *ssa.CallCommon) string {
 	switch {
 	case call.IsInvoke():
-		return describeValue(call.Value) + "." + call.Method.Name()
+		return p.describeValue(call.Value) + "." + call.Method.Name()
 	case call.StaticCallee() == nil:
-		return describeValue(call.Value)
+		return p.describeValue(call.Value)
 	}
 	fn := call.StaticCallee()
 	if fn.Signature.Recv() != nil && len(call.Args) > 0 {
-		return describeValue(call.Args[0]) + "." + fn.Name()
+		return p.describeValue(call.Args[0]) + "." + fn.Name()
 	}
-	return fn.Name()
+	return p.qualified(fn.Pkg, fn.Name())
 }

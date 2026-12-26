@@ -127,8 +127,13 @@ package could not be checked.
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
 
-Calls to other packages are not supported either. Unsupported code is allowed only
-where it initializes variables that cannot affect the model.
+Calls to other packages are followed into their source: other packages of your
+module, its dependencies, and packages of the standard library such as
+`container/list`, `slices` and `io`. Packages of the standard library that use
+`unsafe` or `reflect`, such as `time`, `os` and `strings`, are not supported.
+
+Unsupported code is allowed only where it initializes variables that cannot
+affect the model.
 
 ## Good to know
 

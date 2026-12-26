@@ -6,6 +6,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,17 +23,30 @@ import (
 const userTypes = "user"
 
 // generated is the function for a call, or why there is none.
-type generated struct{ name, why string }
+// If that is because of a package that is not followed, needs is its path.
+type generated struct{ name, why, needs string }
 
 type generator struct {
-	pkg   *packages.Package
-	types *types.Package // has an alias for each type that the source needs
+	pkgs  []*packages.Package
+	pkg   *packages.Package // of the current call
+	needs string            // for the current call
+	types *types.Package    // has an alias for each type that the source needs
 	calls map[token.Pos]generated
 	src   strings.Builder
 }
 
-func newGenerator(pkg *packages.Package) *generator {
-	g := &generator{pkg: pkg, types: types.NewPackage(userTypes, userTypes), calls: map[token.Pos]generated{}}
+func newGenerator(pkgs []*packages.Package) *generator {
+	g := &generator{pkgs: pkgs, types: types.NewPackage(userTypes, userTypes), calls: map[token.Pos]generated{}}
+	for _, pkg := range pkgs {
+		g.pkg = pkg
+		g.addCalls()
+	}
+	g.types.MarkComplete()
+	return g
+}
+
+func (g *generator) addCalls() {
+	pkg := g.pkg
 	for _, file := range pkg.Syntax {
 		for _, decl := range file.Decls {
 			generic := false
@@ -48,8 +62,6 @@ func newGenerator(pkg *packages.Package) *generator {
 			})
 		}
 	}
-	g.types.MarkComplete()
-	return g
 }
 
 // source returns the generated file.
@@ -67,6 +79,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 		return
 	}
 	name, why := fmt.Sprintf("call%d", len(g.calls)+1), ""
+	g.needs = ""
 	switch fn.FullName() {
 	case "errors.As":
 		why = g.as(name, call, generic)
@@ -82,7 +95,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 	if why != "" {
 		why = fn.FullName() + " with " + why
 	}
-	g.calls[call.Lparen] = generated{name, why}
+	g.calls[call.Lparen] = generated{name, why, g.needs}
 }
 
 // alias returns a name for t in the generated file.
@@ -229,18 +242,21 @@ func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string,
 }
 
 // known reports whether formatting a value of type t only runs its method name,
-// and that is not a method of another package.
+// and that is a method of a followed package.
 func (g *generator) known(t types.Type, name string) bool {
 	method, _, _ := types.LookupFieldOrMethod(t, false, g.pkg.Types, name)
-	if method.Pkg() != nil && method.Pkg() != g.pkg.Types {
+	if pkg := method.Pkg(); pkg != nil && !slices.ContainsFunc(g.pkgs, func(p *packages.Package) bool { return p.Types == pkg }) {
+		g.needs = pkg.Path()
 		return false
 	}
 	// A type with a Format method, which an error may hold, formats itself.
 	formatter := g.pkg.Imports["fmt"].Types.Scope().Lookup("Formatter").Type().Underlying().(*types.Interface)
-	for _, obj := range g.pkg.TypesInfo.Defs {
-		if tn, ok := obj.(*types.TypeName); ok && !types.IsInterface(tn.Type()) &&
-			(types.Implements(tn.Type(), formatter) || types.Implements(types.NewPointer(tn.Type()), formatter)) {
-			return false
+	for _, pkg := range g.pkgs {
+		for _, obj := range pkg.TypesInfo.Defs {
+			if tn, ok := obj.(*types.TypeName); ok && !types.IsInterface(tn.Type()) &&
+				(types.Implements(tn.Type(), formatter) || types.Implements(types.NewPointer(tn.Type()), formatter)) {
+				return false
+			}
 		}
 	}
 	return true

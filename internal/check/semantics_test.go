@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -16,9 +18,23 @@ import (
 // writePackage writes src as a package in a module of its own.
 func writePackage(t *testing.T, src string) string {
 	t.Helper()
+	return writeModule(t, src, nil)
+}
+
+// writeModule writes the package p and others, given by their directory in p.
+func writeModule(t *testing.T, src string, others map[string]string) string {
+	t.Helper()
+	files := map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": src}
+	for name, text := range others {
+		files[name+"/"+path.Base(name)+".go"] = text
+	}
 	dir := t.TempDir()
-	for name, text := range map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": src} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+	for name, text := range files {
+		file := filepath.Join(dir, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(text), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,7 +133,12 @@ func TestSameResultsAsGo(t *testing.T) {
 // and in the model.
 func sameAsGo(t *testing.T, programs string, names []string) {
 	t.Helper()
-	imports, want := runInGo(t, programs, names)
+	moduleSameAsGo(t, programs, names, nil)
+}
+
+func moduleSameAsGo(t *testing.T, programs string, names []string, others map[string]string) {
+	t.Helper()
+	imports, want := runInGo(t, programs, names, others)
 	for i, name := range names {
 		t.Run(name, func(t *testing.T) {
 			shard.Parallel(t)
@@ -132,7 +153,7 @@ func sameAsGo() bool { return !done || result == ` + want[i] + ` }
 //tla:invariant
 func notDone() bool { return !done }
 `
-			v := checkOne(t, writePackage(t, src)).Violation
+			v := checkOne(t, writeModule(t, src, others)).Violation
 			if v == nil {
 				t.Fatal("the model never finished")
 			}
@@ -145,10 +166,14 @@ func notDone() bool { return !done }
 
 // runInGo returns what the named functions of programs return in Go, and the
 // imports that programs needs.
-func runInGo(t *testing.T, programs string, names []string) (imports string, results []string) {
+func runInGo(t *testing.T, programs string, names []string, others map[string]string) (imports string, results []string) {
 	t.Helper()
-	for _, pkg := range []string{"context", "errors", "fmt", "strings", "sync", "sync/atomic", "time"} {
-		if strings.Contains(programs, pkg[strings.LastIndex(pkg, "/")+1:]+".") {
+	pkgs := []string{"container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "slices", "strings", "sync", "sync/atomic", "time"}
+	for name := range others {
+		pkgs = append(pkgs, "p/"+name)
+	}
+	for _, pkg := range pkgs {
+		if regexp.MustCompile(`\b` + path.Base(pkg) + `\.[A-Z]`).MatchString(programs) {
 			imports += fmt.Sprintf("import %q\n\n", pkg)
 		}
 	}
@@ -156,7 +181,7 @@ func runInGo(t *testing.T, programs string, names []string) (imports string, res
 	for _, n := range names {
 		fmt.Fprintf(&calls, "\tprintln(%s())\n", n)
 	}
-	dir := writePackage(t, "package main\n\n"+imports+"var hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
+	dir := writeModule(t, "package main\n\n"+imports+"var hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n", others)
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -293,14 +318,14 @@ func TestUnsupported(t *testing.T) {
 		{"padded number", "", `_ = fmt.Sprintf("%02d", x)`, "fmt.Sprintf with %0 in the format"},
 		{"slice in a text", "", `_ = fmt.Sprintf("%v", []int{1})`, "fmt.Sprintf with %v for a value of type []int"},
 		{"deferred text", "", `defer fmt.Sprintf("%d", x)`, "fmt.Sprintf in a go or defer statement"},
-		{"other function of fmt", "", `_ = fmt.Sprint(x)`, "fmt.Sprint, which is outside"},
-		{"errors.As as a value", "", `f := errors.As; f(nil, nil)`, "errors.As, which is outside"},
+		{"other function of fmt", "", `_ = fmt.Sprint(x)`, "calling fmt.Sprint, which has no model"},
+		{"errors.As as a value", "", `f := errors.As; f(nil, nil)`, "calling errors.As, which has no model"},
 		{"target that is not an error", "", `errors.As(errors.New("a"), &x)`, "errors.As with a target of type *int"},
 		{"target of unknown type", "var target any", `errors.As(errors.New("a"), target)`, "errors.As with a target of type any"},
 		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
-		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "context.Cause, which is outside"},
+		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "calling context.Cause, which has no model"},
 		{"function of another package as a value", "var f = runtime.Gosched", "f()", "using runtime.Gosched"},
-		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "outside the package"},
+		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "which has no model"},
 		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
 		{"map of floats", "var m map[float64]int", "m[0] = 1", "values of type float64"},
@@ -317,8 +342,8 @@ func TestUnsupported(t *testing.T) {
 		{"defer in a loop in an invariant", "func f() bool { for range 2 { defer func() { x = 9 }() }; return true }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "defer in an invariant"},
 		{"goto into a loop in an invariant", "func f() bool {\nn := x\nif n == 0 { goto b }\na: n++\nb: n += 2\nif n < 10 { goto a }\nreturn n > 0 }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "a goto into a loop in an invariant"},
 		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
-		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
-		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
+		{"other package", `func now() { runtime.Gosched() }`, "now()", "which has no model"},
+		{"TryLock", "", "if mu.TryLock() { x = 1 }", "which has no model"},
 		{"bits of an atomic", "var n atomic.Int32", "n.Or(1)", "Int32).Or"},
 		{"comparing an atomic.Value", "var v atomic.Value", "v.CompareAndSwap(1, 2)", "Value).CompareAndSwap"},
 		{"copied atomic", "var n atomic.Int32", "m := n; m.Load()", "copying a sync/atomic.Int32"},
@@ -339,10 +364,10 @@ func TestUnsupported(t *testing.T) {
 		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
 		{"channel of floats", "var c chan float64", "<-c", "values of type float64"},
 		{"channel used in an invariant", "var c chan bool\n//tla:invariant\nfunc inv() bool { return <-c }", "x = 1", "an invariant that does more"},
-		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "outside the package"},
+		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "which has no model"},
 		{"deferred WaitGroup.Go", "var wg sync.WaitGroup", "defer wg.Go(func() {})", "deferring WaitGroup.Go"},
 
-		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
+		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "which has no model"},
 
 		{"address given away in init", "var y = keep(&x)\nvar kept = map[float64]*int{}\nfunc keep(p *int) int { kept[1.5] = p; return 1 }", "x = 2", "float64"},
 		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
