@@ -138,7 +138,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* leaves it out of what makes two states different.\n")
 	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
-	b.WriteString(intOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator())
+	b.WriteString(intOperators + durationOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator())
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s
@@ -153,7 +153,14 @@ Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 		writeStep(&b, s)
 	}
 
-	b.WriteString("Finished ==\n  /\\ \\A g \\in Goroutines : ~Running(g)\n  /\\ UNCHANGED vars\n\n")
+	var idle []string
+	for _, s := range steps {
+		if s.Idle {
+			idle = append(idle, fmt.Sprintf("%q", s.pc))
+		}
+	}
+	fmt.Fprintf(&b, "Finished ==\n  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n  /\\ UNCHANGED vars\n\n",
+		strings.Join(idle, ", "))
 	b.WriteString("Next ==\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
 	if len(steps) == 0 {
 		b.WriteString("       /\\ FALSE\n")

@@ -195,6 +195,9 @@ func explain(spec *translate.Spec, trace []tlc.State) *Violation {
 	for i, stack := range stacks(last) {
 		if frames := stack.([]any); len(frames) > 0 {
 			p := frame(frames[len(frames)-1])
+			if p.Idle {
+				continue
+			}
 			v.Pending = append(v.Pending, step(i+1, p, position(i+1, stack), p.Text, last))
 		}
 	}

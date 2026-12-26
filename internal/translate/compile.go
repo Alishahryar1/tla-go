@@ -87,6 +87,8 @@ type Point struct {
 	Pos  token.Position // not valid for code without source of its own
 	Text string         // what the goroutine does next; empty for local code
 
+	Idle bool // a timer that has not fired: a goroutine that is not one in Go
+
 	cases []string                        // of a select
 	key   func(mem []any, key any) string // shows a key of the map in a loop
 }
@@ -323,6 +325,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		return "", false
 	case *ssa.BinOp:
 		x, y := arg(in.X), arg(in.Y)
+		c.noTime(in.X.Type(), pos)
 		var check string
 		if types.IsInterface(in.X.Type()) {
 			check = c.compareCheck(r, b, i, x, y)
@@ -332,17 +335,25 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		switch {
 		case in.Op == token.NOT:
 			return set(in, "~"+arg(in.X))
+		case in.Op == token.SUB && isDuration(in.Type()):
+			return set(in, "NegDuration("+arg(in.X)+")")
 		case in.Op == token.SUB && isInt(in.X.Type()):
 			return set(in, wrap(in.Type(), "(0 - "+arg(in.X)+")"))
 		}
 		c.unsupported(pos, "the unary %s operator on %s", in.Op, in.X.Type())
 	case *ssa.Convert:
-		if !isInt(in.X.Type()) || !isInt(in.Type()) {
+		if !isNumber(in.X.Type()) || !isNumber(in.Type()) {
 			c.unsupported(pos, "converting %s to %s", in.X.Type(), in.Type())
 		}
-		return set(in, wrap(in.Type(), arg(in.X)))
+		return set(in, convert(arg(in.X), in.X.Type(), in.Type()))
 	case *ssa.ChangeType:
 		c.checkType(in.Type(), pos)
+		if isNumber(in.Type()) {
+			return set(in, convert(arg(in.X), in.X.Type(), in.Type()))
+		}
+		if isPointer(in.Type()) && isDuration(elem(in.Type())) != isDuration(elem(in.X.Type())) {
+			c.unsupported(pos, "converting %s to %s", in.X.Type(), in.Type())
+		}
 		return set(in, arg(in.X))
 	case *ssa.Extract:
 		return set(in, fmt.Sprintf("%s[%d]", arg(in.Tuple), in.Index+1))
@@ -416,8 +427,13 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if n, ok := c.length(r, in); ok {
 			return set(in, n)
 		}
-		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && fn.Name() == "itoa" {
-			return set(in, "ToString("+arg(in.Call.Args[0])+")")
+		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && len(fn.Blocks) == 0 {
+			if fn.Name() == "itoa" {
+				return set(in, "ToString("+arg(in.Call.Args[0])+")")
+			}
+			if text, ok := c.timerCall(r, in, fn.Name()); ok {
+				return text, false
+			}
 		}
 		callee, args := c.evaluate(r, in)
 		r.top().block, r.top().index = b, i
@@ -507,6 +523,9 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 	case Write:
 		val := instr.(*ssa.Store).Val
 		c.checkCopy(val, pos)
+		if !private(addr) && !r.fresh[a] {
+			c.onlyInSteps(r, pos)
+		}
 		if hidden {
 			return text + r.setMem(store(r.mem, a, val.Type(), c.operand(r, val, pos))), false
 		}
@@ -623,6 +642,15 @@ func (c *compiler) follow(r *run, b *ssa.BasicBlock, succ int) string {
 			c.unsupported(c.pos(to.Instrs[start]), "a goto into a loop in %s", r.mode)
 		}
 	} else if f.visited[to] || r.branches > maxBranches {
+		at := start
+		for ; ; at++ { // to the first instruction that does something
+			if _, ok := to.Instrs[at].(*ssa.DebugRef); !ok {
+				break
+			}
+		}
+		if op, _ := sharedOp(to.Instrs[at]); op == Atomic && r.atomic == 0 {
+			return c.stop(r, shared, to, at, nil) // the step would end there in any case
+		}
 		return c.stop(r, local, to, start, nil)
 	}
 	f.visited[to] = true
@@ -956,7 +984,8 @@ func (c *compiler) point(key pointKey) *point {
 			p.Text = "write the target of errors.As"
 		}
 		if p.Op == Atomic || p.Op == OnceBegin || p.Op == OnceEnd {
-			p.Text = shimText[instr.(*ssa.Call).Call.StaticCallee().Name()]
+			name := instr.(*ssa.Call).Call.StaticCallee().Name()
+			p.Text, p.Idle = shimText[name], name == "atomicFire"
 		}
 	}
 	if at := c.pos(instr); c.pkg.inLibrary(at) {
@@ -1134,6 +1163,10 @@ func (c *compiler) step(p *point) step {
 			c.communicate(&s, r, b, i)
 			return s
 		case Atomic:
+			if p.Idle {
+				call := &instr.(*ssa.Call).Call
+				s.guard = fires(call.StaticCallee(), c.operand(r, call.Args[0], pos))
+			}
 			s.next = c.runAtomic(r, b, i)
 			return s
 		case Append, Copy, Clear:

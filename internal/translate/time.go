@@ -1,0 +1,174 @@
+package translate
+
+import (
+	"fmt"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"go/version"
+
+	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/ssa"
+)
+
+// A time.Duration of more than two seconds has more nanoseconds than TLC's
+// integers can hold. So a duration is <<seconds, nanoseconds>>, where the
+// nanoseconds are from 0 to 999999999. If the seconds do not fit, after 68
+// years, TLC stops with an error.
+const durationOperators = `Duration(n) == <<n \div 1000000000, n % 1000000000>>
+Nanoseconds(d) == d[1] * 1000000000 + d[2]
+Longer(x, y) == IF x[1] = y[1] THEN x[2] > y[2] ELSE x[1] > y[1]
+AddDuration(x, y) ==
+  LET n == x[2] + y[2] IN
+  IF n < 1000000000 THEN <<x[1] + y[1], n>> ELSE <<x[1] + y[1] + 1, n - 1000000000>>
+NegDuration(d) == IF d[2] = 0 THEN <<-d[1], 0>> ELSE <<-d[1] - 1, 1000000000 - d[2]>>
+RECURSIVE Times(_, _)
+Times(d, n) ==
+  IF n < 0 THEN Times(NegDuration(d), -n)
+  ELSE IF n = 0 THEN <<0, 0>>
+  ELSE LET half == Times(d, n \div 2)
+           twice == AddDuration(half, half)
+       IN IF n % 2 = 0 THEN twice ELSE AddDuration(twice, d)
+\* One of the two is short, unless the result is out of range.
+MulDuration(x, y) == IF x[1] \in -2..1 THEN Times(y, Nanoseconds(x)) ELSE Times(x, Nanoseconds(y))
+`
+
+const second = 1_000_000_000
+
+func isTime(t types.Type, name string) bool {
+	n, ok := types.Unalias(t).(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == name
+}
+
+func isDuration(t types.Type) bool { return isTime(t, "Duration") }
+
+// durationLiteral returns the duration k, if its seconds are in range.
+func durationLiteral(k *ssa.Const) (string, bool) {
+	n, exact := constant.Int64Val(constant.ToInt(k.Value))
+	secs, nanos := n/second, n%second
+	if nanos < 0 {
+		secs, nanos = secs-1, nanos+second
+	}
+	return fmt.Sprintf("<<%d, %d>>", secs, nanos), exact && secs <= maxTLCInt && secs >= -maxTLCInt
+}
+
+// nearestDuration returns k, an argument for a replacement, or if it is a
+// duration out of range, the nearest one in it. Only the sign matters there.
+func nearestDuration(k *ssa.Const) *ssa.Const {
+	if !isDuration(k.Type()) {
+		return k
+	}
+	limit := constant.MakeInt64(maxTLCInt * second)
+	if constant.Compare(k.Value, token.GTR, limit) {
+		return ssa.NewConst(limit, k.Type())
+	}
+	if least := constant.UnaryOp(token.SUB, limit, 0); constant.Compare(k.Value, token.LSS, least) {
+		return ssa.NewConst(least, k.Type())
+	}
+	return k
+}
+
+// durationOp translates an operator on durations.
+func durationOp(op token.Token, x, y string) (string, bool) {
+	text, ok := map[token.Token]string{
+		token.EQL: "(%s = %s)", token.NEQ: "(%s # %s)",
+		token.GTR: "Longer(%s, %s)", token.LEQ: "~Longer(%s, %s)",
+		token.LSS: "Longer(%[2]s, %[1]s)", token.GEQ: "~Longer(%[2]s, %[1]s)",
+		token.ADD: "AddDuration(%s, %s)", token.SUB: "AddDuration(%s, NegDuration(%s))",
+		token.MUL: "MulDuration(%s, %s)",
+	}[op]
+	return fmt.Sprintf(text, x, y), ok
+}
+
+// convert translates the conversion of x between types of integers.
+func convert(x string, from, to types.Type) string {
+	switch {
+	case isDuration(from) && isDuration(to):
+		return x
+	case isDuration(to):
+		return "Duration(" + x + ")"
+	}
+	return wrap(to, toInt(x, from))
+}
+
+// toInt returns x, of type t, as an integer of TLA+.
+func toInt(x string, t types.Type) string {
+	if isDuration(t) {
+		return "Nanoseconds(" + x + ")"
+	}
+	return x
+}
+
+// count returns the value of v, a number of elements or an index.
+func (c *compiler) count(r *run, v ssa.Value, pos token.Pos) string {
+	return toInt(c.operand(r, v, pos), v.Type())
+}
+
+// hasTime reports whether values of type t have a time.Time in them. The clock
+// is not modeled, so nothing is known about those.
+func hasTime(t types.Type) bool {
+	if isTime(t, "Time") {
+		return true
+	}
+	if st, ok := structOf(t); ok {
+		for f := range st.Fields() {
+			if hasTime(f.Type()) {
+				return true
+			}
+		}
+	}
+	a, ok := arrayOf(t)
+	return ok && hasTime(a.Elem())
+}
+
+func (c *compiler) noTime(t types.Type, pos token.Pos) {
+	if hasTime(t) {
+		c.unsupported(pos, "comparing values of type %s", t)
+	}
+}
+
+// hasOldTimers reports whether timers behave as before Go 1.23 in programs of
+// module m. Go decides that by the version in its go.mod.
+func hasOldTimers(m *packages.Module) bool {
+	return m != nil && (m.GoVersion == "" || version.Compare("go"+m.GoVersion, "go1.23") < 0)
+}
+
+// timerCall translates a call of one of the functions that the replacement of
+// package time leaves to the translator.
+func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
+	var arg string
+	if len(in.Call.Args) > 0 {
+		arg = c.operand(r, in.Call.Args[0], c.pos(in))
+	}
+	set := func(expr string) string { return c.bind(r, r.top(), in, expr) }
+	buffer := func(val string) string {
+		return r.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<%s>>]", r.mem, arg, val))
+	}
+	switch name {
+	case "timerOf", "tickerOf", "asTimer", "asTicker":
+		return set(arg), true
+	case "keepsValues":
+		return set(map[bool]string{true: "TRUE", false: "FALSE"}[c.pkg.oldTimers]), true
+	case "fill":
+		return buffer(zeroValue(chanElem(in.Call.Args[0]))), true
+	case "drain":
+		full := set(fmt.Sprintf("Len(%s[%s].buf) > 0", r.mem, arg))
+		return full + buffer(""), true
+	}
+	return "", false
+}
+
+// fires returns when the timer at address t can fire.
+func fires(fn *ssa.Function, t string) string {
+	st := elem(fn.Params[0].Type()).Underlying().(*types.Struct)
+	field := func(name string) string {
+		for i := range st.NumFields() {
+			if st.Field(i).Name() == name {
+				return fmt.Sprintf("mem[%s + %d]", t, offset(st, i))
+			}
+		}
+		panic("translate: a timer has no field " + name)
+	}
+	state := field("state")
+	return fmt.Sprintf("(%s = 1 \\/ (%s = 2 /\\ Len(mem[%s].buf) = 0))", state, state, field("c"))
+}

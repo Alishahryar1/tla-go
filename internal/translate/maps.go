@@ -193,6 +193,7 @@ func (c *compiler) endLoops(r *run, b *ssa.BasicBlock, i int) string {
 // hashCheck returns text that crashes if key, of type t, has no hash, which
 // depends on what the interfaces in it hold.
 func (c *compiler) hashCheck(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, t types.Type, key string) string {
+	c.noTime(t, c.pos(b.Instrs[i]))
 	conds := c.uses.unhashable(t, key)
 	if len(conds) == 0 {
 		return ""

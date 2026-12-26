@@ -20,7 +20,10 @@ func isBool(t types.Type) bool {
 	return ok && b.Info()&types.IsBoolean != 0
 }
 
-func isInt(t types.Type) bool {
+// isInt reports whether values of type t are integers in models too.
+func isInt(t types.Type) bool { return isNumber(t) && !isDuration(t) }
+
+func isNumber(t types.Type) bool {
 	b, ok := t.Underlying().(*types.Basic)
 	return ok && b.Info()&types.IsInteger != 0
 }
@@ -68,6 +71,13 @@ func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 	}
 	if isString(k.Type()) {
 		return quote(constant.StringVal(k.Value))
+	}
+	if isDuration(k.Type()) {
+		d, ok := durationLiteral(k)
+		if !ok {
+			c.unsupported(pos, "the constant %s: durations are limited to 68 years", k.Value)
+		}
+		return d
 	}
 	n, exact := constant.Int64Val(constant.ToInt(k.Value))
 	if !exact || n > maxTLCInt || n < -maxTLCInt {
@@ -150,10 +160,15 @@ func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	if isSlice(t) { // one of them is nil
 		x, y = x+"[1]", y+"[1]"
 	}
+	if isDuration(t) {
+		if text, ok := durationOp(in.Op, x, y); ok {
+			return text
+		}
+	}
 	if isString(t) && in.Op == token.ADD {
 		return fmt.Sprintf("(%s \\o %s)", x, y)
 	}
-	if !isInt(t) && in.Op != token.EQL && in.Op != token.NEQ {
+	if !isNumber(t) && in.Op != token.EQL && in.Op != token.NEQ {
 		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
 	}
 	if op, ok := comparison[in.Op]; ok {

@@ -86,7 +86,7 @@ func hasPointers(t types.Type) bool {
 	if a, ok := arrayOf(t); ok {
 		return a.Len() > 0 && hasPointers(a.Elem())
 	}
-	return !isInt(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t) && !isOnce(t)
+	return !isNumber(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t) && !isOnce(t)
 }
 
 // indexed returns the element type and the TLA+ address of the first element
@@ -113,7 +113,7 @@ func (c *compiler) boundsCheck(r *run, b *ssa.BasicBlock, i int, index ssa.Value
 }
 
 func (c *compiler) indexAddr(r *run, b *ssa.BasicBlock, i int, in *ssa.IndexAddr) string {
-	x, n := c.operand(r, in.X, c.pos(in)), c.operand(r, in.Index, c.pos(in))
+	x, n := c.operand(r, in.X, c.pos(in)), c.count(r, in.Index, c.pos(in))
 	var check string
 	if isPointer(in.X.Type()) {
 		check = c.nilCheck(r, b, i, nil, in.X, x)
@@ -132,7 +132,7 @@ func (c *compiler) index(r *run, b *ssa.BasicBlock, i int, in *ssa.Index) string
 		c.unsupported(c.pos(in), "the [] operator on %s", in.X.Type())
 	}
 	c.checkType(in.Type(), c.pos(in))
-	x, n := c.operand(r, in.X, c.pos(in)), c.operand(r, in.Index, c.pos(in))
+	x, n := c.operand(r, in.X, c.pos(in)), c.count(r, in.Index, c.pos(in))
 	text, first := r.let("first", fmt.Sprintf("1 + %s * %d", n, size(a.Elem())))
 	return c.boundsCheck(r, b, i, in.Index, n, fmt.Sprint(a.Len())) + text +
 		c.bind(r, r.top(), in, load(x, first, in.Type()))
@@ -160,7 +160,7 @@ func (c *compiler) slice(r *run, b *ssa.BasicBlock, i int, in *ssa.Slice) string
 		text *string
 	}{{in.Low, &low}, {in.High, &high}, {in.Max, &limit}} {
 		if v.val != nil {
-			*v.text = c.operand(r, v.val, c.pos(in))
+			*v.text = c.count(r, v.val, c.pos(in))
 			bounds = append(bounds, *v.text)
 		}
 	}
@@ -183,7 +183,7 @@ func (c *compiler) slice(r *run, b *ssa.BasicBlock, i int, in *ssa.Slice) string
 }
 
 func (c *compiler) makeSlice(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeSlice) string {
-	n, capacity := c.operand(r, in.Len, c.pos(in)), c.operand(r, in.Cap, c.pos(in))
+	n, capacity := c.count(r, in.Len, c.pos(in)), c.count(r, in.Cap, c.pos(in))
 	check := c.must(r, b, i, "0 <= "+n, "makeslice: len out of range")
 	if in.Len != in.Cap {
 		check += c.must(r, b, i, n+" <= "+capacity, "makeslice: cap out of range")

@@ -218,7 +218,7 @@ func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, ver
 // panic in the method of an argument ends the program.
 func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string, ok bool) {
 	if verb == 'd' {
-		return g.alias(t), "itoa(int(" + v + "))", isInt(t)
+		return g.alias(t), "itoa(int(" + v + "))", isNumber(t)
 	}
 	if verb == 't' {
 		return g.alias(t), v, isBool(t)
@@ -233,7 +233,7 @@ func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string,
 		return "interface{ String() string }", v + ".String()", g.known(t, "String")
 	}
 	switch {
-	case verb == 'v' && isInt(t):
+	case verb == 'v' && isNumber(t):
 		return g.alias(t), "itoa(int(" + v + "))", true
 	case verb == 'v' && isBool(t):
 		return g.alias(t), v, true

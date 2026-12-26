@@ -91,7 +91,7 @@ type outside struct{}
 
 // isolated are the functions of replaced packages that affect nothing but their
 // arguments and result, and may run functions among their arguments.
-var isolated = []string{"New", "OnceFunc", "do"}
+var isolated = []string{"New", "OnceFunc", "Once_Do"}
 
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 	prog := c.pkg.ssa.Prog
