@@ -83,7 +83,7 @@ func hasPointers(t types.Type) bool {
 	if a, ok := arrayOf(t); ok {
 		return a.Len() > 0 && hasPointers(a.Elem())
 	}
-	return !isInt(t) && !isBool(t) && !isMutex(t)
+	return !isInt(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t)
 }
 
 // indexed returns the element type and the TLA+ address of the first element

@@ -192,8 +192,9 @@ func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
 		if len(s.accesses) > 0 {
 			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> {%s}", s.pc, strings.Join(s.accesses, ", ")))
 		}
-		if s.Op == Unlock {
-			unlocks = append(unlocks, fmt.Sprintf("(f.pc = %q => mem[%s])", s.pc, s.addr))
+		switch s.Op {
+		case Unlock, WriteUnlock, ReadUnlock:
+			unlocks = append(unlocks, fmt.Sprintf("(f.pc = %q => %s)", s.pc, s.guard))
 		}
 	}
 	access := "{}"

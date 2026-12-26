@@ -46,6 +46,7 @@ func isFunc(t types.Type) bool {
 }
 
 func isMutex(t types.Type) bool     { return isSync(t, "Mutex") }
+func isRWMutex(t types.Type) bool   { return isSync(t, "RWMutex") }
 func isWaitGroup(t types.Type) bool { return isSync(t, "WaitGroup") }
 
 func isSync(t types.Type, name string) bool {
