@@ -72,7 +72,9 @@ func Run(ctx context.Context, jar, dir, module string, workers int) (*Result, er
 	defer os.RemoveAll(meta)
 	trace := filepath.Join(meta, "trace.json")
 
-	cmd := exec.CommandContext(ctx, "java", "-XX:+UseParallelGC", "-Djava.io.tmpdir="+meta, "-cp", jar, "tlc2.TLC",
+	// Loops in invariants are recursive. This stack is enough for about 1000
+	// iterations, and an endless loop still fails within seconds.
+	cmd := exec.CommandContext(ctx, "java", "-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir="+meta, "-cp", jar, "tlc2.TLC",
 		"-workers", strconv.Itoa(workers), "-metadir", meta, "-noGenerateSpecTE",
 		"-dumpTrace", "json", trace, "-config", module+".cfg", module+".tla")
 	cmd.Dir = dir

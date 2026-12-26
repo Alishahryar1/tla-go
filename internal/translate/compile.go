@@ -142,7 +142,8 @@ type frame struct {
 	env     map[ssa.Value]string
 	defers  string // the pending deferred calls, last one last; empty if fn has none
 	visited map[*ssa.BasicBlock]bool
-	block   *ssa.BasicBlock // the call being made, for all but the top frame
+	loops   map[*ssa.BasicBlock]string // the operators of the loops being translated
+	block   *ssa.BasicBlock            // the call being made, for all but the top frame
 	index   int
 }
 
@@ -175,7 +176,7 @@ func newRun(m mode, base, mem string) *run {
 func (r *run) top() *frame { return r.frames[len(r.frames)-1] }
 
 func (r *run) push(fn *ssa.Function) *frame {
-	f := &frame{fn: fn, env: map[ssa.Value]string{}, visited: map[*ssa.BasicBlock]bool{}}
+	f := &frame{fn: fn, env: map[ssa.Value]string{}, visited: map[*ssa.BasicBlock]bool{}, loops: map[*ssa.BasicBlock]string{}}
 	if len(deferSites(fn)) > 0 {
 		f.defers = "<<>>"
 	}
@@ -189,19 +190,25 @@ func (r *run) clone() *run {
 	n.frames = nil
 	for _, f := range r.frames {
 		g := *f
-		g.env, g.visited = maps.Clone(f.env), maps.Clone(f.visited)
+		g.env, g.visited, g.loops = maps.Clone(f.env), maps.Clone(f.visited), maps.Clone(f.loops)
 		n.frames = append(n.frames, &g)
 	}
 	return &n
 }
 
-// let returns TLA+ text that defines a name for expr, and the name.
-func (r *run) let(base, expr string) (text, name string) {
-	name = base
+// newName returns base, or base with a number if it is taken.
+func (r *run) newName(base string) string {
+	name := base
 	for i := 2; r.defined[name]; i++ {
 		name = fmt.Sprintf("%s_%d", base, i)
 	}
 	r.defined[name] = true
+	return name
+}
+
+// let returns TLA+ text that defines a name for expr, and the name.
+func (r *run) let(base, expr string) (text, name string) {
+	name = r.newName(base)
 	return fmt.Sprintf("LET %s == %s IN\n", name, expr), name
 }
 
@@ -543,18 +550,49 @@ func (c *compiler) jump(r *run, b *ssa.BasicBlock, succ int) string {
 		c.checkType(phi.Type(), phi.Pos())
 		vals[i] = c.operand(r, phi.Edges[pred], phi.Pos())
 	}
+	if r.mode != stepping && slices.ContainsFunc(to.Preds, to.Dominates) {
+		return c.loop(r, to, vals)
+	}
 	for i, v := range vals {
 		f.env[to.Instrs[i].(*ssa.Phi)] = v
 	}
 	if r.mode != stepping {
 		if f.visited[to] {
-			c.unsupported(c.pos(to.Instrs[start]), "a loop in %s", r.mode)
+			c.unsupported(c.pos(to.Instrs[start]), "a goto into a loop in %s", r.mode)
 		}
 	} else if f.visited[to] || r.branches > maxBranches {
 		return c.stop(r, local, to, start, nil)
 	}
 	f.visited[to] = true
 	return c.walk(r, to, start)
+}
+
+// loop translates a jump to the start of a loop, where a step cannot be split.
+// The loop is a recursive operator of all that can differ between iterations:
+// the phis, with values vals, and memory. What follows the loop is part of it.
+func (c *compiler) loop(r *run, to *ssa.BasicBlock, vals []string) string {
+	f := r.top()
+	args := append(slices.DeleteFunc(slices.Clone(vals), func(v string) bool { return v == "" }), r.mem)
+	call := func() string { return fmt.Sprintf("%s(%s)", f.loops[to], strings.Join(args, ", ")) }
+	if f.loops[to] != "" { // the next iteration
+		return call()
+	}
+	f.loops[to], f.visited[to] = r.newName("loop"), true
+	first := call()
+	var params []string
+	for i, v := range vals {
+		if v != "" {
+			phi := to.Instrs[i].(*ssa.Phi)
+			f.env[phi] = r.newName(c.name(phi))
+			params = append(params, f.env[phi])
+		}
+	}
+	r.mem = r.newName("mem1")
+	params = append(params, r.mem)
+	name := f.loops[to]
+	return fmt.Sprintf("LET RECURSIVE %s(%s)\n    %s(%s) ==\n      %s\nIN %s",
+		name, strings.Repeat("_, ", len(params)-1)+"_", name, strings.Join(params, ", "),
+		indentBy(6, c.walk(r, to, len(vals))), first)
 }
 
 // enter starts running fn in a new frame.
@@ -630,6 +668,9 @@ func deferSites(fn *ssa.Function) []*ssa.Defer {
 // defer statement followed by the values it needs.
 func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (string, bool) {
 	var check string
+	if r.mode != stepping {
+		c.unsupported(c.pos(in), "defer in %s", r.mode)
+	}
 	if in.DeferStack != nil {
 		c.unsupported(c.pos(in), "defer in a range-over-func loop")
 	}
@@ -711,7 +752,7 @@ func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer
 // stop ends the step just before instruction i of b.
 func (c *compiler) stop(r *run, kind pointKind, b *ssa.BasicBlock, i int, site *ssa.Defer) string {
 	if r.mode != stepping {
-		c.unsupported(c.pos(b.Instrs[i]), "defer in %s", r.mode)
+		c.unsupported(c.pos(b.Instrs[i]), "%s (internal error: a step in %s)", describe(b.Instrs[i]), r.mode)
 	}
 	var frames []string
 	last := len(r.frames) - 1
