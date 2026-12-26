@@ -1,4 +1,4 @@
-module tla-go
+module github.com/Alishahryar1/tla-go
 
 go 1.26.0
 

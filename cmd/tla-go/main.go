@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"tla-go/internal/check"
+	"github.com/Alishahryar1/tla-go/internal/check"
 )
 
 const usage = `usage: tla-go check [flags] [dir]

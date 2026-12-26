@@ -11,8 +11,8 @@ import (
 	"reflect"
 	"strings"
 
-	"tla-go/internal/tlc"
-	"tla-go/internal/translate"
+	"github.com/Alishahryar1/tla-go/internal/tlc"
+	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
 // Kind says what sort of rule a Violation broke.

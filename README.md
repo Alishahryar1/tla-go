@@ -17,11 +17,17 @@ func twoWithdrawals() {
 func nonNegative() bool { return balance >= 0 }
 ```
 
-Then run it (needs Go, Java and
+Install it (it also needs Java and
 [tla2tools.jar](https://github.com/tlaplus/tlaplus/releases) v1.8.0):
 
 ```shell
-go run ./cmd/tla-go check -tlc path/to/tla2tools.jar ./your/package
+go install github.com/Alishahryar1/tla-go/cmd/tla-go@latest
+```
+
+Then run it:
+
+```shell
+tla-go check -tlc path/to/tla2tools.jar ./your/package
 ```
 
 It prints the steps that break the rule, and also reports data races, deadlocks

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"tla-go/internal/translate"
+	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
 // writePackage writes src as a package in a module of its own.
