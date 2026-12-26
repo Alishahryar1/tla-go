@@ -118,7 +118,7 @@ package could not be checked.
 
 | Area        | Supported                                                                                          | Not yet                            |
 | ----------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.WaitGroup`                                     | Other `sync` types                 |
+| Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`                     | Other `sync` types, `TryLock`      |
 | Types       | Integers, booleans, structs, pointers, slices, arrays, interfaces                                  | Maps                               |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                  | Everything else                    |
 | Functions   | Methods, closures, `defer`                                                                         | `recover`                          |

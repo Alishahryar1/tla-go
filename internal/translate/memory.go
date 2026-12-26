@@ -18,6 +18,11 @@ import (
 // WaitGroup takes one cell, and a struct or array the cells of its fields or
 // elements in order.
 //
+// The cell of an RWMutex is the number of its readers, or -1 if it is locked. A
+// writer that finds n readers makes it -1 - n, which keeps new readers out. The
+// readers count it up from there, so that the last one leaves it locked for the
+// writer.
+//
 // In a local variable a struct or array is the sequence of its cells.
 
 // structOf returns t as a struct whose fields have cells of their own. The
@@ -111,6 +116,8 @@ func lockIn(t types.Type) string {
 	switch {
 	case isMutex(t):
 		return "sync.Mutex"
+	case isRWMutex(t):
+		return "sync.RWMutex"
 	case isWaitGroup(t):
 		return "sync.WaitGroup"
 	}
@@ -323,6 +330,17 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 			return "locked"
 		}
 		return "unlocked"
+	case isRWMutex(t):
+		switch n := int(cell().(float64)); {
+		case n > 0:
+			return fmt.Sprintf("read-locked(%d)", n)
+		case n == 0:
+			return "unlocked"
+		case n == -1:
+			return "locked"
+		default:
+			return fmt.Sprintf("read-locked(%d)+writer-waiting", -1-n)
+		}
 	case isChan(t):
 		target := int(cell().(float64))
 		if target == 0 {

@@ -40,6 +40,10 @@ const (
 	Write
 	Lock
 	Unlock
+	WriteLock // of an RWMutex
+	WriteUnlock
+	ReadLock
+	ReadUnlock
 	Spawn
 	Send
 	Receive
@@ -57,6 +61,7 @@ const (
 )
 
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
+	WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
 	Append: "append to", Copy: "copy to", Clear: "clear"}
 
@@ -83,11 +88,12 @@ func (p Point) Did(which int) string {
 }
 
 type pointKey struct {
-	kind  pointKind
-	block *ssa.BasicBlock
-	index int
-	site  *ssa.Defer // for a deferred operation
-	why   string     // for a crash
+	kind   pointKind
+	block  *ssa.BasicBlock
+	index  int
+	site   *ssa.Defer // for a deferred operation
+	queued bool       // for a WriteLock that waits for the readers to finish
+	why    string     // for a crash
 }
 
 type point struct {
@@ -99,7 +105,7 @@ type point struct {
 type step struct {
 	*point
 	guard string
-	addr  string // what a Read, Write, Lock or Unlock uses
+	addr  string // what an operation on memory uses
 
 	accesses []string // to memory, each <<first cell, number of cells, is a write>>
 	born     string   // first state of the started goroutine, if any
@@ -513,7 +519,7 @@ func (c *compiler) crash(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, text
 	if r.mode != stepping {
 		return fmt.Sprintf("Assert(FALSE, %q)", PanicError)
 	}
-	p := c.point(pointKey{crash, b, i, site, text})
+	p := c.point(pointKey{kind: crash, block: b, index: i, site: site, why: text})
 	return fmt.Sprintf("[stack |-> <<[pc |-> %q]>>, mem |-> %s]", p.pc, r.mem)
 }
 
@@ -756,6 +762,11 @@ func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer
 
 // stop ends the step just before instruction i of b.
 func (c *compiler) stop(r *run, kind pointKind, b *ssa.BasicBlock, i int, site *ssa.Defer) string {
+	return c.stopAt(r, pointKey{kind: kind, block: b, index: i, site: site})
+}
+
+func (c *compiler) stopAt(r *run, key pointKey) string {
+	b, i := key.block, key.index
 	if r.mode != stepping {
 		c.unsupported(c.pos(b.Instrs[i]), "%s (internal error: a step in %s)", describe(b.Instrs[i]), r.mode)
 	}
@@ -768,7 +779,7 @@ func (c *compiler) stop(r *run, kind pointKind, b *ssa.BasicBlock, i int, site *
 		}
 		frames = append(frames, c.record(c.point(pointKey{kind: resume, block: f.block, index: f.index}), f, ret))
 	}
-	frames = append(frames, c.record(c.point(pointKey{kind: kind, block: b, index: i, site: site}), r.top(), ""))
+	frames = append(frames, c.record(c.point(key), r.top(), ""))
 	if r.base == "<<>>" {
 		return r.state(tuple(frames))
 	}
@@ -856,11 +867,17 @@ func (c *compiler) point(key pointKey) *point {
 			p.Text = "select {" + strings.Join(p.cases, ", ") + "}"
 		default:
 			p.Text = describeOp(p.Op, args[0])
+			if key.queued {
+				p.Text += " (waiting for readers)"
+			}
 		}
 	case deferred:
 		var args []ssa.Value
 		p.Op, args = sharedCall(&key.site.Call)
 		p.Text = describeOp(p.Op, args[0]) + " (deferred)"
+		if key.queued {
+			p.Text = describeOp(p.Op, args[0]) + " (deferred, waiting for readers)"
+		}
 	case finish:
 		_, args := sharedOp(instr)
 		p.Op, p.Text = Done, describeOp(Done, args[0])
@@ -918,12 +935,16 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 }
 
 var syncMethods = map[string]Op{
-	"(*sync.Mutex).Lock":     Lock,
-	"(*sync.Mutex).Unlock":   Unlock,
-	"(*sync.WaitGroup).Add":  Add,
-	"(*sync.WaitGroup).Done": Done,
-	"(*sync.WaitGroup).Wait": Wait,
-	"(*sync.WaitGroup).Go":   SpawnDone,
+	"(*sync.Mutex).Lock":      Lock,
+	"(*sync.Mutex).Unlock":    Unlock,
+	"(*sync.RWMutex).Lock":    WriteLock,
+	"(*sync.RWMutex).Unlock":  WriteUnlock,
+	"(*sync.RWMutex).RLock":   ReadLock,
+	"(*sync.RWMutex).RUnlock": ReadUnlock,
+	"(*sync.WaitGroup).Add":   Add,
+	"(*sync.WaitGroup).Done":  Done,
+	"(*sync.WaitGroup).Wait":  Wait,
+	"(*sync.WaitGroup).Go":    SpawnDone,
 }
 
 func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
@@ -1042,6 +1063,29 @@ func (c *compiler) step(p *point) step {
 	case Unlock:
 		s.guard = fmt.Sprintf("mem[%s]", s.addr)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = FALSE]", s.addr))
+	case WriteLock:
+		if p.queued { // the last reader has handed the lock over
+			s.guard = fmt.Sprintf("mem[%s] = -1", s.addr)
+			break
+		}
+		s.guard = fmt.Sprintf("mem[%s] >= 0", s.addr)
+		text := r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = -1 - @]", s.addr))
+		queue := r.clone()
+		if p.kind == deferred {
+			queue.top().defers = "f.defers"
+		}
+		key := p.pointKey
+		key.queued = true
+		effect = text + fmt.Sprintf("IF mem[%s] > 0\nTHEN %s\nELSE ", s.addr, indent(c.stopAt(queue, key)))
+	case WriteUnlock:
+		s.guard = fmt.Sprintf("mem[%s] = -1", s.addr)
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = 0]", s.addr))
+	case ReadLock:
+		s.guard = fmt.Sprintf("mem[%s] >= 0", s.addr)
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = @ + 1]", s.addr))
+	case ReadUnlock:
+		s.guard = fmt.Sprintf("mem[%s] \\notin {-1, 0}", s.addr)
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ > 0 THEN @ - 1 ELSE @ + 1]", s.addr))
 	case Spawn:
 		call := instr.(*ssa.Go)
 		callee, args := c.evaluate(r, call)

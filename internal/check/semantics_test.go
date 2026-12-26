@@ -315,7 +315,9 @@ func TestUnsupported(t *testing.T) {
 		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
 		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
-		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},
+		{"trying an RWMutex", "var rw sync.RWMutex", "rw.TryRLock()", "RWMutex).TryRLock"},
+		{"RLocker", "var rw sync.RWMutex", "rw.RLocker().Lock()", "RWMutex).RLocker"},
+		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
 		{"large constant", "", "x = 1 << 40", "limited to"},
 		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
 
