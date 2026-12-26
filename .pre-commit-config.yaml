@@ -1,0 +1,16 @@
+# Fixes what CI would reject. A commit that needed a fix is stopped, so that you
+# can look at the fix and git add it.
+repos:
+  - repo: local
+    hooks:
+      - id: go-fmt
+        name: go fmt
+        entry: gofmt -l -w
+        language: system
+        types: [go]
+      - id: go-mod-tidy
+        name: go mod tidy
+        entry: go mod tidy
+        language: system
+        pass_filenames: false
+        always_run: true # also when a commit only deletes files

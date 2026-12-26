@@ -67,10 +67,11 @@ One kind of data race is missed: when two accesses are kept apart only by a
 
 To run the tests, put `tla2tools.jar` in `.tools/` and run `go test ./...`.
 
-Turn on the pre-commit hook, which checks `go fmt` and `go mod tidy`:
+Install [pre-commit](https://pre-commit.com), then turn on the hooks, which run
+`go fmt` and `go mod tidy` before each commit:
 
 ```shell
-git config core.hooksPath .githooks
+pre-commit install
 ```
 
 Changes reach `main` only through pull requests, which are squashed.
