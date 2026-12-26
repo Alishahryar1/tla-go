@@ -50,6 +50,9 @@ func zeros(t types.Type) []string {
 	if a, ok := arrayOf(t); ok {
 		return slices.Repeat(zeros(a.Elem()), int(a.Len()))
 	}
+	if e := atomicElem(t); e != nil {
+		return zeros(e)
+	}
 	switch {
 	case isSlice(t):
 		return []string{nilSlice}
@@ -118,6 +121,10 @@ func lockIn(t types.Type) string {
 		return "sync.Mutex"
 	case isRWMutex(t):
 		return "sync.RWMutex"
+	case isOnce(t):
+		return "sync.Once"
+	case atomicElem(t) != nil:
+		return types.TypeString(t, nil)
 	case isWaitGroup(t):
 		return "sync.WaitGroup"
 	}
@@ -341,6 +348,10 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		default:
 			return fmt.Sprintf("read-locked(%d)+writer-waiting", -1-n)
 		}
+	case isOnce(t):
+		return []string{"unused", "running", "done"}[int(cell().(float64))]
+	case atomicElem(t) != nil:
+		return u.format(mem, cells, atomicElem(t), depth)
 	case isChan(t):
 		target := int(cell().(float64))
 		if target == 0 {

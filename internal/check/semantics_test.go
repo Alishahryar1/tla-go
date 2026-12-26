@@ -147,8 +147,8 @@ func notDone() bool { return !done }
 // imports that programs needs.
 func runInGo(t *testing.T, programs string, names []string) (imports string, results []string) {
 	t.Helper()
-	for _, pkg := range []string{"context", "errors", "fmt", "strings", "sync", "time"} {
-		if strings.Contains(programs, pkg+".") {
+	for _, pkg := range []string{"context", "errors", "fmt", "strings", "sync", "sync/atomic", "time"} {
+		if strings.Contains(programs, pkg[strings.LastIndex(pkg, "/")+1:]+".") {
 			imports += fmt.Sprintf("import %q\n\n", pkg)
 		}
 	}
@@ -315,6 +315,12 @@ func TestUnsupported(t *testing.T) {
 		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
 		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
+		{"bits of an atomic", "var n atomic.Int32", "n.Or(1)", "Int32).Or"},
+		{"comparing an atomic.Value", "var v atomic.Value", "v.CompareAndSwap(1, 2)", "Value).CompareAndSwap"},
+		{"copied atomic", "var n atomic.Int32", "m := n; m.Load()", "copying a sync/atomic.Int32"},
+		{"copied Once", "var o sync.Once", "m := o; m.Do(nil)", "copying a sync.Once"},
+		{"changing an atomic in an invariant", "var n atomic.Int32\n//tla:invariant\nfunc inv() bool { return n.Add(1) > 0 }", "", "an invariant that does more than read variables"},
+		{"OnceValue", "", "x = sync.OnceValue(func() int { return 1 })()", "OnceValue"},
 		{"trying an RWMutex", "var rw sync.RWMutex", "rw.TryRLock()", "RWMutex).TryRLock"},
 		{"RLocker", "var rw sync.RWMutex", "rw.RLocker().Lock()", "RWMutex).RLocker"},
 		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
@@ -337,7 +343,7 @@ func TestUnsupported(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			shard.Parallel(t)
-			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\")\n\nvar _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO\nvar mu sync.Mutex\nvar x int\n" +
+			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\"; \"sync/atomic\")\n\nvar _ atomic.Bool\nvar _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO\nvar mu sync.Mutex\nvar x int\n" +
 				tt.decls + "\n\n//tla:model\nfunc model() { mu.Lock(); mu.Unlock(); " + tt.body + " }\n"
 			_, err := Check(t.Context(), writePackage(t, src), Options{Jar: tlcJar(t)})
 			if tt.want == "" {
