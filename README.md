@@ -45,16 +45,20 @@ panics (such as a send on a closed channel) and unlocks of unlocked mutexes. A
 goroutine that is stuck forever counts as a deadlock, even if the model function
 has returned. "ok" covers only the scenario you wrote.
 
-**Early stage.** It supports integers, booleans, structs, pointers, functions,
-closures, methods, interfaces, `defer`, goroutines, channels, `select`,
-`sync.Mutex`, `sync.WaitGroup`, and the main parts of `errors` (`New`, `Is`,
-`Unwrap`) and `context` (`WithCancel`, `WithTimeout`, `WithValue`). Strings can
-only be stored and compared. It does not yet support other `sync` types, slices,
-maps, `recover`, division, `fmt.Errorf`, `errors.As`, or calls to other packages.
-Code that is not supported is an error, never ignored, unless it only initializes
-variables that cannot affect the model.
+**Early stage.** It supports integers, booleans, structs, pointers, slices,
+arrays, functions, closures, methods, interfaces, `defer`, goroutines, channels,
+`select`, `sync.Mutex`, `sync.WaitGroup`, and the main parts of `errors` (`New`,
+`Is`, `Unwrap`) and `context` (`WithCancel`, `WithTimeout`, `WithValue`). Strings
+can only be stored and compared. It does not yet support other `sync` types,
+maps, `recover`, division, loops in invariants, `fmt.Errorf`, `errors.As`, or
+calls to other packages. Code that is not supported is an error, never ignored,
+unless it only initializes variables that cannot affect the model.
 
 Time is not modeled: a timeout can expire at any moment, whatever its length.
+
+When `append` has to grow a slice, the new capacity is what Go's runtime chooses on
+64-bit machines. The compiler can choose more for slices that never leave their
+function.
 
 One kind of data race is missed: when two accesses are kept apart only by a
 `select` that took its `default` case because a buffer was full or empty.

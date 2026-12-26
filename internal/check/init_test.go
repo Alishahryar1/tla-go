@@ -30,7 +30,7 @@ func TestInitialization(t *testing.T) {
 		{"by a function in a map", rejected, "var hooks = map[string]func(){\"a\": set}\nfunc set() { x = 5 }\nfunc init() { hooks[\"a\"]() }"},
 		{"by a callback", rejected, "var _ = strings.Map(func(r rune) rune { x = 5; return r }, \"a\")"},
 		{"by a method called elsewhere", rejected, "type str struct{}\nfunc (str) String() string { x = 5; return \"\" }\nvar text = fmt.Sprint(str{})"},
-		{"through a slice", rejected, "var ps = []*int{&x}\nfunc init() { *ps[0] = 5 }"},
+		{"through a slice", modelled, "var ps = []*int{&x}\nfunc init() { *ps[0] = 5 }"},
 		{"by other code", rejected, "func init() { fmt.Sscan(\"5\", &x) }"},
 		{"messages", skipped, "type config struct{ name string; n int }\nvar cfg = &config{name: \"a\", n: 3}\nvar err = errors.New(\"e\")\nvar names = []string{\"a\", \"b\"}\nvar msg = fmt.Sprintf(\"%d\", cfg.n)"},
 		{"interface check", skipped, "type str struct{}\nfunc (str) String() string { x++; return \"\" }\nvar _ fmt.Stringer = str{}\nvar _ fmt.Stringer = (*str)(nil)"},

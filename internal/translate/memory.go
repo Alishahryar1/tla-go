@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -14,9 +15,10 @@ import (
 // Memory is a sequence of cells, as in a real machine, so a pointer is just an
 // index into it and nil is 0. Package variables come first, at fixed addresses,
 // and allocation appends cells. An integer, boolean, pointer, channel, mutex or
-// WaitGroup takes one cell, and a struct the cells of its fields in order.
+// WaitGroup takes one cell, and a struct or array the cells of its fields or
+// elements in order.
 //
-// In a local variable a struct is the sequence of its cells.
+// In a local variable a struct or array is the sequence of its cells.
 
 // structOf returns t as a struct whose fields have cells of their own. The
 // types of package sync are opaque: their fields are not for us to look at.
@@ -40,7 +42,12 @@ func zeros(t types.Type) []string {
 		}
 		return cells
 	}
+	if a, ok := arrayOf(t); ok {
+		return slices.Repeat(zeros(a.Elem()), int(a.Len()))
+	}
 	switch {
+	case isSlice(t):
+		return []string{nilSlice}
 	case isBool(t) || isMutex(t):
 		return []string{"FALSE"}
 	case isString(t):
@@ -53,12 +60,29 @@ func zeros(t types.Type) []string {
 	return []string{"0"}
 }
 
-func size(t types.Type) int { return len(zeros(t)) }
+// size returns the number of cells of t.
+func size(t types.Type) int {
+	if st, ok := structOf(t); ok {
+		return offset(st, st.NumFields())
+	}
+	if a, ok := arrayOf(t); ok {
+		return int(a.Len()) * size(a.Elem())
+	}
+	return 1
+}
+
+// zeroCells returns the cells of the zero value of t as a sequence.
+func zeroCells(t types.Type) string {
+	if a, ok := arrayOf(t); ok {
+		return fmt.Sprintf("Zeros(%d, %s)", a.Len(), tuple(zeros(a.Elem())))
+	}
+	return tuple(zeros(t))
+}
 
 // zeroValue returns the zero value of t as held in a local variable.
 func zeroValue(t types.Type) string {
-	if _, ok := structOf(t); ok {
-		return tuple(zeros(t))
+	if aggregate(t) {
+		return zeroCells(t)
 	}
 	return zeros(t)[0]
 }
@@ -81,6 +105,9 @@ func lockIn(t types.Type) string {
 			}
 		}
 	}
+	if a, ok := arrayOf(t); ok {
+		return lockIn(a.Elem())
+	}
 	switch {
 	case isMutex(t):
 		return "sync.Mutex"
@@ -92,24 +119,23 @@ func lockIn(t types.Type) string {
 
 // checkType fails unless values of type t can be held in a local variable.
 func (c *compiler) checkType(t types.Type, pos token.Pos) {
-	_, isStruct := structOf(t)
 	switch {
 	case lockIn(t) != "":
 		c.unsupported(pos, "copying a %s", lockIn(t))
-	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isStruct:
+	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !aggregate(t):
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
 
 func load(mem, addr string, t types.Type) string {
-	if _, ok := structOf(t); ok {
+	if aggregate(t) {
 		return fmt.Sprintf("SubSeq(%s, %s, %s + %d)", mem, addr, addr, size(t)-1)
 	}
 	return fmt.Sprintf("%s[%s]", mem, addr)
 }
 
 func store(mem, addr string, t types.Type, val string) string {
-	if _, ok := structOf(t); ok {
+	if aggregate(t) {
 		return fmt.Sprintf("Store(%s, %s, %s)", mem, addr, val)
 	}
 	return fmt.Sprintf("[%s EXCEPT ![%s] = %s]", mem, addr, val)
@@ -120,43 +146,83 @@ func elem(ptr types.Type) types.Type { return ptr.Underlying().(*types.Pointer).
 // neverNil reports whether a pointer needs no nil check.
 func neverNil(v ssa.Value) bool {
 	switch v.(type) {
-	case *ssa.Global, *ssa.Alloc, *ssa.FieldAddr: // FieldAddr has checked its operand
+	case *ssa.Global, *ssa.Alloc, *ssa.FieldAddr, *ssa.IndexAddr: // the last two have checked their operand
 		return true
 	}
 	return false
 }
 
-// private reports whether addr is in a variable that only its own function
-// uses, and only directly. No other goroutine can see it, so using it is not a
-// shared operation.
-func private(addr ssa.Value) bool {
-	switch addr := addr.(type) {
-	case *ssa.FieldAddr:
-		return private(addr.X)
-	case *ssa.Alloc:
-		return onlyDirectUses(addr)
-	}
-	return false
-}
-
-func onlyDirectUses(addr ssa.Value) bool {
-	for _, use := range *addr.Referrers() {
-		switch use := use.(type) {
-		case *ssa.DebugRef:
-		case *ssa.UnOp: // a load
-		case *ssa.Store:
-			if use.Val == addr {
-				return false
-			}
+// private reports whether v is in, or a slice of, memory that only its own
+// function uses. No other goroutine can see it, so using it is not a shared
+// operation. The function may return it: it is then done with it.
+func private(v ssa.Value) bool {
+	seen := map[ssa.Value]bool{}
+	var visit func(v ssa.Value) bool
+	// Everything that may refer to the same memory must come from allocations
+	// here and be used only directly.
+	visit = func(v ssa.Value) bool {
+		if seen[v] {
+			return true
+		}
+		seen[v] = true
+		var from []ssa.Value
+		switch v := v.(type) {
+		case *ssa.Alloc, *ssa.MakeSlice:
+		case *ssa.Const: // nil
+			return true
 		case *ssa.FieldAddr:
-			if !onlyDirectUses(use) {
+			from = []ssa.Value{v.X}
+		case *ssa.IndexAddr:
+			from = []ssa.Value{v.X}
+		case *ssa.Slice:
+			from = []ssa.Value{v.X}
+		case *ssa.Phi:
+			from = v.Edges
+		case *ssa.Call:
+			if bulkOp(&v.Call) != Append {
 				return false
 			}
+			from = v.Call.Args[:1]
 		default:
 			return false
 		}
+		for _, x := range from {
+			if !visit(x) {
+				return false
+			}
+		}
+		for _, use := range *v.Referrers() {
+			switch use := use.(type) {
+			case *ssa.DebugRef, *ssa.UnOp, *ssa.BinOp, *ssa.Return:
+			case *ssa.Store:
+				if use.Val == v {
+					return false
+				}
+			case *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.Phi:
+				if !visit(use.(ssa.Value)) {
+					return false
+				}
+			case *ssa.Call:
+				b, ok := use.Call.Value.(*ssa.Builtin)
+				if !ok {
+					return false
+				}
+				switch b.Name() {
+				case "len", "cap", "copy", "clear":
+				case "append": // which copies the elements of its second argument
+					if use.Call.Args[0] == v && !visit(use) {
+						return false
+					}
+				default:
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
 	}
-	return true
+	return visit(v)
 }
 
 // describeValue names a value as the source would.
@@ -179,6 +245,9 @@ func describeValue(v ssa.Value) string {
 	case *ssa.MakeClosure:
 		return v.Fn.Name()
 	case *ssa.Const:
+		if v.Value != nil {
+			return v.Value.String()
+		}
 		return "nil"
 	}
 	if refs := v.Referrers(); refs != nil {
@@ -199,6 +268,17 @@ func describeAddr(addr ssa.Value) string {
 	case *ssa.FieldAddr:
 		st := elem(v.X.Type()).Underlying().(*types.Struct)
 		return describeAddr(v.X) + "." + st.Field(v.Field).Name()
+	case *ssa.IndexAddr:
+		x, index := "", describeValue(v.Index)
+		if isSlice(v.X.Type()) {
+			x = describeValue(v.X)
+		} else {
+			x = describeAddr(v.X)
+		}
+		if strings.HasPrefix(index, "a ") {
+			index = "..."
+		}
+		return x + "[" + index + "]"
 	case *ssa.UnOp: // a pointer that was itself read from memory
 		if v.Op == token.MUL {
 			return describeAddr(v.X)
@@ -234,6 +314,9 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		}
 		return "{" + strings.Join(fields, " ") + "}"
 	}
+	if a, ok := arrayOf(t); ok {
+		return u.formatElems(mem, cells, a.Elem(), int(a.Len()), depth)
+	}
 	switch {
 	case isMutex(t):
 		if cell() == true {
@@ -246,6 +329,13 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 			return "nil"
 		}
 		return formatChan(mem[target-1].(map[string]any), t.Underlying().(*types.Chan).Elem())
+	case isSlice(t):
+		s := cell().([]any)
+		addr, n := int(s[0].(float64)), int(s[1].(float64))
+		if addr == 0 {
+			return "nil"
+		}
+		return u.formatElems(mem, mem[addr-1:], t.Underlying().(*types.Slice).Elem(), n, depth-1)
 	case isPointer(t):
 		target := int(cell().(float64))
 		if target == 0 {
@@ -262,7 +352,7 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 			return "nil"
 		}
 		held := val[1:]
-		if _, ok := structOf(u.types[n-1]); ok {
+		if aggregate(u.types[n-1]) {
 			held = val[1].([]any)
 		}
 		return u.format(mem, held, u.types[n-1], depth)
@@ -277,6 +367,21 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		return fmt.Sprint(cell())
 	}
 	return "" // not supported, so there is nothing to show
+}
+
+// formatElems shows n elements of type t. It leaves out those after the tenth.
+func (u *usage) formatElems(mem, cells []any, t types.Type, n, depth int) string {
+	if depth < 0 && n > 0 {
+		return "[...]"
+	}
+	var elems []string
+	for i := range min(n, 10) {
+		elems = append(elems, u.format(mem, cells[i*size(t):], t, depth))
+	}
+	if n > 10 {
+		elems = append(elems, "...")
+	}
+	return "[" + strings.Join(elems, " ") + "]"
 }
 
 // formatContext shows the contexts of the replacement of package context by

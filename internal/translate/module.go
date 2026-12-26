@@ -46,7 +46,8 @@ Front(s) == SubSeq(s, 1, Len(s) - 1)
 Return(below, val) ==
   IF Len(below) = 0 THEN below ELSE [below EXCEPT ![Len(below)].ret = val]
 Store(m, addr, val) ==
-  SubSeq(m, 1, addr - 1) \o val \o SubSeq(m, addr + Len(val), Len(m))
+  IF Len(val) = 0 THEN m
+  ELSE SubSeq(m, 1, addr - 1) \o val \o SubSeq(m, addr + Len(val), Len(m))
 
 `
 
@@ -111,7 +112,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* leaves it out of what makes two states different.\n")
 	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
-	b.WriteString(intOperators + operators + channelOperators)
+	b.WriteString(intOperators + operators + sliceOperators + channelOperators)
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s
@@ -188,15 +189,14 @@ func writeStep(b *strings.Builder, s step) {
 func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
 	accesses, unlocks := []string{}, []string{}
 	for _, s := range steps {
-		switch s.Op {
-		case Read, Write:
-			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> <<%s, %d, %s>>",
-				s.pc, s.addr, s.size, strings.ToUpper(fmt.Sprint(s.Op == Write))))
-		case Unlock:
+		if len(s.accesses) > 0 {
+			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> {%s}", s.pc, strings.Join(s.accesses, ", ")))
+		}
+		if s.Op == Unlock {
 			unlocks = append(unlocks, fmt.Sprintf("(f.pc = %q => mem[%s])", s.pc, s.addr))
 		}
 	}
-	access := "<<0, 0, FALSE>>"
+	access := "{}"
 	if len(accesses) > 0 {
 		access = "CASE " + strings.Join(append(accesses, "OTHER -> "+access), "\n    [] ")
 	}
@@ -207,19 +207,19 @@ func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
 		NoPanic, strings.Join(crashes, ", "))
 	fmt.Fprintf(b, "%s ==\n  \\A g \\in Goroutines : Running(g) =>\n    LET f == Last(stacks[g]) IN\n    /\\ %s\n\n",
 		NoBadUnlock, strings.Join(unlocks, "\n    /\\ "))
-	fmt.Fprintf(b, `\* The first cell, number of cells, and whether it is a write.
-Access(g) ==
+	fmt.Fprintf(b, `\* The first cell, the number of cells, and whether it is a write.
+Accesses(g) ==
   LET f == Last(stacks[g]) IN
   %s
 
 %s ==
-  LET access == [g \in {h \in Goroutines : Running(h)} |-> Access(g)]
+  LET access == [g \in {h \in Goroutines : Running(h)} |-> Accesses(g)]
   IN \A g, h \in DOMAIN access :
-       g < h => LET a == access[g]
-                    b == access[h]
-                IN ~(/\ a[3] \/ b[3]
-                     /\ a[1] < b[1] + b[2]
-                     /\ b[1] < a[1] + a[2])
+       g < h => \A a \in access[g], b \in access[h] :
+                  ~(/\ a[3] \/ b[3]
+                    /\ a[2] > 0 /\ b[2] > 0
+                    /\ a[1] < b[1] + b[2]
+                    /\ b[1] < a[1] + a[2])
 
 `, access, NoDataRace)
 }
