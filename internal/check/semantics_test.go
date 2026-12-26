@@ -117,29 +117,7 @@ func TestSameResultsAsGo(t *testing.T) {
 // and in the model.
 func sameAsGo(t *testing.T, programs string, names []string) {
 	t.Helper()
-
-	imports := ""
-	for _, pkg := range []string{"context", "errors", "strings", "sync", "time"} {
-		if strings.Contains(programs, pkg+".") {
-			imports += fmt.Sprintf("import %q\n\n", pkg)
-		}
-	}
-	var calls strings.Builder
-	for _, n := range names {
-		fmt.Fprintf(&calls, "\tprintln(%s())\n", n)
-	}
-	dir := writePackage(t, "package main\n\n"+imports+"var hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
-	cmd := exec.Command("go", "run", ".")
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("go run: %v\n%s", err, out)
-	}
-	want := strings.Fields(string(out))
-	if len(want) != len(names) {
-		t.Fatalf("go run printed %d results, want %d:\n%s", len(want), len(names), out)
-	}
-
+	imports, want := runInGo(t, programs, names)
 	for i, name := range names {
 		t.Run(name, func(t *testing.T) {
 			shard.Parallel(t)
@@ -163,6 +141,33 @@ func notDone() bool { return !done }
 			}
 		})
 	}
+}
+
+// runInGo returns what the named functions of programs return in Go, and the
+// imports that programs needs.
+func runInGo(t *testing.T, programs string, names []string) (imports string, results []string) {
+	t.Helper()
+	for _, pkg := range []string{"context", "errors", "strings", "sync", "time"} {
+		if strings.Contains(programs, pkg+".") {
+			imports += fmt.Sprintf("import %q\n\n", pkg)
+		}
+	}
+	var calls strings.Builder
+	for _, n := range names {
+		fmt.Fprintf(&calls, "\tprintln(%s())\n", n)
+	}
+	dir := writePackage(t, "package main\n\n"+imports+"var hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
+	cmd := exec.Command("go", "run", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go run: %v\n%s", err, out)
+	}
+	results = strings.Fields(string(out))
+	if len(results) != len(names) {
+		t.Fatalf("go run printed %d results, want %d:\n%s", len(results), len(names), out)
+	}
+	return imports, results
 }
 
 func TestReachesEveryOutcome(t *testing.T) {
@@ -286,7 +291,10 @@ func TestUnsupported(t *testing.T) {
 		{"append of a string", "var b []byte", `b = append(b, "ab"...)`, "string"},
 		{"deferred copy", "var b []int", "defer copy(b, b)", "deferring copy"},
 		{"append in an invariant", "var b []int\n//tla:invariant\nfunc inv() bool { return len(append(b, 1)) == 1 }", "x = 1", "an invariant that does more"},
-		{"loop in an invariant", "var b []int\n//tla:invariant\nfunc inv() bool { for _, n := range b { if n < 0 { return false } }; return true }", "b = nil", "a loop in an invariant"},
+		{"defer in an invariant", "func f() bool { defer func() {}(); return true }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "defer in an invariant"},
+		{"defer in a loop in an invariant", "func f() bool { for range 2 { defer func() { x = 9 }() }; return true }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "defer in an invariant"},
+		{"goto into a loop in an invariant", "func f() bool {\nn := x\nif n == 0 { goto b }\na: n++\nb: n += 2\nif n < 10 { goto a }\nreturn n > 0 }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "a goto into a loop in an invariant"},
+		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
 		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
 		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},

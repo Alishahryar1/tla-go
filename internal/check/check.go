@@ -86,6 +86,9 @@ var ErrRange = errors.New("an integer went outside the range that can be checked
 // ErrPanic means that an invariant would panic.
 var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
 
+// ErrEndless means that a loop in an invariant went on for too long.
+var ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check (the limit is about 1000)")
+
 func run(ctx context.Context, model string, spec *translate.Spec, opts Options) (Result, error) {
 	var dir string
 	var err error
@@ -113,6 +116,9 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	}
 	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.PanicError) {
 		return Result{}, ErrPanic
+	}
+	if errors.As(err, &failed) && strings.Contains(failed.Output, "StackOverflowError") {
+		return Result{}, ErrEndless
 	}
 	if err != nil {
 		return Result{}, err
