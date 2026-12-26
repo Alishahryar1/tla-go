@@ -1,6 +1,6 @@
 // Package errors stands in for the standard package in models. It also has the
-// errors that fmt.Errorf makes. The functions for calls of As, AsType and Errorf
-// are generated, see calls.go.
+// errors that fmt.Errorf makes. The functions for calls of As, AsType, Errorf and
+// Sprintf are generated, see calls.go.
 package errors
 
 type errorString struct{ text string }

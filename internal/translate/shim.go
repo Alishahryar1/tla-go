@@ -29,7 +29,7 @@ func (p *Package) addShims(imports map[string]*types.Package, g *generator) erro
 	p.shims, p.calls = map[string]*ssa.Package{}, g.calls
 	for _, path := range shimmed {
 		original := imports[path]
-		if original == nil && !(path == "errors" && imports["fmt"] != nil) { // for fmt.Errorf
+		if original == nil && !(path == "errors" && imports["fmt"] != nil) { // for calls of fmt
 			continue
 		}
 		name := "shim/" + path + ".go.txt"
