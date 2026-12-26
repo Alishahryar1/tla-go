@@ -24,6 +24,7 @@ type pointKind int
 const (
 	shared   pointKind = iota // before a shared operation
 	local                     // before local code, to break up loops and long steps
+	begin                     // before the model, while packages are initialized
 	resume                    // after a call, waiting for its result
 	deferred                  // before a shared operation that was deferred
 	finish                    // after a function that WaitGroup.Go started
@@ -48,29 +49,19 @@ const (
 	Done // which is Add(-1)
 	Wait
 	SpawnDone // WaitGroup.Go
+	Atomic    // a call of a function that isAtomic
 	Crash
 )
 
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for"}
 
-// tool names what op uses, for errors.
-func (op Op) tool() string {
-	switch op {
-	case Lock, Unlock:
-		return "a mutex"
-	case Add, Done, Wait, SpawnDone:
-		return "a WaitGroup"
-	}
-	return "a channel"
-}
-
 // Point is a place where a goroutine can be between two steps.
 type Point struct {
 	Op   Op
 	Func string
-	Pos  token.Position
-	Text string // what the goroutine does next; empty for local code
+	Pos  token.Position // not valid for code without source of its own
+	Text string         // what the goroutine does next; empty for local code
 
 	cases []string // of a select
 }
@@ -127,8 +118,9 @@ type compiler struct {
 	pkg       *Package
 	points    map[pointKey]*point
 	queue     []*point
-	globals   []*ssa.Global
-	names     map[ssa.Value]string // TLA+ names of globals and local values
+	uses      *usage
+	inits     map[*ssa.Function]*relevance // of the package initializers
+	names     map[ssa.Value]string         // TLA+ names of globals and local values
 	sites     map[*ssa.Defer]int
 	receivers []receiver
 	live      map[*ssa.Function]liveness
@@ -141,6 +133,7 @@ func (c *compiler) unsupported(pos token.Pos, format string, args ...any) {
 
 // frame is a function being run by the current step.
 type frame struct {
+	fn      *ssa.Function
 	env     map[ssa.Value]string
 	defers  string // the pending deferred calls, last one last; empty if fn has none
 	visited map[*ssa.BasicBlock]bool
@@ -152,14 +145,11 @@ type frame struct {
 type mode int
 
 const (
-	stepping     mode = iota // a step of a goroutine
-	invariant                // an invariant, which must be a single expression
-	initializing             // package initialization, which must be one too
+	stepping  mode = iota // a step of a goroutine
+	invariant             // an invariant, which must be a single expression
 )
 
-func (m mode) String() string {
-	return [...]string{"a step", "an invariant", "package initialization"}[m]
-}
+func (m mode) String() string { return [...]string{"a step", "an invariant"}[m] }
 
 // run is the state of the current step along one path through the code.
 type run struct {
@@ -170,8 +160,7 @@ type run struct {
 	branches int
 	defined  map[string]bool
 	fresh    map[string]bool // addresses that only this step knows
-
-	relevant *relevance // in the package initializer, the code to translate
+	atomic   int             // if not 0, all frames from this one on run in this step
 }
 
 func newRun(m mode, base, mem string) *run {
@@ -181,7 +170,7 @@ func newRun(m mode, base, mem string) *run {
 func (r *run) top() *frame { return r.frames[len(r.frames)-1] }
 
 func (r *run) push(fn *ssa.Function) *frame {
-	f := &frame{env: map[ssa.Value]string{}, visited: map[*ssa.BasicBlock]bool{}}
+	f := &frame{fn: fn, env: map[ssa.Value]string{}, visited: map[*ssa.BasicBlock]bool{}}
 	if len(deferSites(fn)) > 0 {
 		f.defers = "<<>>"
 	}
@@ -229,10 +218,10 @@ func (c *compiler) operand(r *run, v ssa.Value, pos token.Pos) string {
 	case *ssa.Const:
 		return c.literal(v, pos)
 	case *ssa.Global:
-		c.global(v, pos)
+		v = c.global(v, pos)
 		return c.name(v)
 	case *ssa.Function:
-		c.unsupported(pos, "using the function %s as a value", v.Name())
+		return c.funcValue(v, nil, pos)
 	}
 	expr, ok := r.top().env[v]
 	if !ok {
@@ -243,18 +232,18 @@ func (c *compiler) operand(r *run, v ssa.Value, pos token.Pos) string {
 
 // walk translates the code from instruction i of b to the end of the step. The
 // result is an expression for the new state of the goroutine and memory. For an
-// invariant it is the function's result, and for initialization it is memory.
+// invariant it is the function's result.
 func (c *compiler) walk(r *run, b *ssa.BasicBlock, i int) string {
 	var out strings.Builder
 	for ; i < len(b.Instrs); i++ {
 		switch b.Instrs[i].(type) {
 		case *ssa.If:
-			if r.skips(b.Instrs[i]) { // neither way does anything relevant
+			if c.skips(r, b.Instrs[i]) { // neither way does anything relevant
 				return out.String() + c.jump(r, b, 0)
 			}
 		case *ssa.Jump, *ssa.Return:
 		default:
-			if r.skips(b.Instrs[i]) {
+			if c.skips(r, b.Instrs[i]) {
 				continue
 			}
 		}
@@ -282,7 +271,12 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.DebugRef, *ssa.Phi: // a phi gets its value on the jump into its block
 		return "", false
 	case *ssa.BinOp:
-		return set(in, c.binOp(in, arg(in.X), arg(in.Y)))
+		x, y := arg(in.X), arg(in.Y)
+		var check string
+		if types.IsInterface(in.X.Type()) {
+			check = c.compareCheck(r, b, i, x, y)
+		}
+		return check + c.bind(r, r.top(), in, c.binOp(in, x, y)), false
 	case *ssa.UnOp:
 		switch {
 		case in.Op == token.NOT:
@@ -321,17 +315,20 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		c.checkType(in.Type(), pos)
 		return set(in, load(arg(in.X), fmt.Sprint(offset(st, in.Field)+1), in.Type()))
 	case *ssa.MakeClosure:
-		// A closure's value is what it captures: the function itself is known
-		// wherever a closure can be called.
-		var bindings []string
+		var captured []string
 		for _, v := range in.Bindings {
-			bindings = append(bindings, arg(v))
+			captured = append(captured, arg(v))
 		}
-		return set(in, tuple(bindings))
+		return set(in, c.funcValue(in.Fn.(*ssa.Function), captured, pos))
 	case *ssa.MakeInterface:
 		if onlyPanics(in) {
 			return "", false
 		}
+		return set(in, c.makeInterface(r, in))
+	case *ssa.ChangeInterface:
+		return set(in, arg(in.X))
+	case *ssa.TypeAssert:
+		return c.typeAssert(r, b, i, in), false
 	case *ssa.Panic:
 		// Nothing can recover: calling recover is not supported. So a panic
 		// always ends the program, whatever the deferred calls do.
@@ -345,11 +342,15 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.Jump:
 		return c.jump(r, b, 0), true
 	case *ssa.Call:
-		fn, closure, args := c.call(r, in)
+		if w, ok := in.Call.Value.(*ssa.Builtin); ok && w.Name() == "ssa:wrapnilchk" {
+			ptr := in.Call.Args[0]
+			return c.nilCheck(r, b, i, nil, ptr, arg(ptr)) + c.bind(r, r.top(), in, arg(ptr)), false
+		}
+		callee, args := c.evaluate(r, in)
 		r.top().block, r.top().index = b, i
-		return c.enter(r, fn, closure, args), true
+		return c.perform(r, b, i, nil, &in.Call, callee, args), true
 	case *ssa.Defer:
-		return c.pushDefer(r, in)
+		return c.pushDefer(r, b, i, in)
 	case *ssa.RunDefers:
 		if r.top().defers == "" || r.top().defers == "<<>>" {
 			return "", false
@@ -377,10 +378,21 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 		if r.mode != stepping {
 			c.unsupported(pos, "a go statement in %s", r.mode)
 		}
-		c.call(r, instr.(*ssa.Go))
+		c.evaluate(r, instr.(*ssa.Go))
 		return c.stop(r, shared, b, i, nil), true
-	case Send, Receive, Select, Close:
-		c.onlyInSteps(r, op, pos)
+	case Atomic:
+		if r.mode == stepping && r.atomic == 0 {
+			return c.stop(r, shared, b, i, nil), true
+		}
+		return c.runAtomic(r, b, i), true
+	case Close:
+		if r.atomic > 0 { // a channel that is never nil or closed twice
+			return r.setMem(fmt.Sprintf("[%s EXCEPT ![%s].closed = TRUE]", r.mem, c.operand(r, args[0], pos))), false
+		}
+		c.onlyInSteps(r, pos)
+		return c.stop(r, shared, b, i, nil), true
+	case Send, Receive, Select:
+		c.onlyInSteps(r, pos)
 		if v, ok := instr.(*ssa.UnOp); ok {
 			c.checkType(chanElem(v.X), pos)
 		}
@@ -391,7 +403,11 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 	addr := args[0]
 	a := c.operand(r, addr, pos)
 	text := c.nilCheck(r, b, i, nil, addr, a)
-	hidden := private(addr) || r.fresh[a]
+	// The replacements of standard packages take care of their own variables.
+	hidden := private(addr) || r.fresh[a] || isShim(b.Parent())
+	if g, ok := addr.(*ssa.Global); ok && op == Read && c.pkg.variable(g) != g {
+		hidden = true
+	}
 	switch op {
 	case Read:
 		c.checkType(instr.(*ssa.UnOp).Type(), pos)
@@ -401,21 +417,30 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 	case Write:
 		val := instr.(*ssa.Store).Val
 		c.checkType(val.Type(), pos)
-		if hidden || r.mode == initializing {
+		if hidden {
 			return text + r.setMem(store(r.mem, a, val.Type(), c.operand(r, val, pos))), false
 		}
 	}
-	c.onlyInSteps(r, op, pos)
+	c.onlyInSteps(r, pos)
 	return text + c.stop(r, shared, b, i, nil), true
 }
 
-func (c *compiler) onlyInSteps(r *run, op Op, pos token.Pos) {
-	switch r.mode {
-	case invariant:
+func (c *compiler) onlyInSteps(r *run, pos token.Pos) {
+	if r.mode != stepping {
 		c.unsupported(pos, "an invariant that does more than read variables")
-	case initializing:
-		c.unsupported(pos, "using %s in %s", op.tool(), r.mode)
 	}
+}
+
+// runAtomic runs the call of an atomic function at instruction i of b and goes
+// on after it.
+func (c *compiler) runAtomic(r *run, b *ssa.BasicBlock, i int) string {
+	in := b.Instrs[i].(*ssa.Call)
+	callee, args := c.evaluate(r, in)
+	r.top().block, r.top().index = b, i
+	if r.atomic == 0 {
+		r.atomic = len(r.frames) + 1
+	}
+	return c.perform(r, b, i, nil, &in.Call, callee, args)
 }
 
 // started returns the function that WaitGroup.Go starts, and its closure if it
@@ -485,7 +510,7 @@ func (c *compiler) jump(r *run, b *ssa.BasicBlock, succ int) string {
 	vals := make([]string, start)
 	for i := range vals {
 		phi := to.Instrs[i].(*ssa.Phi)
-		if r.skips(phi) {
+		if c.skips(r, phi) {
 			continue
 		}
 		c.checkType(phi.Type(), phi.Pos())
@@ -505,35 +530,6 @@ func (c *compiler) jump(r *run, b *ssa.BasicBlock, succ int) string {
 	return c.walk(r, to, start)
 }
 
-// callee returns the function that call runs, which must be known statically.
-func (c *compiler) callee(call ssa.CallInstruction) *ssa.Function {
-	common := call.Common()
-	fn := common.StaticCallee()
-	if fn == nil {
-		if b, ok := common.Value.(*ssa.Builtin); ok {
-			c.unsupported(c.pos(call), "the builtin %s", b.Name())
-		}
-		c.unsupported(c.pos(call), "calling an interface method or a value of type %s", common.Value.Type())
-	}
-	if len(fn.Blocks) == 0 {
-		c.unsupported(c.pos(call), "calling %s, which is outside the package", fn)
-	}
-	return fn
-}
-
-// call evaluates what call runs: a function, its closure if any, and arguments.
-func (c *compiler) call(r *run, call ssa.CallInstruction) (fn *ssa.Function, closure string, args []string) {
-	fn = c.callee(call)
-	if mc, ok := call.Common().Value.(*ssa.MakeClosure); ok {
-		closure = c.operand(r, mc, c.pos(call))
-	}
-	for i, a := range call.Common().Args {
-		c.checkType(fn.Params[i].Type(), c.pos(call))
-		args = append(args, c.operand(r, a, c.pos(call)))
-	}
-	return fn, closure, args
-}
-
 // enter starts running fn in a new frame.
 func (c *compiler) enter(r *run, fn *ssa.Function, closure string, args []string) string {
 	f := r.push(fn)
@@ -541,13 +537,13 @@ func (c *compiler) enter(r *run, fn *ssa.Function, closure string, args []string
 		f.env[p] = args[i]
 	}
 	for i, v := range fn.FreeVars {
-		f.env[v] = fmt.Sprintf("%s[%d]", closure, i+1)
+		f.env[v] = fmt.Sprintf("%s[%d]", closure, i+2) // after the function's number
 	}
 	if r.mode != stepping {
 		if len(r.frames) > maxDepth {
 			c.unsupported(fn.Pos(), "recursion in %s", r.mode)
 		}
-	} else if len(r.frames) > maxInlined {
+	} else if r.atomic == 0 && (len(r.frames) > maxInlined || r.branches > maxBranches) {
 		return c.stop(r, local, fn.Blocks[0], 0, nil)
 	}
 	f.visited[fn.Blocks[0]] = true
@@ -562,6 +558,9 @@ func (c *compiler) ret(r *run, vals []string) string {
 	}
 	if len(r.frames) > 1 { // the call was made in this step
 		r.frames = r.frames[:len(r.frames)-1]
+		if len(r.frames) < r.atomic {
+			r.atomic = 0
+		}
 		f := r.top()
 		call, ok := f.block.Instrs[f.index].(*ssa.Call)
 		if !ok { // back to RunDefers, for the next deferred call
@@ -576,8 +575,6 @@ func (c *compiler) ret(r *run, vals []string) string {
 	switch {
 	case r.mode == invariant:
 		return val
-	case r.mode == initializing:
-		return r.mem
 	case len(vals) == 0 || r.base == "<<>>":
 		return r.state(r.base)
 	}
@@ -604,7 +601,8 @@ func deferSites(fn *ssa.Function) []*ssa.Defer {
 
 // pushDefer adds a call to the frame's pending calls, as the number of its
 // defer statement followed by the values it needs.
-func (c *compiler) pushDefer(r *run, in *ssa.Defer) (string, bool) {
+func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (string, bool) {
+	var check string
 	if in.DeferStack != nil {
 		c.unsupported(c.pos(in), "defer in a range-over-func loop")
 	}
@@ -619,15 +617,18 @@ func (c *compiler) pushDefer(r *run, in *ssa.Defer) (string, bool) {
 			call = append(call, c.operand(r, a, c.pos(in)))
 		}
 	} else {
-		_, closure, args := c.call(r, in)
-		if closure != "" {
-			call = append(call, closure)
+		callee, args := c.evaluate(r, in)
+		if in.Call.IsInvoke() {
+			check = fmt.Sprintf("IF %s[1] = 0\nTHEN %s\nELSE ", callee, c.crash(r, b, i, nil, "nil pointer dereference"))
+		}
+		if hasCallee(&in.Call) {
+			call = append(call, callee)
 		}
 		call = append(call, args...)
 	}
 	text, name := r.let("defers", fmt.Sprintf("Append(%s, %s)", r.top().defers, tuple(call)))
 	r.top().defers = name
-	return text, false
+	return check + text, false
 }
 
 // runDefers makes the last pending call, if any, and comes back for the others.
@@ -655,18 +656,18 @@ func (c *compiler) runDefers(r *run, b *ssa.BasicBlock, i int) string {
 
 func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, call string) string {
 	if op, args := sharedCall(&site.Call); op != None {
-		c.onlyInSteps(r, op, c.pos(site))
+		c.onlyInSteps(r, c.pos(site))
 		var check string
 		if op != Close { // which has its own message for nil
 			check = c.nilCheck(r, b, i, site, args[0], call+"[2]")
 		}
 		return check + c.stop(r, deferred, b, i, site)
 	}
-	fn, next := c.callee(site), 2
+	next := 2
 	arg := func() string { next++; return fmt.Sprintf("%s[%d]", call, next-1) }
-	var closure string
-	if _, ok := site.Call.Value.(*ssa.MakeClosure); ok {
-		closure = arg()
+	var callee string
+	if hasCallee(&site.Call) {
+		callee = arg()
 	}
 	var args []string
 	for range site.Call.Args {
@@ -675,7 +676,7 @@ func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer
 	f := r.top()
 	f.defers = "Front(" + f.defers + ")"
 	f.block, f.index = b, i
-	return c.enter(r, fn, closure, args)
+	return c.perform(r, b, i, site, &site.Call, callee, args)
 }
 
 // stop ends the step just before instruction i of b.
@@ -743,6 +744,9 @@ func (c *compiler) liveAt(p *point) []ssa.Value {
 	} else {
 		live = c.live[fn].at(p.block, p.index)
 	}
+	if rel := c.inits[fn]; rel != nil {
+		maps.DeleteFunc(live, func(v ssa.Value, _ bool) bool { return !rel.has(v) })
+	}
 	return slices.SortedFunc(maps.Keys(live), func(a, b ssa.Value) int {
 		return strings.Compare(c.name(a), c.name(b))
 	})
@@ -765,7 +769,7 @@ func (c *compiler) point(key pointKey) *point {
 		var args []ssa.Value
 		switch p.Op, args = sharedOp(instr); p.Op {
 		case Spawn:
-			p.Text = "go " + c.callee(instr.(*ssa.Go)).Name()
+			p.Text = "go " + describeCall(instr.(*ssa.Go).Common())
 		case SpawnDone:
 			fn, _ := c.started(args[1], c.pos(instr))
 			p.Text = fmt.Sprintf("go %s in %s", fn.Name(), describeAddr(args[0]))
@@ -788,14 +792,23 @@ func (c *compiler) point(key pointKey) *point {
 	case crash:
 		p.Op, p.Text = Crash, key.why
 	}
+	if isShim(fn) {
+		p.Pos = token.Position{}
+		if key.kind != crash {
+			p.Text = ""
+		}
+		if p.Op == Atomic {
+			p.Text = shimText[instr.(*ssa.Call).Call.StaticCallee().Name()]
+		}
+	}
 	c.points[key] = p
 	c.queue = append(c.queue, p)
 	return p
 }
 
 func describeOp(op Op, arg ssa.Value) string {
-	if op == Send || op == Receive || op == Close {
-		return verbs[op] + " " + describeChan(arg)
+	if op == Send || op == Receive || op == Close || op == Atomic {
+		return verbs[op] + " " + describeValue(arg)
 	}
 	return verbs[op] + " " + describeAddr(arg)
 }
@@ -842,20 +855,26 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 	if fn == nil || fn.Object() == nil || len(call.Args) == 0 { // without arguments, it is a bound method
 		return None, nil
 	}
+	if isAtomic(fn) {
+		return Atomic, call.Args
+	}
 	if op := syncMethods[fn.Object().(*types.Func).FullName()]; op != None {
 		return op, call.Args
 	}
 	return None, nil
 }
 
-// global notes that g is in use, so that it gets a place in memory.
-func (c *compiler) global(g *ssa.Global, pos token.Pos) {
-	if g.Pkg != c.pkg.ssa {
+// global notes that g is in use, so that it gets a place in memory, and returns
+// the variable that stands for it.
+func (c *compiler) global(g *ssa.Global, pos token.Pos) *ssa.Global {
+	g = c.pkg.variable(g)
+	if g.Pkg != c.pkg.ssa && !strings.HasPrefix(g.Pkg.Pkg.Path(), shimPath) {
 		c.unsupported(pos, "%s, a variable of another package", g)
 	}
-	if !slices.Contains(c.globals, g) {
-		c.globals = append(c.globals, g)
+	if !slices.Contains(c.uses.globals, g) {
+		c.uses.globals = append(c.uses.globals, g)
 	}
+	return g
 }
 
 // step translates the step that starts at p.
@@ -870,6 +889,10 @@ func (c *compiler) step(p *point) step {
 	add := func(delta string) string {
 		return crashIf(fmt.Sprintf("mem[%s] + %s < 0", s.addr, delta), "sync: negative WaitGroup counter") +
 			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = @ + %s]", s.addr, delta))
+	}
+	if p.kind == begin {
+		s.next = c.enter(r, b.Parent(), "", nil)
+		return s
 	}
 	if p.kind == finish {
 		s.addr = "f.wg"
@@ -900,8 +923,12 @@ func (c *compiler) step(p *point) step {
 		s.addr = "Last(f.defers)[2]"
 		f.defers = "Front(f.defers)"
 	case shared:
-		if p.Op == Send || p.Op == Receive || p.Op == Select {
+		switch p.Op {
+		case Send, Receive, Select:
 			c.communicate(&s, r, b, i)
+			return s
+		case Atomic:
+			s.next = c.runAtomic(r, b, i)
 			return s
 		}
 		i++
@@ -928,8 +955,9 @@ func (c *compiler) step(p *point) step {
 		s.guard = fmt.Sprintf("mem[%s]", s.addr)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = FALSE]", s.addr))
 	case Spawn:
-		fn, closure, args := c.call(r, instr.(*ssa.Go))
-		s.born = c.enter(newRun(stepping, "<<>>", "mem"), fn, closure, args)
+		call := instr.(*ssa.Go)
+		callee, args := c.evaluate(r, call)
+		s.born = c.perform(newRun(stepping, "<<>>", "mem"), b, p.index, nil, &call.Call, callee, args)
 		r.mem = "born.mem"
 	case Close:
 		effect = crashIf(s.addr+" = 0", "close of nil channel") +

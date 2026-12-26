@@ -5,6 +5,8 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -33,6 +35,16 @@ func isChan(t types.Type) bool {
 	return ok
 }
 
+func isString(t types.Type) bool {
+	b, ok := t.Underlying().(*types.Basic)
+	return ok && b.Info()&types.IsString != 0
+}
+
+func isFunc(t types.Type) bool {
+	_, ok := t.Underlying().(*types.Signature)
+	return ok
+}
+
 func isMutex(t types.Type) bool     { return isSync(t, "Mutex") }
 func isWaitGroup(t types.Type) bool { return isSync(t, "WaitGroup") }
 
@@ -52,6 +64,9 @@ func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 		}
 		return "FALSE"
 	}
+	if isString(k.Type()) {
+		return quote(constant.StringVal(k.Value))
+	}
 	n, exact := constant.Int64Val(constant.ToInt(k.Value))
 	if !exact || n > maxTLCInt || n < -maxTLCInt {
 		c.unsupported(pos, "the constant %s: integers are limited to ±%d", k.Value, maxTLCInt)
@@ -60,6 +75,35 @@ func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 		return fmt.Sprintf("(%d)", n)
 	}
 	return fmt.Sprint(n)
+}
+
+// quote returns s as a TLA+ string. TLA+ strings hold only ASCII text, so other
+// bytes, and backslashes, are written as escape sequences within the string.
+// Strings that differ stay different.
+func quote(s string) string {
+	var b strings.Builder
+	for _, ch := range []byte(s) {
+		switch {
+		case ch == '\\':
+			b.WriteString(`\\\\`)
+		case ch == '"':
+			b.WriteString(`\"`)
+		case ch < ' ' || ch > '~':
+			fmt.Fprintf(&b, `\\x%02x`, ch)
+		default:
+			b.WriteByte(ch)
+		}
+	}
+	return `"` + b.String() + `"`
+}
+
+// unquote undoes quote, given the value of the TLA+ string.
+func unquote(s string) string {
+	out, err := strconv.Unquote(`"` + strings.ReplaceAll(s, `"`, `\"`) + `"`)
+	if err != nil {
+		return s
+	}
+	return out
 }
 
 // wrap makes an integer result behave like Go's type t. Narrow types wrap
@@ -100,7 +144,8 @@ var comparison = map[token.Token]string{
 
 func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	t := in.X.Type()
-	if !isInt(t) && !isBool(t) && !isPointer(t) && !isChan(t) {
+	c.checkType(t, c.pos(in))
+	if !isInt(t) && in.Op != token.EQL && in.Op != token.NEQ {
 		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
 	}
 	if op, ok := comparison[in.Op]; ok {

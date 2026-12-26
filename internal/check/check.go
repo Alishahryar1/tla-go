@@ -83,8 +83,8 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 // check could not finish.
 var ErrRange = errors.New("an integer went outside the range that can be checked (about ±2 billion, and not below zero for unsigned types)")
 
-// ErrPanic means that an invariant or package initialization would panic.
-var ErrPanic = errors.New("an invariant or package initialization panics, for example with a nil pointer")
+// ErrPanic means that an invariant would panic.
+var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
 
 func run(ctx context.Context, model string, spec *translate.Spec, opts Options) (Result, error) {
 	var dir string
@@ -122,7 +122,7 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 		return result, nil
 	}
 
-	v := &Violation{Steps: steps(spec, r.Trace[1:]), Pending: pending(spec, r.Trace[len(r.Trace)-1])}
+	v := explain(spec, r.Trace)
 	switch {
 	case r.Outcome == tlc.Deadlock:
 		v.Kind = Deadlock
@@ -139,37 +139,58 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	return result, nil
 }
 
-// steps describes the steps that led to each of the states.
-func steps(spec *translate.Spec, states []tlc.State) []Step {
-	var out []Step
-	for _, s := range states {
+// explain describes the steps of a trace and what was about to happen after it.
+//
+// Some code has no position in the package: the replacements of standard
+// packages and what the compiler generates. Its steps are shown at the call
+// that led there.
+func explain(spec *translate.Spec, trace []tlc.State) *Violation {
+	stacks := func(s tlc.State) []any { return s["stacks"].([]any) }
+	frame := func(f any) translate.Point { return spec.Points[f.(map[string]any)["pc"].(string)] }
+	initializing := func(s tlc.State) bool {
+		first := stacks(s)[0].([]any)
+		return len(first) > 0 && first[0].(map[string]any)["pc"] == spec.Begin
+	}
+	last := trace[len(trace)-1]
+	latest := map[int]token.Position{} // of each goroutine, at first where it was started
+	position := func(g int, stack any) token.Position {
+		frames := stack.([]any)
+		for i := len(frames) - 1; i >= 0; i-- {
+			if p := frame(frames[i]); p.Pos.IsValid() {
+				return p.Pos
+			}
+		}
+		return latest[g]
+	}
+	step := func(g int, p translate.Point, pos token.Position, action string, s tlc.State) Step {
+		return Step{Goroutine: g, Func: p.Func, Pos: pos, Action: action, Vars: spec.Vars(s["mem"].([]any))}
+	}
+
+	v := &Violation{}
+	for i, s := range trace[1:] {
+		before := trace[i]
 		action := s["action"].([]any)
 		num := func(i int) int { return int(action[i].(float64)) }
-		p := spec.Points[action[1].(string)]
+		g, p := num(0), spec.Points[action[1].(string)]
+		pos := position(g, stacks(before)[g-1])
+		latest[g] = pos
+		if n := len(stacks(s)); n > len(stacks(before)) {
+			latest[n] = pos
+		}
 		text := p.Did(num(2))
-		if text == "" { // local code
+		if text == "" || initializing(before) && !initializing(last) {
 			continue
 		}
 		if to := num(3); to > 0 {
 			text += fmt.Sprintf(" (to goroutine %d)", to)
 		}
-		out = append(out, step(spec, s, num(0), p, text))
+		v.Steps = append(v.Steps, step(g, p, pos, text, s))
 	}
-	return out
-}
-
-// pending describes what each unfinished goroutine would do next.
-func pending(spec *translate.Spec, last tlc.State) []Step {
-	var out []Step
-	for g, stack := range last["stacks"].([]any) {
+	for i, stack := range stacks(last) {
 		if frames := stack.([]any); len(frames) > 0 {
-			p := spec.Points[frames[len(frames)-1].(map[string]any)["pc"].(string)]
-			out = append(out, step(spec, last, g+1, p, p.Text))
+			p := frame(frames[len(frames)-1])
+			v.Pending = append(v.Pending, step(i+1, p, position(i+1, stack), p.Text, last))
 		}
 	}
-	return out
-}
-
-func step(spec *translate.Spec, s tlc.State, goroutine int, p translate.Point, action string) Step {
-	return Step{Goroutine: goroutine, Func: p.Func, Pos: p.Pos, Action: action, Vars: spec.Vars(s["mem"].([]any))}
+	return v
 }

@@ -20,8 +20,12 @@ func TestInitialization(t *testing.T) {
 		{"through a struct", modelled, "type ref struct{ p *int }\nvar r = &ref{&x}\nfunc init() { *r.p = 5 }"},
 		{"through a call", modelled, "var ok = set(&x)\nfunc set(p *int) bool { *p = 5; return true }"},
 		{"in a condition", modelled, "var on = true\nvar ok = on && set()\nfunc set() bool { x = 5; return true }"},
-		{"by an interface method", rejected, "type setter interface{ set() }\ntype impl struct{}\nfunc (impl) set() { x = 5 }\nvar s setter = impl{}\nfunc init() { s.set() }"},
-		{"by a function variable", rejected, "var hook = func() { x = 5 }\nfunc init() { hook() }"},
+		{"by an interface method", modelled, "type setter interface{ set() }\ntype impl struct{}\nfunc (impl) set() { x = 5 }\nvar s setter = impl{}\nfunc init() { s.set() }"},
+		{"in a loop", modelled, "func init() { for i := range 3 { x += i }; x += 2 }"},
+		{"through a channel", modelled, "var c = make(chan int, 1)\nfunc init() { defer func() { x = <-c }(); c <- 5 }"},
+		{"by a goroutine", modelled, "func init() { c := make(chan int); go func() { x = 5; close(c) }(); <-c }"},
+		{"through a context", modelled, "var ctx, cancel = context.WithCancel(context.Background())\nfunc init() { cancel(); if ctx.Err() == context.Canceled { x = 5 } }"},
+		{"by a function variable", modelled, "var hook = func() { x = 5 }\nfunc init() { hook() }"},
 		{"by a function in a map", rejected, "var hooks = map[string]func(){\"a\": set}\nfunc set() { x = 5 }\nfunc init() { hooks[\"a\"]() }"},
 		{"by a callback", rejected, "var _ = strings.Map(func(r rune) rune { x = 5; return r }, \"a\")"},
 		{"by a method called elsewhere", rejected, "type str struct{}\nfunc (str) String() string { x = 5; return \"\" }\nvar text = fmt.Sprint(str{})"},
@@ -39,7 +43,7 @@ func TestInitialization(t *testing.T) {
 			if tt.want == skipped {
 				start = "0"
 			}
-			src := "package p\n\nimport (\"errors\"; \"fmt\"; \"strings\")\n\nvar _, _, _ = errors.New, fmt.Sprint, strings.Map\n\nvar x int\nvar done bool\n" + tt.decls + `
+			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"strings\")\n\nvar _, _, _, _ = errors.New, fmt.Sprint, strings.Map, context.TODO\n\nvar x int\nvar done bool\n" + tt.decls + `
 
 //tla:model
 func model() { done = x == ` + start + ` }

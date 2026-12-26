@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	"go/token"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -25,6 +26,7 @@ type Spec struct {
 	Points      map[string]Point                  // by the pc of a stack frame
 	Invariants  map[string]string                 // Go names of invariants by TLA+ name
 	Vars        func(mem []any) map[string]string // shows the package variables
+	Begin       string                            // goroutine 1's first pc until the packages are initialized
 }
 
 // Translate translates model and the invariants of p to TLA+.
@@ -49,15 +51,29 @@ Store(m, addr, val) ==
 `
 
 func (p *Package) translate(model *ssa.Function) *Spec {
+	uses := &usage{boxed: map[int]bool{}}
+	for {
+		before := uses.size()
+		if spec := p.translateWith(model, uses); uses.size() == before {
+			return spec
+		}
+	}
+}
+
+func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	c := &compiler{
 		pkg:       p,
+		uses:      uses,
+		inits:     map[*ssa.Function]*relevance{},
 		points:    map[pointKey]*point{},
 		names:     map[ssa.Value]string{},
 		sites:     map[*ssa.Defer]int{},
 		live:      map[*ssa.Function]liveness{},
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
 	}
-	start := c.enter(newRun(stepping, "<<>>", "initial"), model, "", nil)
+	first := c.point(pointKey{kind: begin, block: model.Blocks[0]})
+	start := []string{fmt.Sprintf("[pc |-> %q]", first.pc)}
+	start = append(start, c.initFrames()...)
 	var steps []step
 	var crashes []string
 	for len(c.queue) > 0 {
@@ -69,17 +85,16 @@ func (p *Package) translate(model *ssa.Function) *Spec {
 			steps = append(steps, c.step(next))
 		}
 	}
-	spec := &Spec{Points: map[string]Point{}, Invariants: map[string]string{}}
+	spec := &Spec{Points: map[string]Point{}, Invariants: map[string]string{}, Begin: first.pc}
 	var invariants strings.Builder
 	config := fmt.Sprintf("INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n", NoPanic, NoBadUnlock, NoDataRace)
 	for i, inv := range p.Invariants {
 		name := fmt.Sprintf("Inv%d_%s", i+1, clean(inv.Name()))
-		fmt.Fprintf(&invariants, "%s ==\n  %s\n\n", name, indent(c.enter(newRun(invariant, "", "mem"), inv, "", nil)))
+		fmt.Fprintf(&invariants, "%s == Started =>\n  %s\n\n", name, indent(c.enter(newRun(invariant, "", "mem"), inv, "", nil)))
 		config += "  " + name + "\n"
 		spec.Invariants[name] = inv.Name()
 	}
-	// The variables in use are known only now.
-	initial := c.initialMemory()
+	slices.SortFunc(uses.globals, func(a, b *ssa.Global) int { return int(a.Pos() - b.Pos()) })
 	for _, p := range c.points {
 		spec.Points[p.pc] = p.Point
 	}
@@ -97,17 +112,15 @@ func (p *Package) translate(model *ssa.Function) *Spec {
 	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
 	b.WriteString(intOperators + operators + channelOperators)
-	fmt.Fprintf(&b, `Init ==
-  LET initial ==
-        %s
-      start ==
-        %s
-  IN
-  /\ mem = start.mem
-  /\ stacks = <<start.stack>>
+	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
+Init ==
+  /\ mem = %s
+  /\ stacks = <<%s>>
   /\ action = <<0, "", 0, 0>>
 
-`, indentBy(8, initial), indentBy(8, start))
+Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
+
+`, c.zeroMemory(), tuple(start), first.pc)
 	writeChannelRules(&b, c.receivers)
 	for _, s := range steps {
 		writeStep(&b, s)

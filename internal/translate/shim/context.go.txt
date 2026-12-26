@@ -1,0 +1,198 @@
+// Package context stands in for the standard package in models. It follows the
+// original closely enough to have the same behaviors, with these differences:
+//
+//   - A timeout can expire at any moment, whatever its length.
+//   - There is no mutex. A function whose name starts with atomic runs in one
+//     step, and all other code uses only fields that no longer change, or that
+//     no other goroutine uses.
+package context
+
+import (
+	"context"
+	"time"
+)
+
+type canceledError struct{ text string }
+
+func (e *canceledError) Error() string { return e.text }
+
+type deadlineExceededError struct{}
+
+func (deadlineExceededError) Error() string   { return "context deadline exceeded" }
+func (deadlineExceededError) Timeout() bool   { return true }
+func (deadlineExceededError) Temporary() bool { return true }
+
+var Canceled error = &canceledError{"context canceled"}
+
+var DeadlineExceeded error = deadlineExceededError{}
+
+type background struct{}
+
+func (background) Deadline() (t time.Time, ok bool) { return }
+func (background) Done() <-chan struct{}            { return nil }
+func (background) Err() error                       { return nil }
+func (background) Value(key any) any                { return nil }
+
+type todo struct{}
+
+func (todo) Deadline() (t time.Time, ok bool) { return }
+func (todo) Done() <-chan struct{}            { return nil }
+func (todo) Err() error                       { return nil }
+func (todo) Value(key any) any                { return nil }
+
+func Background() context.Context { return background{} }
+func TODO() context.Context       { return todo{} }
+
+type valued struct {
+	parent   context.Context
+	key, val any
+}
+
+func (c *valued) Deadline() (t time.Time, ok bool) { return }
+func (c *valued) Done() <-chan struct{}            { return c.parent.Done() }
+func (c *valued) Err() error                       { return c.parent.Err() }
+func (c *valued) Value(key any) any {
+	if key == c.key {
+		return c.val
+	}
+	return c.parent.Value(key)
+}
+
+func WithValue(parent context.Context, key, val any) context.Context {
+	if parent == nil {
+		panic("cannot create context from nil parent")
+	}
+	if key == nil {
+		panic("nil key")
+	}
+	return &valued{parent, key, val}
+}
+
+// node is a context that can be canceled.
+type node struct {
+	parent   context.Context
+	done     chan struct{}
+	err      error
+	children *node         // the first of a list
+	next     *node         // in the parent's list
+	settled  chan struct{} // closed once the children are canceled, if there are any
+}
+
+// nodeKey is the key for which a context's Value is its nearest node.
+type nodeKey struct{}
+
+func (c *node) Deadline() (t time.Time, ok bool) { return }
+func (c *node) Done() <-chan struct{}            { return c.done }
+func (c *node) Err() error                       { return atomicErr(c) }
+func (c *node) Value(key any) any {
+	if key == (nodeKey{}) {
+		return c
+	}
+	return c.parent.Value(key)
+}
+
+func atomicErr(c *node) error { return c.err }
+
+// atomicAdd makes c a child of p, unless p is canceled already.
+func atomicAdd(p, c *node) error {
+	if p.err == nil {
+		c.next = p.children
+		p.children = c
+	}
+	return p.err
+}
+
+// atomicCancel reports whether c was not canceled before.
+func atomicCancel(c *node, err error) bool {
+	if c.err != nil {
+		return false
+	}
+	c.err = err
+	close(c.done)
+	if c.children != nil {
+		c.settled = make(chan struct{})
+	}
+	return true
+}
+
+// atomicExpire is atomicCancel by a timer.
+func atomicExpire(c *node) bool { return atomicCancel(c, DeadlineExceeded) }
+
+func (c *node) cancel(err error) { c.settle(atomicCancel(c, err), err) }
+
+// settle cancels the children of c, in any order, or waits until the goroutine
+// that canceled c has done so.
+func (c *node) settle(first bool, err error) {
+	if c.settled == nil {
+		return
+	}
+	if !first {
+		<-c.settled
+		return
+	}
+	for c.children != nil {
+		at := &c.children
+		for (*at).next != nil && either(c.done) {
+			at = &(*at).next
+		}
+		child := *at
+		*at = child.next
+		child.cancel(err)
+	}
+	close(c.settled)
+}
+
+// either returns true or false: the model checker tries both.
+func either(closed chan struct{}) bool {
+	select {
+	case <-closed:
+		return true
+	case <-closed:
+		return false
+	}
+}
+
+func newNode(parent context.Context) *node {
+	if parent == nil {
+		panic("cannot create context from nil parent")
+	}
+	c := &node{parent: parent, done: make(chan struct{})}
+	done := parent.Done()
+	if done == nil {
+		return c // the parent is never canceled
+	}
+	if p, ok := parent.Value(nodeKey{}).(*node); ok && p.done == done {
+		if err := atomicAdd(p, c); err != nil {
+			c.cancel(err)
+		}
+		return c
+	}
+	go follow(parent, done, c)
+	return c
+}
+
+// follow cancels c when its parent, of a type from elsewhere, is.
+func follow(parent context.Context, done <-chan struct{}, c *node) {
+	select {
+	case <-done:
+		c.cancel(parent.Err())
+	case <-c.done:
+	}
+}
+
+func WithCancel(parent context.Context) (context.Context, context.CancelFunc) {
+	c := newNode(parent)
+	return c, func() { c.cancel(Canceled) }
+}
+
+func WithTimeout(parent context.Context, timeout time.Duration) (context.Context, context.CancelFunc) {
+	c := newNode(parent)
+	if timeout <= 0 {
+		c.cancel(DeadlineExceeded)
+	} else {
+		go expire(c)
+	}
+	return c, func() { c.cancel(Canceled) }
+}
+
+func expire(c *node) { c.settle(atomicExpire(c), DeadlineExceeded) }

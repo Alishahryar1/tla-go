@@ -8,29 +8,48 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-// initialMemory translates package initialization to an expression for the
-// memory that the model starts with.
+// initFrames returns the frames that initialize the packages, the last one to
+// run first. Goroutine 1 runs them before the model, like any other code.
 //
 // Real packages initialize much that a model never uses, often with code that
 // is not supported, such as a call to regexp.MustCompile. That code is skipped,
 // but only if nothing connects it to the variables in use; see relevance.
-func (c *compiler) initialMemory() string {
-	init := c.pkg.ssa.Func("init")
-	rel := c.newRelevance(init)
-	for _, m := range c.pkg.ssa.Members {
-		if g, ok := m.(*ssa.Global); ok && rel.has(g) && !slices.Contains(c.globals, g) {
-			c.globals = append(c.globals, g)
+func (c *compiler) initFrames() []string {
+	pkgs := []*ssa.Package{c.pkg.ssa}
+	for _, path := range shimmed {
+		if shim := c.pkg.shims[path]; shim != nil {
+			pkgs = append(pkgs, shim)
 		}
 	}
-	slices.SortFunc(c.globals, func(a, b *ssa.Global) int { return int(a.Pos() - b.Pos()) })
+	var frames []string
+	for _, pkg := range pkgs {
+		init := pkg.Func("init")
+		rel := c.newRelevance(pkg, init)
+		c.inits[init] = rel
+		for _, m := range pkg.Members {
+			if g, ok := m.(*ssa.Global); ok && rel.has(g) {
+				c.global(g, g.Pos())
+			}
+		}
+		needed := false
+		for _, b := range init.Blocks {
+			needed = needed || slices.ContainsFunc(b.Instrs, func(in ssa.Instruction) bool { return rel.has(in) })
+		}
+		if needed {
+			f := newRun(stepping, "", "").push(init)
+			frames = append(frames, c.record(c.point(pointKey{kind: local, block: init.Blocks[0]}), f, ""))
+		}
+	}
+	return frames
+}
 
+// zeroMemory returns the memory before initialization.
+func (c *compiler) zeroMemory() string {
 	var cells []string
-	for _, g := range c.globals {
+	for _, g := range c.uses.globals {
 		cells = append(cells, zeros(elem(g.Type()))...)
 	}
-	r := newRun(initializing, "<<>>", tuple(cells))
-	r.relevant = rel
-	return c.enter(r, init, "", nil)
+	return tuple(cells)
 }
 
 // relevance divides the code of the package initializer, and all that it uses,
@@ -52,9 +71,8 @@ type code struct{ fn *ssa.Function }
 // outside marks other packages, which can keep a callback and call it later.
 type outside struct{}
 
-func (c *compiler) newRelevance(init *ssa.Function) *relevance {
-	rel := &relevance{parent: map[any]any{}, used: c.globals}
-	pkg := c.pkg.ssa
+func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance {
+	rel := &relevance{parent: map[any]any{}, used: slices.Clone(c.uses.globals)}
 	var calls, external []ssa.Instruction
 	type reference struct {
 		from ssa.Instruction
@@ -85,8 +103,13 @@ func (c *compiler) newRelevance(init *ssa.Function) *relevance {
 				var callee *ssa.Function
 				if call, ok := instr.(ssa.CallInstruction); ok {
 					calls = append(calls, instr)
-					callee = call.Common().StaticCallee()
-					if callee != nil && ours(callee) {
+					if callee = call.Common().StaticCallee(); callee != nil {
+						callee = c.pkg.function(callee)
+					}
+					if callee != nil && isShim(callee) && callee.Name() == "New" {
+						// It affects nothing but its result, so the errors of a
+						// package do not depend on each other.
+					} else if callee != nil && ours(callee) {
 						rel.join(instr, code{callee})
 						visit(callee)
 					} else if _, builtin := call.Common().Value.(*ssa.Builtin); !builtin {
@@ -96,8 +119,10 @@ func (c *compiler) newRelevance(init *ssa.Function) *relevance {
 				for _, op := range instr.Operands(nil) {
 					switch v := (*op).(type) {
 					case nil, *ssa.Const, *ssa.Builtin:
+					case *ssa.Global:
+						rel.join(instr, c.pkg.variable(v))
 					case *ssa.Function:
-						if v != callee && ours(v) {
+						if v = c.pkg.function(v); v != callee && ours(v) {
 							references = append(references, reference{instr, v})
 							visit(v)
 						}
@@ -180,10 +205,11 @@ func (rel *relevance) has(n any) bool {
 	return slices.ContainsFunc(rel.used, func(g *ssa.Global) bool { return rel.find(g) == n })
 }
 
-// skips reports whether r is in the package initializer itself, at a value or
+// skips reports whether r is in a package initializer itself, at a value or
 // instruction that is not relevant.
-func (r *run) skips(n any) bool {
-	return r.relevant != nil && len(r.frames) == 1 && !r.relevant.has(n)
+func (c *compiler) skips(r *run, n any) bool {
+	rel := c.inits[r.top().fn]
+	return rel != nil && !rel.has(n)
 }
 
 // try runs f and returns the UnsupportedError it fails with, if any.
@@ -211,15 +237,17 @@ func (c *compiler) showVars() func(mem []any) map[string]string {
 	}
 	var vars []variable
 	addr := 1
-	for _, g := range c.globals {
+	for _, g := range c.uses.globals {
 		t := elem(g.Type())
-		vars = append(vars, variable{g.Name(), addr, t})
+		if g.Pkg == c.pkg.ssa {
+			vars = append(vars, variable{g.Name(), addr, t})
+		}
 		addr += size(t)
 	}
 	return func(mem []any) map[string]string {
 		out := map[string]string{}
 		for _, v := range vars {
-			if s := format(mem, v.addr, v.typ, 2); s != "" {
+			if s := c.uses.format(mem, mem[v.addr-1:], v.typ, 2); s != "" {
 				out[v.name] = s
 			}
 		}
@@ -231,7 +259,7 @@ func (c *compiler) showVars() func(mem []any) map[string]string {
 func (c *compiler) addresses() string {
 	var out string
 	addr := 1
-	for _, g := range c.globals {
+	for _, g := range c.uses.globals {
 		out += fmt.Sprintf("%s == %d\n", c.name(g), addr)
 		addr += size(elem(g.Type()))
 	}

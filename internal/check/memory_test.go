@@ -278,7 +278,7 @@ func notSeven() bool { return acct.balance != 7 }`)).Violation
 	if v == nil {
 		t.Fatal("no violation")
 	}
-	if got, want := v.Steps[len(v.Steps)-1].Vars["acct"], "&{mu:locked balance:7 version:0}"; got != want {
+	if got, want := v.Steps[len(v.Steps)-1].Vars["acct"], "&{owner:\"\" mu:locked balance:7 version:0}"; got != want {
 		t.Errorf("acct = %s, want %s", got, want)
 	}
 }

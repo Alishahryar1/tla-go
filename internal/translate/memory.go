@@ -2,8 +2,10 @@ package translate
 
 import (
 	"fmt"
+	"go/ast"
 	"go/token"
 	"go/types"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -38,8 +40,15 @@ func zeros(t types.Type) []string {
 		}
 		return cells
 	}
-	if isBool(t) || isMutex(t) {
+	switch {
+	case isBool(t) || isMutex(t):
 		return []string{"FALSE"}
+	case isString(t):
+		return []string{`""`}
+	case types.IsInterface(t):
+		return []string{nilInterface}
+	case isFunc(t):
+		return []string{nilFunc}
 	}
 	return []string{"0"}
 }
@@ -87,7 +96,7 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	switch {
 	case lockIn(t) != "":
 		c.unsupported(pos, "copying a %s", lockIn(t))
-	case !isInt(t) && !isBool(t) && !isPointer(t) && !isChan(t) && !isStruct:
+	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isStruct:
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
@@ -150,6 +159,40 @@ func onlyDirectUses(addr ssa.Value) bool {
 	return true
 }
 
+// describeValue names a value as the source would.
+func describeValue(v ssa.Value) string {
+	switch v := v.(type) {
+	case *ssa.ChangeType:
+		return describeValue(v.X)
+	case *ssa.ChangeInterface:
+		return describeValue(v.X)
+	case *ssa.MakeInterface:
+		return describeValue(v.X)
+	case *ssa.UnOp:
+		if v.Op == token.MUL {
+			return describeAddr(v.X)
+		}
+	case *ssa.Call:
+		return describeCall(&v.Call) + "()"
+	case *ssa.Parameter, *ssa.FreeVar, *ssa.Global:
+		return v.Name()
+	case *ssa.MakeClosure:
+		return v.Fn.Name()
+	case *ssa.Const:
+		return "nil"
+	}
+	if refs := v.Referrers(); refs != nil {
+		for _, use := range *refs {
+			if d, ok := use.(*ssa.DebugRef); ok {
+				if id, ok := d.Expr.(*ast.Ident); ok {
+					return id.Name
+				}
+			}
+		}
+	}
+	return "a " + types.TypeString(v.Type(), func(*types.Package) string { return "" })
+}
+
 // describeAddr names the variable at addr as the source would.
 func describeAddr(addr ssa.Value) string {
 	switch v := addr.(type) {
@@ -174,14 +217,18 @@ func describeAddr(addr ssa.Value) string {
 	return "a " + types.TypeString(elem(addr.Type()), func(*types.Package) string { return "" })
 }
 
-// format shows the variable of type t at addr in a memory that TLC reported.
-func format(mem []any, addr int, t types.Type, depth int) string {
-	cell := func() any { return mem[addr-1] }
+// format shows the value of type t in the first of cells, which are part of
+// mem or a value in it, as TLC reported them.
+func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
+	cell := func() any { return cells[0] }
 	if st, ok := structOf(t); ok {
+		if s, ok := formatContext(cells, t); ok {
+			return s
+		}
 		var fields []string
 		for i := range st.NumFields() {
 			f := st.Field(i)
-			if s := format(mem, addr+offset(st, i), f.Type(), depth); s != "" {
+			if s := u.format(mem, cells[offset(st, i):], f.Type(), depth); s != "" {
 				fields = append(fields, f.Name()+":"+s)
 			}
 		}
@@ -207,9 +254,48 @@ func format(mem []any, addr int, t types.Type, depth int) string {
 		if depth == 0 || size(elem(t)) == 0 {
 			return "&..."
 		}
-		return "&" + format(mem, target, elem(t), depth-1)
+		return strings.TrimPrefix("&"+u.format(mem, mem[target-1:], elem(t), depth-1), "&context ")
+	case types.IsInterface(t):
+		val := cell().([]any)
+		n := int(val[0].(float64))
+		if n == 0 {
+			return "nil"
+		}
+		held := val[1:]
+		if _, ok := structOf(u.types[n-1]); ok {
+			held = val[1].([]any)
+		}
+		return u.format(mem, held, u.types[n-1], depth)
+	case isFunc(t):
+		if n := int(cell().([]any)[0].(float64)); n > 0 {
+			return u.funcs[n-1].Name()
+		}
+		return "nil"
+	case isString(t):
+		return strconv.Quote(unquote(cell().(string)))
 	case isInt(t) || isBool(t) || isWaitGroup(t):
 		return fmt.Sprint(cell())
 	}
 	return "" // not supported, so there is nothing to show
+}
+
+// formatContext shows the contexts of the replacement of package context by
+// their state instead of their fields.
+func formatContext(cells []any, t types.Type) (string, bool) {
+	n, ok := t.(*types.Named)
+	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != shimPath+"context" {
+		return "", false
+	}
+	switch name := n.Obj().Name(); name {
+	case "node":
+		errField := cells[offset(t.Underlying().(*types.Struct), 2)].([]any)
+		if errField[0].(float64) == 0 {
+			return "context active", true
+		}
+		return "context canceled", true
+	case "canceledError":
+		return "context Canceled", true
+	default:
+		return name, true
+	}
 }

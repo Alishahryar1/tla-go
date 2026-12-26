@@ -25,6 +25,8 @@ type Package struct {
 	ssa        *ssa.Package
 	Models     []*ssa.Function
 	Invariants []*ssa.Function
+
+	shims map[string]*ssa.Package // by the path of the package they replace
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -60,9 +62,16 @@ func Load(dir string) (*Package, error) {
 	if ssaPkgs[0] == nil {
 		return nil, fmt.Errorf("loading %s: could not build SSA", dir)
 	}
+	p := &Package{fset: prog.Fset, ssa: ssaPkgs[0]}
+	imports := map[string]*types.Package{}
+	for path, imported := range pkgs[0].Imports {
+		imports[path] = imported.Types
+	}
+	if err := p.addShims(imports); err != nil {
+		return nil, err
+	}
 	prog.Build()
 
-	p := &Package{fset: prog.Fset, ssa: ssaPkgs[0]}
 	for _, file := range pkgs[0].Syntax {
 		if err := p.addDirectives(file, pkgs[0].TypesInfo); err != nil {
 			return nil, err

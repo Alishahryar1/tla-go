@@ -2,8 +2,6 @@ package translate
 
 import (
 	"fmt"
-	"go/ast"
-	"go/token"
 	"go/types"
 	"strings"
 
@@ -51,9 +49,9 @@ func commsOf(instr ssa.Instruction) (cases []comm, blocking bool) {
 
 func (k comm) String() string {
 	if k.send {
-		return "send " + describeChan(k.ch)
+		return "send " + describeValue(k.ch)
 	}
-	return "receive from " + describeChan(k.ch)
+	return "receive from " + describeValue(k.ch)
 }
 
 func chanElem(ch ssa.Value) types.Type { return ch.Type().Underlying().(*types.Chan).Elem() }
@@ -214,32 +212,6 @@ func writeAlternatives(b *strings.Builder, s step) {
 		fmt.Fprintf(b, "%s   /\\ action' = <<g, %q, %d, %s>>\n", pad, s.pc, a.which, partner)
 	}
 	b.WriteString("\n")
-}
-
-// describeChan names a channel as the source would.
-func describeChan(v ssa.Value) string {
-	switch v := v.(type) {
-	case *ssa.ChangeType:
-		return describeChan(v.X)
-	case *ssa.UnOp:
-		if v.Op == token.MUL {
-			return describeAddr(v.X)
-		}
-	case *ssa.Parameter:
-		return v.Name()
-	case *ssa.Const:
-		return "a nil channel"
-	}
-	if refs := v.Referrers(); refs != nil {
-		for _, use := range *refs {
-			if d, ok := use.(*ssa.DebugRef); ok {
-				if id, ok := d.Expr.(*ast.Ident); ok {
-					return id.Name
-				}
-			}
-		}
-	}
-	return "a channel"
 }
 
 // formatChan shows the channel in cell.

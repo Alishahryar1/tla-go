@@ -117,7 +117,7 @@ func sameAsGo(t *testing.T, programs string, names []string) {
 	t.Helper()
 
 	imports := ""
-	for _, pkg := range []string{"strings", "sync"} {
+	for _, pkg := range []string{"context", "errors", "strings", "sync", "time"} {
 		if strings.Contains(programs, pkg+".") {
 			imports += fmt.Sprintf("import %q\n\n", pkg)
 		}
@@ -265,34 +265,41 @@ func TestUnsupported(t *testing.T) {
 	tests := []struct{ name, decls, body, want string }{
 		{"division", "", "x = x / 2", "/ operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
-		{"string", `var s = "a"`, `s = "b"`, "string"},
+		{"joined strings", `var s = "a"`, `s += "b"`, "the + operator on string"},
+		{"length of a string", `var s = "a"`, `x = len(s)`, "the builtin len"},
+		{"formatted error", `func fail(err error) error { return fmt.Errorf("a: %w", err) }`, `_ = fail(nil)`, "slices"},
+		{"errors.As", `type e struct{}; func (*e) Error() string { return "" }`, `var t *e; if errors.As(&e{}, &t) { x = 1 }`, "errors.As, which is outside"},
+		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
+		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "context.Cause, which is outside"},
+		{"function of another package as a value", "var f = runtime.Gosched", "f()", "using runtime.Gosched"},
+		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "outside the package"},
+		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
 		{"slice", "var s []int", "s[0] = 1", "[]int"},
-		{"function value", "var f func()", "f()", "func()"},
+
 		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
 		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},
 		{"large constant", "", "x = 1 << 40", "limited to"},
 		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
-		{"string field", "var s struct{ n string }", "s.n = \"b\"", "string"},
+
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied wait group", "var wg sync.WaitGroup", "w := wg; w.Wait()", "copying a sync.WaitGroup"},
 		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
-		{"channel of strings", "var c chan string", "<-c", "values of type string"},
-		{"channel used in init", "var c = make(chan int, 1)\nfunc init() { c <- 1 }", "x = <-c", "using a channel in package initialization"},
+		{"channel of slices", "var c chan []int", "<-c", "values of type []int"},
 		{"channel used in an invariant", "var c chan bool\n//tla:invariant\nfunc inv() bool { return <-c }", "x = 1", "an invariant that does more"},
 		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "outside the package"},
 		{"deferred WaitGroup.Go", "var wg sync.WaitGroup", "defer wg.Go(func() {})", "deferring WaitGroup.Go"},
-		{"closure as a value", "func do(f func()) { f() }", "do(func() { x++ })", "func()"},
+
 		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
-		{"init function", "func init() { for i := range 3 { x += i } }", "x++", "loop"},
+
 		{"address given away in init", "var y = keep(&x)\nvar kept []*int\nfunc keep(p *int) int { kept = append(kept, p); return 1 }", "x = 2", "[]*int"},
 		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			src := "package p\n\nimport (\"runtime\"; \"sync\")\n\nvar _ = runtime.NumCPU\nvar mu sync.Mutex\nvar x int\n" +
+			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\")\n\nvar _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO\nvar mu sync.Mutex\nvar x int\n" +
 				tt.decls + "\n\n//tla:model\nfunc model() { mu.Lock(); mu.Unlock(); " + tt.body + " }\n"
 			_, err := Check(t.Context(), writePackage(t, src), Options{Jar: tlcJar(t)})
 			if tt.want == "" {
