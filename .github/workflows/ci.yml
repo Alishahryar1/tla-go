@@ -30,9 +30,6 @@ jobs:
     name: go test
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    env:
-      TLC_VERSION: v1.8.0
-      TLC_SHA256: 9b36e67cd0e1200c7c9cb7cb33ee3b23ace9df55d15e90a9a939f04a5a771ea1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -42,12 +39,14 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      # TLC replaces the file of v1.8.0 with every change to its main branch, so
+      # a fixed checksum would soon fail. Log it to tell which build was used.
       - name: Download TLC
         run: |
           mkdir -p .tools
           curl -fsSL --retry 3 -o .tools/tla2tools.jar \
-            "https://github.com/tlaplus/tlaplus/releases/download/$TLC_VERSION/tla2tools.jar"
-          echo "$TLC_SHA256  .tools/tla2tools.jar" | sha256sum --check
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+          sha256sum .tools/tla2tools.jar
       - run: go test ./...
 
   tidy:
