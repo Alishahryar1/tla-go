@@ -31,6 +31,21 @@ Times(d, n) ==
        IN IF n % 2 = 0 THEN twice ELSE AddDuration(twice, d)
 \* One of the two is short, unless the result is out of range.
 MulDuration(x, y) == IF x[1] \in -2..1 THEN Times(y, Nanoseconds(x)) ELSE Times(x, Nanoseconds(y))
+\* The quotient and the remainder of durations that are not negative.
+RECURSIVE Divide(_, _)
+Divide(x, y) ==
+  IF Longer(y, x) THEN <<<<0, 0>>, x>>
+  ELSE LET half == Divide(x, AddDuration(y, y))
+           twice == AddDuration(half[1], half[1])
+       IN IF Longer(y, half[2]) THEN <<twice, half[2]>>
+          ELSE <<AddDuration(twice, <<0, 1>>), AddDuration(half[2], NegDuration(y))>>
+AbsDuration(d) == IF d[1] < 0 THEN NegDuration(d) ELSE d
+QuoDuration(x, y) ==
+  LET n == Divide(AbsDuration(x), AbsDuration(y))[1]
+  IN IF (x[1] < 0) = (y[1] < 0) THEN n ELSE NegDuration(n)
+RemDuration(x, y) ==
+  LET n == Divide(AbsDuration(x), AbsDuration(y))[2]
+  IN IF x[1] < 0 THEN NegDuration(n) ELSE n
 `
 
 const second = 1_000_000_000
@@ -75,7 +90,7 @@ func durationOp(op token.Token, x, y string) (string, bool) {
 		token.GTR: "Longer(%s, %s)", token.LEQ: "~Longer(%s, %s)",
 		token.LSS: "Longer(%[2]s, %[1]s)", token.GEQ: "~Longer(%[2]s, %[1]s)",
 		token.ADD: "AddDuration(%s, %s)", token.SUB: "AddDuration(%s, NegDuration(%s))",
-		token.MUL: "MulDuration(%s, %s)",
+		token.MUL: "MulDuration(%s, %s)", token.QUO: "QuoDuration(%s, %s)", token.REM: "RemDuration(%s, %s)",
 	}[op]
 	return fmt.Sprintf(text, x, y), ok
 }

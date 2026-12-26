@@ -312,7 +312,6 @@ func TestTimeErrors(t *testing.T) {
 		{"copied timer", `t := *time.NewTimer(1); t.Stop()`, "copying a time.Timer"},
 		{"too long", `d := time.Duration(1<<63 - 1); if d > 0 { x = 1 }`, "the constant"},
 		{"duration as a number in place", `d := time.Second; p := (*int64)(&d); *p = 1`, "converting *time.Duration to *int64"},
-		{"dividing", `d := time.Second; for range x { d /= 2 }; if d > 0 { x = 1 }`, "the / operator"},
 		{"stop in an invariant", `t = time.NewTimer(1) }
 var t = time.NewTimer(1)
 //tla:invariant

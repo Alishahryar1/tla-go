@@ -330,6 +330,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if types.IsInterface(in.X.Type()) {
 			check = c.compareCheck(r, b, i, x, y)
 		}
+		if _, isConst := in.Y.(*ssa.Const); !isConst && isNumber(in.Y.Type()) && (in.Op == token.QUO || in.Op == token.REM) {
+			check = c.must(r, b, i, y+" # "+zeroValue(in.Y.Type()), "integer divide by zero")
+		}
 		return check + c.bind(r, r.top(), in, c.binOp(in, x, y)), false
 	case *ssa.UnOp:
 		switch {
