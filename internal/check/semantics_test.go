@@ -1,0 +1,330 @@
+package check
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"tla-go/internal/translate"
+)
+
+// writePackage writes src as a package in a module of its own.
+func writePackage(t *testing.T, src string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for name, text := range map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": src} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+// programs are functions whose results must be the same in Go and in the model.
+const programs = `
+type Celsius int
+
+func (c Celsius) Double() Celsius { return c * 2 }
+
+func loops() int {
+	s := 0
+	for i := 0; i < 5; i++ {
+		if i == 3 { continue }
+		for j := range 4 {
+			if j > i { break }
+			s += i*10 + j
+		}
+	}
+	return s
+}
+func swap() int { // phis that depend on each other
+	a, b := 0, 1
+	for range 10 { a, b = b, a+b }
+	return a*1000 + b
+}
+func fib(n int) int { if n < 2 { return n }; return fib(n-1) + fib(n-2) }
+func recursion() int { return fib(9) }
+func isEven(n int) bool { if n == 0 { return true }; return isOdd(n - 1) }
+func isOdd(n int) bool { if n == 0 { return false }; return isEven(n - 1) }
+func mutual() int { if isEven(21) { return 1 }; return 2 }
+func divmod(a, b int) (q, r int) { for a >= b { a -= b; q++ }; return q, a }
+func results() int { q, r := divmod(47, 5); return q*100 + r }
+func wrap8() int { x := int8(120); for range 10 { x++ }; return int(x) }
+func wrapU8() int { x := uint8(3); for range 5 { x-- }; return int(x) }
+func wrap16() int { x := int16(-32768); x--; y := uint16(65535); y += 2; return int(x) + int(y) }
+func negMin() int { x := int8(-128); x = -x; return int(x) }
+func mul8() int { x, y := int8(100), int8(3); return int(x * y) }
+func convert() int { x := 1000; return int(int8(x))*1000 + int(uint8(-x)) }
+func shortCircuit() int {
+	hits = 0
+	t := touch(false) && touch(true) || touch(true)
+	if t && !touch(false) { hits += 100 }
+	return hits
+}
+func touch(b bool) bool { hits++; return b }
+func method() int { return int(Celsius(-21).Double()) }
+func largest[T int | int8](a, b T) T { if a > b { return a }; return b }
+func generic() int { return largest(3, -4)*10 + int(largest(int8(5), int8(6))) }
+func literal() int { return func(a, _ int, t0 int) int { return a - t0 }(1, 2, 3) }
+func manyIfs() int {
+	n := 0
+	for i := range 3 {
+		if i > 0 { n += 1 }
+		if i > 1 { n += 2 }
+		if i == 0 { n += 4 }
+		if n > 4 { n += 8 }
+		if n < 9 { n += 16 }
+		if n != 20 { n += 32 }
+		if i <= 1 { n += 64 }
+		if n >= 90 { n -= 7 }
+		if i == 2 { n += 128 }
+	}
+	return n
+}
+func d1(n int) int { return d2(n+1) * 2 }
+func d2(n int) int { return d3(n+1) * 2 }
+func d3(n int) int { return d4(n+1) - 2 }
+func d4(n int) int { return d5(n+1) * 2 }
+func d5(n int) int { return d6(n+1) - 2 }
+func d6(n int) int { return d7(n+1) * 2 }
+func d7(n int) int { return d8(n+1) - 2 }
+func d8(n int) int { return n }
+func deepCalls() int { return d1(1) + d1(2) }
+func WF_CHOOSE(EXCEPT, élan int) int { DOMAIN := EXCEPT - élan; return DOMAIN }
+func names() int { return WF_CHOOSE(9, 4) }
+func switches() int {
+	n := 0
+	for i := range 5 {
+		switch { case i < 1: n += 1; case i == 2: n += 10; fallthrough; case i == 3: n += 100; default: n += 1000 }
+	}
+	return n
+}
+`
+
+func TestSameResultsAsGo(t *testing.T) {
+	names := []string{"loops", "swap", "recursion", "mutual", "results", "wrap8", "wrapU8", "wrap16",
+		"negMin", "mul8", "convert", "shortCircuit", "method", "generic", "literal", "manyIfs",
+		"deepCalls", "names", "switches"}
+
+	var calls strings.Builder
+	for _, n := range names {
+		fmt.Fprintf(&calls, "\tprintln(%s())\n", n)
+	}
+	dir := writePackage(t, "package main\n\nvar hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
+	cmd := exec.Command("go", "run", ".")
+	cmd.Dir = dir
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go run: %v\n%s", err, out)
+	}
+	want := strings.Fields(string(out))
+	if len(want) != len(names) {
+		t.Fatalf("go run printed %d results, want %d:\n%s", len(want), len(names), out)
+	}
+
+	for i, name := range names {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			// The second invariant must break: that shows the model got to the end.
+			src := "package p\n\nvar hits, result int\nvar done bool\n" + programs + `
+//tla:model
+func model() { result = ` + name + `(); done = true }
+
+//tla:invariant
+func sameAsGo() bool { return !done || result == ` + want[i] + ` }
+
+//tla:invariant
+func notDone() bool { return !done }
+`
+			v := checkOne(t, writePackage(t, src)).Violation
+			if v == nil {
+				t.Fatal("the model never finished")
+			}
+			if v.Rule != "notDone" {
+				t.Fatalf("got %s %s with %v, but Go returns %s", v.Kind, v.Rule, v.Steps[len(v.Steps)-1].Vars, want[i])
+			}
+		})
+	}
+}
+
+func TestReachesEveryOutcome(t *testing.T) {
+	// Each addition is two critical sections, so one of them can be lost.
+	const src = `package p
+
+import "sync"
+
+var mu sync.Mutex
+var count, finished int
+
+func add() {
+	mu.Lock(); n := count; mu.Unlock()
+	mu.Lock(); count = n + 1; finished++; mu.Unlock()
+}
+
+//tla:model
+func model() { for range 2 { go add() } }
+
+//tla:invariant
+func never() bool { return !(finished == 2 && count == %d) }
+`
+	for outcome, reachable := range []bool{false, true, true, false} {
+		t.Run(fmt.Sprint(outcome), func(t *testing.T) {
+			t.Parallel()
+			v := checkOne(t, writePackage(t, fmt.Sprintf(src, outcome))).Violation
+			if (v != nil) != reachable {
+				t.Errorf("count = %d reachable: %v, want %v", outcome, v != nil, reachable)
+			}
+		})
+	}
+}
+
+func TestBuiltinRules(t *testing.T) {
+	const header = "package p\n\nimport \"sync\"\n\nvar a, b sync.Mutex\nvar x int\nvar on bool\nvar _ = &a\nvar _ = &b\n"
+	tests := []struct {
+		name, body string
+		want       Kind // empty for no violation
+	}{
+		{"race", `func inc() { x++ }
+//tla:model
+func model() { go inc(); go inc() }`, DataRace},
+		{"race between read and write", `func inc() { a.Lock(); x++; a.Unlock() }
+//tla:model
+func model() { go inc(); if x > 0 { on = true } }`, DataRace},
+		{"different locks", `func f() { a.Lock(); x++; a.Unlock() }
+func g() { b.Lock(); x++; b.Unlock() }
+//tla:model
+func model() { go f(); go g() }`, DataRace},
+		{"concurrent reads", `func get() { if x > 0 { a.Lock(); a.Unlock() } }
+//tla:model
+func model() { go get(); go get() }`, ""},
+		{"start orders memory", `func get() { if x > 0 { a.Lock(); a.Unlock() } }
+//tla:model
+func model() { x = 1; go get() }`, ""},
+		{"lock order", `func f() { a.Lock(); b.Lock(); b.Unlock(); a.Unlock() }
+func g() { b.Lock(); a.Lock(); a.Unlock(); b.Unlock() }
+//tla:model
+func model() { go f(); go g() }`, Deadlock},
+		{"lock twice", `//tla:model
+func model() { a.Lock(); a.Lock() }`, Deadlock},
+		{"one goroutine stuck", `func f() { a.Lock() }
+//tla:model
+func model() { go f(); go f() }`, Deadlock},
+		{"finished with a lock held", `//tla:model
+func model() { a.Lock() }`, ""},
+		{"unlock unlocked", `//tla:model
+func model() { a.Lock(); a.Unlock(); a.Unlock() }`, BadUnlock},
+		{"unlock by another goroutine", `func f() { a.Unlock() }
+//tla:model
+func model() { a.Lock(); go f(); a.Lock() }`, ""},
+		{"endless loop hides nothing", `func spin() { for {} }
+//tla:model
+func model() { go spin(); a.Lock(); a.Lock(); }
+//tla:invariant
+func unlocked() bool { return !on }`, ""},
+		{"endless loop and a race", `func spin() { for { } }
+func inc() { x = 1 }
+//tla:model
+func model() { go spin(); go inc(); go inc() }`, DataRace},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			v := checkOne(t, writePackage(t, header+tt.body)).Violation
+			var got Kind
+			if v != nil {
+				got = v.Kind
+			}
+			if got != tt.want {
+				t.Fatalf("violation = %q, want %q (%+v)", got, tt.want, v)
+			}
+			if (tt.want == DataRace || tt.want == Deadlock) && len(v.Pending) == 0 {
+				t.Error("the report does not say what the goroutines are stuck on or racing for")
+			}
+		})
+	}
+}
+
+// Code that is not understood must be an error, never a pass.
+func TestUnsupported(t *testing.T) {
+	tests := []struct{ name, decls, body, want string }{
+		{"defer", "", "mu.Lock(); defer mu.Unlock()", "defer"},
+		{"channel", "", "c := make(chan int); c <- 1", "channels"},
+		{"division", "", "x = x / 2", "/ operator"},
+		{"shift", "", "x = x << 2", "<< operator"},
+		{"panic", "", `panic("no")`, "panic"},
+		{"captured variable", "", "n := 1; go func() { n++ }()", "address is taken"},
+		{"pointer", "func set(p *int) { *p = 1 }", "set(&x)", "address of x"},
+		{"struct", "var s struct{ n int }", "s.n = 1", "struct fields"},
+		{"string", `var s = "a"`, `s = "b"`, "string"},
+		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
+		{"slice", "var s []int", "s[0] = 1", "[]int"},
+		{"function value", "var f func()", "f()", "func()"},
+		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
+		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
+		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},
+		{"large constant", "", "x = 1 << 40", "limited to"},
+		{"computed initial value", "var y = five()\nfunc five() int { return 5 }", "x = y", "five during package initialization"},
+		{"init function", "func init() { x = 7 }", "x++", "during package initialization"},
+		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			src := "package p\n\nimport (\"runtime\"; \"sync\")\n\nvar _ = runtime.NumCPU\nvar mu sync.Mutex\nvar x int\n" +
+				tt.decls + "\n\n//tla:model\nfunc model() { mu.Lock(); mu.Unlock(); " + tt.body + " }\n"
+			_, err := Check(t.Context(), writePackage(t, src), Options{Jar: tlcJar(t)})
+			if tt.want == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+				return
+			}
+			var unsupported *translate.UnsupportedError
+			if !errors.As(err, &unsupported) || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want an UnsupportedError about %q", err, tt.want)
+			}
+			if unsupported.Pos.Line == 0 {
+				t.Errorf("no source position in %v", err)
+			}
+		})
+	}
+}
+
+func TestIntegersOutOfRange(t *testing.T) {
+	for name, src := range map[string]string{
+		"overflow": "var x = 2000000000\n//tla:model\nfunc model() { x += x }",
+		"unsigned": "var x uint\n//tla:model\nfunc model() { x-- }",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Check(t.Context(), writePackage(t, "package p\n"+src+"\n"), Options{Jar: tlcJar(t)})
+			if !errors.Is(err, ErrRange) {
+				t.Fatalf("err = %v, want ErrRange", err)
+			}
+		})
+	}
+}
+
+func TestDirectiveMistakes(t *testing.T) {
+	for name, tt := range map[string]struct{ src, want string }{
+		"no model":        {"func f() {}", "no //tla:model"},
+		"typo":            {"//tla:modle\nfunc f() {}", "unknown directive"},
+		"not on function": {"//tla:invariant\nvar x int\n\n//tla:model\nfunc f() {}", "not in the doc comment"},
+		"model args":      {"//tla:model\nfunc f(n int) {}", "must look like func()"},
+		"invariant type":  {"//tla:model\nfunc f() {}\n\n//tla:invariant\nfunc g() int { return 1 }", "must look like func() bool"},
+		"impure":          {"var x int\n\n//tla:model\nfunc f() {}\n\n//tla:invariant\nfunc g() bool { x = 1; return true }", "more than read variables"},
+		"compile error":   {"//tla:model\nfunc f() { x = 1 }", "undefined: x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, err := Check(t.Context(), writePackage(t, "package p\n\n"+tt.src+"\n"), Options{Jar: tlcJar(t)})
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tt.want)
+			}
+		})
+	}
+}
