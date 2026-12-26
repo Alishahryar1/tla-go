@@ -114,6 +114,7 @@ var unusedByModel = map[string]int{"a": 1}
 `
 
 func TestMemorySameAsGo(t *testing.T) {
+	t.Parallel()
 	sameAsGo(t, "var unusedMessage = strings.Repeat(\"a\", 3)\n"+memoryPrograms, []string{"structCopy", "nested", "receivers",
 		"embedded", "pointers", "fieldPtr", "compare", "list", "structResults", "capture", "captureLoop",
 		"nestedClosures", "boundMethod", "deferOrder", "deferArgs", "deferPaths", "deferMethod",
@@ -138,6 +139,7 @@ var totalMu sync.Mutex
 `
 
 func TestConcurrentMemory(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, body string
 		want       Kind // empty for no violation
@@ -270,6 +272,7 @@ func model() { defer totalMu.Unlock(); totalMu.Lock(); if acct.balance == 100 { 
 }
 
 func TestShowsStructs(t *testing.T) {
+	t.Parallel()
 	v := checkOne(t, writePackage(t, accountHeader+`
 //tla:model
 func model() { acct.mu.Lock(); acct.balance = 7 }

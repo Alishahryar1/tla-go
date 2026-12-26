@@ -201,6 +201,7 @@ func pingPong() int {
 `
 
 func TestChannelsSameAsGo(t *testing.T) {
+	t.Parallel()
 	sameAsGo(t, channelPrograms, []string{"buffered", "closed", "rangeChan", "handoff", "signalByClose", "pipeline",
 		"requestReply", "waitGroup", "waitGroupGo", "selectDefault", "selectNil", "selectBoth", "selectSend", "chanOfChan",
 		"structs", "sizes", "workerPool", "deferred", "methodValues", "selectLoop", "selectMeetsSelect", "fields", "pingPong"})
@@ -218,6 +219,7 @@ var buf = make(chan int, 1)
 `
 
 func TestChannelRules(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, body string
 		want       Kind // empty for no violation
@@ -331,6 +333,7 @@ func model() { wg.Go(func() { x = 1 }); wg.Go(func() { x = 2 }); wg.Wait() }`, D
 
 // Every outcome that Go allows must be reachable, and no other.
 func TestChannelOutcomes(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, body string
 		outcomes   []int // possible final values of y, out of 1 to 4
@@ -387,6 +390,7 @@ func TestChannelOutcomes(t *testing.T) {
 }
 
 func TestShowsWhoReceives(t *testing.T) {
+	t.Parallel()
 	v := checkOne(t, writePackage(t, channelHeader+`
 //tla:model
 func model() { go func() { c <- 7 }(); x = <-c }

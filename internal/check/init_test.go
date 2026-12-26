@@ -10,6 +10,7 @@ import (
 // Initialization code that changes a variable of the model must be modelled or
 // rejected. Skipping it would check a program that starts in the wrong state.
 func TestInitialization(t *testing.T) {
+	t.Parallel()
 	const (
 		modelled = "modelled" // x starts as 5
 		rejected = "rejected"

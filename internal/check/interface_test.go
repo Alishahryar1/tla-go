@@ -198,6 +198,7 @@ func timeouts() (n int) {
 `
 
 func TestInterfacesSameAsGo(t *testing.T) {
+	t.Parallel()
 	sameAsGo(t, interfacePrograms, []string{"dispatch", "assertions", "typeSwitch", "equality", "text", "functions",
 		"recursive", "deferredValues", "goValues", "errorValues", "errorChannel", "embedded", "generics", "contexts", "contextValues", "timeouts"})
 }
@@ -213,6 +214,7 @@ var c = make(chan int)
 `
 
 func TestContextRules(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name, body string
 		want       Kind // empty for no violation
