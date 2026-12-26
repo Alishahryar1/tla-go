@@ -28,6 +28,7 @@ const (
 	resume                    // after a call, waiting for its result
 	deferred                  // before a shared operation that was deferred
 	finish                    // after a function that WaitGroup.Go started
+	unwind                    // while a panic runs the deferred calls
 	crash                     // where the program has crashed
 )
 
@@ -91,7 +92,16 @@ type Point struct {
 
 	cases []string                        // of a select
 	key   func(mem []any, key any) string // shows a key of the map in a loop
+	val   func(mem []any, val any) string // shows the value of a panic
 	clock bool                            // whether it reads the clock
+}
+
+// Next returns what a goroutine at p does next, given its frame and memory.
+func (p Point) Next(frame map[string]any, mem []any) string {
+	if p.val != nil {
+		return p.Text + ": " + p.val(mem, frame["val"])
+	}
+	return p.Text
 }
 
 // Did returns what a step from p did, given which way it went and memory after
@@ -170,6 +180,7 @@ type compiler struct {
 	live      map[*ssa.Function]liveness
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
+	recovers  bool // whether a panic may not be the end
 }
 
 func (c *compiler) unsupported(pos token.Pos, format string, args ...any) {
@@ -188,6 +199,7 @@ type frame struct {
 	defers  string // the pending deferred calls, last one last; empty if fn has none
 	visited map[*ssa.BasicBlock]bool
 	loops   map[*ssa.BasicBlock]string // the operators of the loops being translated
+	panic   string                     // the panic, while unwinding from one, and empty otherwise
 	block   *ssa.BasicBlock            // the call being made, for all but the top frame
 	index   int
 }
@@ -223,7 +235,7 @@ func (r *run) top() *frame { return r.frames[len(r.frames)-1] }
 func (r *run) push(fn *ssa.Function) *frame {
 	f := &frame{fn: fn, env: map[ssa.Value]string{}, visited: map[*ssa.BasicBlock]bool{}, loops: map[*ssa.BasicBlock]string{}}
 	if len(deferSites(fn)) > 0 {
-		f.defers = "<<>>"
+		f.defers = noDefers
 	}
 	r.frames = append(r.frames, f)
 	return f
@@ -414,7 +426,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		}
 		return set(in, c.funcValue(in.Fn.(*ssa.Function), captured, pos))
 	case *ssa.MakeInterface:
-		if onlyPanics(in) {
+		if onlyPanics(in) && !c.recovers {
 			return "", false
 		}
 		return set(in, c.makeInterface(r, in))
@@ -423,9 +435,16 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.TypeAssert:
 		return c.typeAssert(r, b, i, in), false
 	case *ssa.Panic:
-		// Nothing can recover: calling recover is not supported. So a panic
-		// always ends the program, whatever the deferred calls do.
-		return c.crash(r, b, i, nil, "panic"+panicValue(in)), true
+		if r.mode != stepping || !c.recovers {
+			return c.crash(r, b, i, nil, "panic"+panicValue(in)), true
+		}
+		text, val := r.let("val", arg(in.X))
+		none := c.runtimePanic("panic called with nil argument (use GODEBUG=panicnil=1 to disable)")
+		p := c.point(pointKey{kind: crash, block: b, index: i, why: "panic" + panicValue(in)})
+		if p.Text == "panic" {
+			p.val = func(mem []any, val any) string { return c.uses.formatValue(mem, val, in.X.Type(), 1) }
+		}
+		return text + c.throw(r, p, fmt.Sprintf("(IF %s[1] = 0 THEN %s ELSE %s)", val, none, val)), true
 	case *ssa.If:
 		cond := arg(in.Cond)
 		if known := slices.Index([]string{"TRUE", "FALSE"}, cond); known >= 0 {
@@ -441,6 +460,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if w, ok := in.Call.Value.(*ssa.Builtin); ok && w.Name() == "ssa:wrapnilchk" {
 			ptr := in.Call.Args[0]
 			return c.nilCheck(r, b, i, nil, ptr, arg(ptr)) + c.bind(r, r.top(), in, arg(ptr)), false
+		}
+		if isRecover(&in.Call) {
+			return c.recovered(r, in), false
 		}
 		if n, ok := c.length(r, in); ok {
 			return set(in, n)
@@ -462,7 +484,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.Defer:
 		return c.pushDefer(r, b, i, in)
 	case *ssa.RunDefers:
-		if r.top().defers == "" || r.top().defers == "<<>>" {
+		if r.top().defers == "" || r.top().defers == noDefers {
 			return "", false
 		}
 		return c.runDefers(r, b, i), true
@@ -607,6 +629,9 @@ func (c *compiler) crash(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, text
 		return fmt.Sprintf("Assert(FALSE, %q)", PanicError)
 	}
 	p := c.point(pointKey{kind: crash, block: b, index: i, site: site, why: text})
+	if c.recovers {
+		return c.throw(r, p, c.runtimePanic(text))
+	}
 	return fmt.Sprintf("[stack |-> <<[pc |-> %q]>>, mem |-> %s]", p.pc, r.mem)
 }
 
@@ -708,6 +733,7 @@ func (c *compiler) loop(r *run, to *ssa.BasicBlock, vals []string) string {
 
 // enter starts running fn in a new frame.
 func (c *compiler) enter(r *run, fn *ssa.Function, closure string, args []string) string {
+	fn = c.variant(fn)
 	f := r.push(fn)
 	for i, p := range fn.Params {
 		f.env[p] = args[i]
@@ -738,6 +764,9 @@ func (c *compiler) ret(r *run, vals []string) string {
 			r.atomic = 0
 		}
 		f := r.top()
+		if f.panic != "" { // on to its next deferred call
+			return c.stop(r, unwind, f.fn.Recover, 0, nil)
+		}
 		call, ok := f.block.Instrs[f.index].(*ssa.Call)
 		if !ok { // back to RunDefers, for the next deferred call
 			return c.stop(r, local, f.block, f.index, nil)
@@ -761,6 +790,9 @@ func (c *compiler) ret(r *run, vals []string) string {
 func (r *run) state(stack string) string {
 	return fmt.Sprintf("[stack |-> %s, mem |-> %s]", stack, r.mem)
 }
+
+// noDefers is what a frame has when no deferred calls are pending.
+const noDefers = "<<>>"
 
 // deferSites returns the defer statements of fn.
 func deferSites(fn *ssa.Function) []*ssa.Defer {
@@ -787,6 +819,12 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	}
 	if c.sites[in] == 0 {
 		c.sites[in] = len(c.sites) + 1
+	}
+	if isRecover(&in.Call) { // it does nothing, as no deferred function calls it
+		return "", false
+	}
+	if c.mayRecover(in) {
+		c.uses.recovers = true // from the next translation on
 	}
 	call := []string{fmt.Sprint(c.sites[in])}
 	if op, args := sharedCall(&in.Call); op == SpawnDone {
@@ -816,10 +854,14 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 func (c *compiler) runDefers(r *run, b *ssa.BasicBlock, i int) string {
 	pending := r.top().defers
 	rest := r.clone()
-	rest.top().defers = "<<>>"
+	rest.top().defers = noDefers
+	return fmt.Sprintf("IF Len(%s) = 0\nTHEN %s\nELSE ", pending, indent(c.walk(rest, b, i+1))) + c.runLast(r, b, i)
+}
+
+// runLast makes the last pending call. There must be one.
+func (c *compiler) runLast(r *run, b *ssa.BasicBlock, i int) string {
 	var out strings.Builder
-	fmt.Fprintf(&out, "IF Len(%s) = 0\nTHEN %s\nELSE ", pending, indent(c.walk(rest, b, i+1)))
-	text, call := r.let("call", fmt.Sprintf("Last(%s)", pending))
+	text, call := r.let("call", fmt.Sprintf("Last(%s)", r.top().defers))
 	out.WriteString(text)
 	sites := deferSites(b.Parent())
 	for k, site := range sites {
@@ -874,20 +916,29 @@ func (c *compiler) stopAt(r *run, key pointKey) string {
 	if r.mode != stepping {
 		c.unsupported(c.pos(b.Instrs[i]), "%s (internal error: a step in %s)", describe(b.Instrs[i]), r.mode)
 	}
-	var frames []string
-	last := len(r.frames) - 1
-	for _, f := range r.frames[:last] {
-		ret := "0" // set, but not used, by deferred calls
-		if call, ok := f.block.Instrs[f.index].(*ssa.Call); ok {
-			ret = zeroResult(call.Call.Signature().Results())
-		}
-		frames = append(frames, c.record(c.point(pointKey{kind: resume, block: f.block, index: f.index}), f, ret))
-	}
+	frames := c.waiting(r.frames[:len(r.frames)-1])
 	frames = append(frames, c.record(c.point(key), r.top(), ""))
 	if r.base == "<<>>" {
 		return r.state(tuple(frames))
 	}
 	return r.state(r.base + " \\o " + tuple(frames))
+}
+
+// waiting returns the states of frames that wait for a call to return.
+func (c *compiler) waiting(frames []*frame) []string {
+	var out []string
+	for _, f := range frames {
+		if f.panic != "" {
+			out = append(out, c.record(c.unwindPoint(f.fn), f, "0"))
+			continue
+		}
+		ret := "0" // set, but not used, by deferred calls
+		if call, ok := f.block.Instrs[f.index].(*ssa.Call); ok {
+			ret = zeroResult(call.Call.Signature().Results())
+		}
+		out = append(out, c.record(c.point(pointKey{kind: resume, block: f.block, index: f.index}), f, ret))
+	}
+	return out
 }
 
 // record returns the TLA+ value of f stopped at p, with the result it has if p
@@ -904,8 +955,14 @@ func (c *compiler) record(p *point, f *frame, ret string) string {
 	if f.defers != "" {
 		fields = append(fields, "defers |-> "+f.defers)
 	}
+	if p.unwinds() {
+		fields = append(fields, "panic |-> "+f.panic, "ret |-> 0")
+	}
 	if p.kind == resume {
 		fields = append(fields, "ret |-> "+ret)
+		if c.recovers && f.defers != "" {
+			c.unwindPoint(p.block.Parent()) // a call may panic
+		}
 	}
 	return "[" + strings.Join(fields, ", ") + "]"
 }
@@ -923,7 +980,11 @@ func zeroResult(results *types.Tuple) string {
 
 func (c *compiler) liveness(fn *ssa.Function) liveness {
 	if c.live[fn] == nil {
-		c.live[fn] = newLiveness(fn)
+		var results valueSet
+		if c.recovers && fn.Recover != nil { // a panic can lead there from anywhere
+			results = newLiveness(fn, nil).at(fn.Recover, 0)
+		}
+		c.live[fn] = newLiveness(fn, results)
 	}
 	return c.live[fn]
 }
@@ -1005,7 +1066,7 @@ func (c *compiler) point(key pointKey) *point {
 			p.Text = "write the target of errors.As"
 		}
 		if p.Op == Atomic || p.Op == OnceBegin || p.Op == OnceEnd {
-			name := instr.(*ssa.Call).Call.StaticCallee().Name()
+			name := instr.(ssa.CallInstruction).Common().StaticCallee().Name()
 			p.Text, p.Idle, p.clock = shimText[name], name == "atomicFire", strings.HasPrefix(name, "atomicReadClock")
 		}
 	}
@@ -1163,8 +1224,14 @@ func (c *compiler) step(p *point) step {
 	if f.defers != "" {
 		f.defers = "f.defers"
 	}
+	if p.unwinds() {
+		f.panic = "f.panic"
+	}
 
 	switch p.kind {
+	case unwind:
+		s.next = c.unwind(r)
+		return s
 	case local:
 		s.next = c.walk(r, b, i)
 		return s
@@ -1327,7 +1394,11 @@ func (c *compiler) step(p *point) step {
 		s.born = added + c.enter(born, fn, closure, nil)
 		r.mem = "born.mem"
 	}
-	s.next = effect + c.walk(r, b, i)
+	if p.unwinds() {
+		s.next = effect + c.stop(r, unwind, b, 0, nil)
+	} else {
+		s.next = effect + c.walk(r, b, i)
+	}
 	return s
 }
 

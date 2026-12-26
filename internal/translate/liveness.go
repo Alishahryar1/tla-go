@@ -13,10 +13,12 @@ type valueSet map[ssa.Value]bool
 // read again are the same state, and exploring both would be wasted work.
 type liveness map[*ssa.BasicBlock]valueSet // live at the end of each block
 
-func newLiveness(fn *ssa.Function) liveness {
+// newLiveness finds them for fn. The values in always are needed everywhere.
+func newLiveness(fn *ssa.Function, always valueSet) liveness {
 	l := liveness{}
 	for _, b := range fn.Blocks {
 		l[b] = valueSet{}
+		maps.Copy(l[b], always)
 	}
 	for changed := true; changed; {
 		changed = false

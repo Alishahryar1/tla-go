@@ -32,10 +32,16 @@ type usage struct {
 	boxed   map[int]bool // the numbers of types that are put in interfaces
 	funcs   []*ssa.Function
 	clock   clockUse
+
+	recovers bool // whether a deferred call can stop a panic
 }
 
 func (u *usage) size() int {
-	return len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
+	n := 0
+	if u.recovers {
+		n = 1
+	}
+	return n + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
 }
 
 func (u *usage) typeNumber(t types.Type) int {
@@ -180,23 +186,9 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 		c.entered(fn, pos)
 		return c.enter(r, fn, callee, args)
 	}
-	type target struct {
-		number int
-		fn     *ssa.Function
-	}
-	var targets []target
+	targets := c.targets(call)
 	if call.IsInvoke() {
-		for _, n := range c.uses.implementers(call.Value.Type()) {
-			sel := c.pkg.ssa.Prog.MethodSets.MethodSet(c.uses.types[n-1]).Lookup(call.Method.Pkg(), call.Method.Name())
-			targets = append(targets, target{n, c.pkg.function(c.pkg.ssa.Prog.MethodValue(sel))})
-		}
 		args = append([]string{callee + "[2]"}, args...)
-	} else {
-		for k, fn := range c.uses.funcs {
-			if types.Identical(fn.Signature, call.Signature()) {
-				targets = append(targets, target{k + 1, fn})
-			}
-		}
 	}
 	crash := c.crash(r, b, i, site, "nil pointer dereference")
 	if len(targets) == 0 {
@@ -218,6 +210,30 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 		out.WriteString(body)
 	}
 	return out.String()
+}
+
+// target is a function that a call through a value can run, and the number of
+// the type or function that makes it do so.
+type target struct {
+	number int
+	fn     *ssa.Function
+}
+
+// targets returns what call, which has no callee that is known here, can run.
+func (c *compiler) targets(call *ssa.CallCommon) (targets []target) {
+	if call.IsInvoke() {
+		for _, n := range c.uses.implementers(call.Value.Type()) {
+			sel := c.pkg.ssa.Prog.MethodSets.MethodSet(c.uses.types[n-1]).Lookup(call.Method.Pkg(), call.Method.Name())
+			targets = append(targets, target{n, c.pkg.function(c.pkg.ssa.Prog.MethodValue(sel))})
+		}
+		return targets
+	}
+	for k, fn := range c.uses.funcs {
+		if types.Identical(fn.Signature, call.Signature()) {
+			targets = append(targets, target{k + 1, fn})
+		}
+	}
+	return targets
 }
 
 // describeCall names what call calls as the source would.

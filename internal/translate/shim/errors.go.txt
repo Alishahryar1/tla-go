@@ -62,6 +62,12 @@ func notNil(errs []error) []error {
 	return out
 }
 
+// runtimeError is the value of a panic that the program did not ask for.
+type runtimeError struct{ text string }
+
+func (e runtimeError) Error() string { return e.text }
+func (e runtimeError) RuntimeError() {}
+
 // itoa returns n in decimal. The translator knows it.
 func itoa(n int) string
 
