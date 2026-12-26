@@ -95,7 +95,7 @@ var ErrRange = errors.New("a time.Duration went outside the range that can be ch
 var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
 
 // ErrFormat means that the program formats a value whose text is not known.
-var ErrFormat = errors.New("an interface that is formatted with %v or %s holds a value that is not supported there (numbers, strings, booleans and types with an Error or String method are)")
+var ErrFormat = errors.New("a value that is formatted with %v, %s or %T is not supported there (for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
 
 // ErrEndless means that a loop in an invariant went on for too long.
 var ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check (the limit is about 1000)")

@@ -102,6 +102,10 @@ func formatS(v any) string {
 func basicText(v any) string
 func stringText(v any) string
 
+// typeName returns the name of the type of what v holds, as %T shows it. The
+// check fails if that is not known.
+func typeName(v any) string
+
 // utoa returns the text of n.
 func utoa(n uint64) string
 

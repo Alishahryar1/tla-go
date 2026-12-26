@@ -482,6 +482,8 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 				return set(in, c.uses.text(arg(in.Call.Args[0]), in.Call.Args[0].Type()))
 			case "basicText", "stringText":
 				return set(in, c.uses.textOf(arg(in.Call.Args[0]), fn.Name() == "basicText"))
+			case "typeName":
+				return set(in, c.uses.typeNameOf(arg(in.Call.Args[0])))
 			case "exit":
 				return c.exit(r, b, i), true
 			}

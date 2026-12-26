@@ -122,11 +122,11 @@ package could not be checked.
 | Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                     | Floating-point numbers                                   |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                                           | Everything else                                          |
 | Functions   | Methods, closures, `defer`, `panic`, `recover`                                                                              |                                                          |
-| `runtime`   | `Goexit`, `Gosched`, `Callers`, and `Stack` of `runtime/debug`                                                              | Everything else                                          |
+| `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                 | Everything else                                          |
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`                                                                                                     | Bit operators                                            |
 | `bytes`     | `IndexByte`                                                                                                                 | Everything else                                          |
 | `errors`    | Everything                                                                                                                  |                                                          |
-| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
+| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                    | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
 | `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times   | Dates, formatting and time zones                         |
 
@@ -155,8 +155,8 @@ affect the model.
   Programs always start at the same moment in 2023.
 - **Endless loops** can be checked if they come back to an earlier state. One that
   makes a new timer or channel each time around, such as with `time.After`, never
-  does, and neither does one that keeps setting new deadlines. Then the check gives
-  up after `-timeout`.
+  does. Neither does one that keeps setting new deadlines, or that waits for a ticker
+  and calls `time.Now`. Then the check gives up after `-timeout`.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
 - **Large integers** wrap around as in Go. If one needs more than 32 bits, the
@@ -171,6 +171,10 @@ affect the model.
   panics lack details such as the index, so do not compare those.
 - **Stack traces** have no real content: `runtime.Callers` and `debug.Stack` return
   a placeholder.
+- **Finalizers** never run. Go does not promise to run them, but a bug that needs
+  one to run is missed.
+- **Copying** a value that has a `sync.Mutex` or the like in it is supported only
+  where `go vet` allows it: when the value is new.
 - **Formatting an interface**, such as an `any` with `%v`, works if it holds a
   number, string or boolean, or has an `Error` or `String` method. For other values
   the check stops with an error.
