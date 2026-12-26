@@ -1,16 +1,16 @@
 name: CI
 
+# A pull_request run tests the result of merging the pull request into main, not
+# the head of its branch. Nothing runs for branches themselves.
 on:
   pull_request:
-  push:
-    branches: [main]
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 # The job names are required checks in the rules of the main branch: renaming
 # one here blocks merging until the rules are changed too.
