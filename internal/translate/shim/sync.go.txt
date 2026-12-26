@@ -10,7 +10,7 @@ type once struct{ state int }
 func begin(o *once) bool
 func end(o *once)
 
-func do(o *once, f func()) {
+func Once_Do(o *once, f func()) {
 	if begin(o) {
 		f()
 		end(o)
@@ -19,5 +19,5 @@ func do(o *once, f func()) {
 
 func OnceFunc(f func()) func() {
 	o := new(once)
-	return func() { do(o, f) }
+	return func() { Once_Do(o, f) }
 }

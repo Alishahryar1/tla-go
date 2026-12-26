@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -60,6 +61,8 @@ func zeros(t types.Type) []string {
 		return []string{"FALSE"}
 	case isString(t):
 		return []string{`""`}
+	case isDuration(t):
+		return []string{"<<0, 0>>"}
 	case types.IsInterface(t):
 		return []string{nilInterface}
 	case isFunc(t):
@@ -106,6 +109,9 @@ func offset(st *types.Struct, field int) int {
 
 // lockIn returns the type in t, if any, that must not be copied.
 func lockIn(t types.Type) string {
+	if isTime(t, "Timer") || isTime(t, "Ticker") {
+		return types.TypeString(t, nil)
+	}
 	if st, ok := structOf(t); ok {
 		for f := range st.Fields() {
 			if name := lockIn(f.Type()); name != "" {
@@ -136,7 +142,7 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	switch {
 	case lockIn(t) != "":
 		c.unsupported(pos, "copying a %s", lockIn(t))
-	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !isMap(t) && !aggregate(t):
+	case !isNumber(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !isMap(t) && !aggregate(t):
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
@@ -431,6 +437,9 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		return "nil"
 	case isString(t):
 		return strconv.Quote(unquote(cell().(string)))
+	case isDuration(t):
+		d := cell().([]any)
+		return time.Duration(d[0].(float64)*second + d[1].(float64)).String()
 	case isInt(t) || isBool(t) || isWaitGroup(t):
 		return fmt.Sprint(cell())
 	}

@@ -75,6 +75,9 @@ func (c *compiler) funcValue(fn *ssa.Function, captured []string, pos token.Pos)
 func (c *compiler) makeInterface(r *run, in *ssa.MakeInterface) string {
 	t := in.X.Type()
 	c.checkType(t, c.pos(in))
+	if hasTime(t) { // interfaces can be compared
+		c.unsupported(c.pos(in), "a %s in an interface", t)
+	}
 	n := c.uses.typeNumber(t)
 	c.uses.boxed[n] = true
 	return tuple([]string{fmt.Sprint(n), c.operand(r, in.X, c.pos(in))})
@@ -155,7 +158,7 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 	}
 	for _, a := range c.arguments(common, pos) {
 		if k, ok := a.(*ssa.Const); ok && fn != nil && isShim(fn) {
-			a = duration(k)
+			a = nearestDuration(k)
 		}
 		c.checkType(a.Type(), pos)
 		args = append(args, c.operand(r, a, pos))
@@ -182,7 +185,7 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 	if call.IsInvoke() {
 		for _, n := range c.uses.implementers(call.Value.Type()) {
 			sel := c.pkg.ssa.Prog.MethodSets.MethodSet(c.uses.types[n-1]).Lookup(call.Method.Pkg(), call.Method.Name())
-			targets = append(targets, target{n, c.pkg.ssa.Prog.MethodValue(sel)})
+			targets = append(targets, target{n, c.pkg.function(c.pkg.ssa.Prog.MethodValue(sel))})
 		}
 		args = append([]string{callee + "[2]"}, args...)
 	} else {

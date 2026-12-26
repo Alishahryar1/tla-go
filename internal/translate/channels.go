@@ -150,7 +150,7 @@ func (c *compiler) communicate(s *step, r *run, b *ssa.BasicBlock, i int) {
 // makeChan allocates a channel.
 func (c *compiler) makeChan(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeChan) string {
 	c.checkType(in.Type().Underlying().(*types.Chan).Elem(), c.pos(in))
-	n := c.operand(r, in.Size, c.pos(in))
+	n := c.count(r, in.Size, c.pos(in))
 	var check string
 	if _, ok := in.Size.(*ssa.Const); !ok {
 		check = fmt.Sprintf("IF %s < 0\nTHEN %s\nELSE ", n, c.crash(r, b, i, nil, "makechan: size out of range"))

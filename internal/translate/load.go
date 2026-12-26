@@ -31,10 +31,11 @@ type Package struct {
 	shims map[string]*ssa.Package // by the path of the package they replace
 	calls map[token.Pos]generated // functions for single calls
 
-	graph    graph
-	followed map[string]*ssa.Package // other packages that are translated, by path
-	library  map[string]bool         // the files of those that are in the standard library
-	set      map[types.Object]string // variables that no Go code sets, and the directive that does
+	graph     graph
+	followed  map[string]*ssa.Package // other packages that are translated, by path
+	library   map[string]bool         // the files of those that are in the standard library
+	set       map[types.Object]string // variables that no Go code sets, and the directive that does
+	oldTimers bool                    // whether timers behave as before Go 1.23
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -56,7 +57,7 @@ func Load(dir string) (*Package, error) {
 // load loads the package from its directory, and the packages at paths, which
 // share its types.
 func (p *Package) load(paths []string) error {
-	cfg := &packages.Config{Mode: packages.LoadSyntax, Dir: p.dir}
+	cfg := &packages.Config{Mode: packages.LoadSyntax | packages.NeedModule, Dir: p.dir}
 	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
 	if err != nil {
 		return fmt.Errorf("loading %s: %w", p.dir, err)
@@ -82,7 +83,7 @@ func (p *Package) load(paths []string) error {
 		return fmt.Errorf("loading %s: could not build SSA", p.dir)
 	}
 	*p = Package{dir: p.dir, graph: p.graph, fset: prog.Fset, ssa: ssaPkgs[0],
-		followed: map[string]*ssa.Package{}, library: map[string]bool{}, set: map[types.Object]string{}}
+		oldTimers: hasOldTimers(pkgs[0].Module), followed: map[string]*ssa.Package{}, library: map[string]bool{}, set: map[types.Object]string{}}
 	imports := map[string]*types.Package{}
 	for i, pkg := range pkgs {
 		for path, imported := range pkg.Imports {

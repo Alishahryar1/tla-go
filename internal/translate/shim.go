@@ -4,7 +4,6 @@ import (
 	"embed"
 	"fmt"
 	"go/ast"
-	"go/constant"
 	"go/parser"
 	"go/token"
 	"go/types"
@@ -19,7 +18,7 @@ import (
 //go:embed shim/*.go.txt
 var shimFiles embed.FS
 
-var shimmed = []string{"errors", "context", "sync"}
+var shimmed = []string{"errors", "context", "sync", "time"}
 
 const shimPath = "tla-go/"
 
@@ -112,18 +111,26 @@ var shimText = map[string]string{
 	"atomicExpire": "timeout of a context",
 	"begin":        "call a sync.Once",
 	"end":          "finish a sync.Once",
+	"atomicFire":   "a timer fires",
+	"atomicSet":    "set a timer",
 }
 
 // function returns the function to translate for fn.
 func (p *Package) function(fn *ssa.Function) *ssa.Function {
-	if shim := p.shims["sync"]; shim != nil && fn.Object() != nil && fn.Object().(*types.Func).FullName() == "(*sync.Once).Do" {
-		return shim.Func("do")
+	if fn.Pkg == nil || fn.Parent() != nil || !ast.IsExported(fn.Name()) {
+		return fn
 	}
-	if fn.Pkg != nil && fn.Signature.Recv() == nil && fn.Parent() == nil {
-		if shim := p.shims[fn.Pkg.Pkg.Path()]; shim != nil && ast.IsExported(fn.Name()) {
-			if f := shim.Func(fn.Name()); f != nil {
-				return f
+	if shim := p.shims[fn.Pkg.Pkg.Path()]; shim != nil {
+		name := fn.Name()
+		if recv := fn.Signature.Recv(); recv != nil { // the method M of type T is function T_M
+			t := recv.Type()
+			if ptr, ok := t.(*types.Pointer); ok {
+				t = ptr.Elem()
 			}
+			name = types.TypeString(t, func(*types.Package) string { return "" }) + "_" + name
+		}
+		if f := shim.Func(name); f != nil {
+			return f
 		}
 	}
 	return fn
@@ -137,17 +144,4 @@ func (p *Package) variable(g *ssa.Global) *ssa.Global {
 		}
 	}
 	return g
-}
-
-// duration returns k, an argument for a replacement, or if it is out of TLC's
-// range, the nearest value in it. Only the sign of a timeout matters.
-func duration(k *ssa.Const) *ssa.Const {
-	if n, ok := k.Type().(*types.Named); !ok || n.Obj().Name() != "Duration" || k.Value == nil {
-		return k
-	}
-	limit := constant.MakeInt64(maxTLCInt)
-	if constant.Compare(k.Value, token.GTR, limit) {
-		return ssa.NewConst(limit, k.Type())
-	}
-	return k
 }

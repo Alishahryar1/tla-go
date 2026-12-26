@@ -1,0 +1,156 @@
+// Package time stands in for the timers of the standard package in models.
+//
+// How long things take is not modeled. A timer can fire at any moment once it
+// is started, however long or short its time is, and sleeping does nothing:
+// other goroutines can always run in between.
+package time
+
+import "time"
+
+// timer is a time.Timer or a time.Ticker. It starts with their fields.
+type timer struct {
+	C       <-chan time.Time
+	made    bool // by one of the functions here
+	state   int
+	c       chan time.Time // C, or nil if the timer runs a function
+	f       func()
+	waiting bool // whether a goroutine waits to run f
+}
+
+// The states of a timer.
+const (
+	stopped = iota // or it has fired
+	once
+	periodic
+)
+
+// The translator knows these functions: the first four only change the type.
+func timerOf(t *time.Timer) *timer
+func tickerOf(t *time.Ticker) *timer
+func asTimer(t *timer) *time.Timer
+func asTicker(t *timer) *time.Ticker
+
+// fill puts a value in the buffer of c, which has room for one, unless there is
+// one already. The value is not the time.
+func fill(c chan time.Time)
+
+// drain empties the buffer of c and reports whether there was a value in it.
+func drain(c chan time.Time) bool
+
+// keepsValues reports whether timers behave as before Go 1.23, when stopping or
+// resetting them left a value in the channel.
+func keepsValues() bool
+
+// atomicFire waits until t is started, and for a ticker also until its channel
+// has room: while it has not, ticks are lost. The translator adds the waiting.
+// A goroutine that waits here does not keep a model from finishing.
+func atomicFire(t *timer) {
+	if t.state == once {
+		t.state = stopped
+	}
+	if t.c == nil {
+		t.waiting = false
+	} else {
+		fill(t.c)
+	}
+}
+
+// atomicSet changes the state of t. It reports whether t was still going to do
+// something, and whether t needs a new goroutine.
+func atomicSet(t *timer, state int) (active, start bool) {
+	active = t.state != stopped
+	t.state = state
+	if t.c != nil {
+		if !keepsValues() && drain(t.c) {
+			active = true
+		}
+	} else if state != stopped && !t.waiting {
+		t.waiting = true
+		start = true
+	}
+	return active, start
+}
+
+func fires(t *timer) {
+	for {
+		atomicFire(t)
+	}
+}
+
+func run(t *timer) {
+	atomicFire(t)
+	t.f()
+}
+
+func withChannel(state int) *timer {
+	c := make(chan time.Time, 1)
+	t := &timer{C: c, made: true, state: state, c: c}
+	go fires(t)
+	return t
+}
+
+func NewTimer(d time.Duration) *time.Timer { return asTimer(withChannel(once)) }
+
+func After(d time.Duration) <-chan time.Time { return withChannel(once).C }
+
+func AfterFunc(d time.Duration, f func()) *time.Timer {
+	t := &timer{made: true, state: once, f: f, waiting: true}
+	go run(t)
+	return asTimer(t)
+}
+
+func Timer_Stop(t *time.Timer) bool {
+	p := timerOf(t)
+	if !p.made {
+		panic("time: Stop called on uninitialized Timer")
+	}
+	active, _ := atomicSet(p, stopped)
+	return active
+}
+
+func Timer_Reset(t *time.Timer, d time.Duration) bool {
+	p := timerOf(t)
+	if !p.made {
+		panic("time: Reset called on uninitialized Timer")
+	}
+	active, start := atomicSet(p, once)
+	if start {
+		go run(p)
+	}
+	return active
+}
+
+func NewTicker(d time.Duration) *time.Ticker {
+	if d <= 0 {
+		panic("non-positive interval for NewTicker")
+	}
+	return asTicker(withChannel(periodic))
+}
+
+func Tick(d time.Duration) <-chan time.Time {
+	if d <= 0 {
+		return nil
+	}
+	return withChannel(periodic).C
+}
+
+func Ticker_Stop(t *time.Ticker) {
+	if p := tickerOf(t); p.made {
+		atomicSet(p, stopped)
+	}
+}
+
+func Ticker_Reset(t *time.Ticker, d time.Duration) {
+	if d <= 0 {
+		panic("non-positive interval for Ticker.Reset")
+	}
+	p := tickerOf(t)
+	if !p.made {
+		panic("time: Reset called on uninitialized Ticker")
+	}
+	atomicSet(p, periodic)
+}
+
+func Sleep(d time.Duration) {}
+
+func Duration_Nanoseconds(d time.Duration) int64 { return int64(d) }
