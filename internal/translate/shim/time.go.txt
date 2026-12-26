@@ -1,8 +1,9 @@
-// Package time stands in for the timers of the standard package in models.
+// Package time stands in for the standard package in models.
 //
 // How long things take is not modeled. A timer can fire at any moment once it
-// is started, however long or short its time is, and sleeping does nothing:
-// other goroutines can always run in between.
+// is started, however long or short its time is. If the program uses points in
+// time, there is a clock, and a timer that fires moves it to when it was due.
+// If not, sleeping does nothing: other goroutines can always run in between.
 package time
 
 import "time"
@@ -15,6 +16,10 @@ type timer struct {
 	c       chan time.Time // C, or nil if the timer runs a function
 	f       func()
 	waiting bool // whether a goroutine waits to run f
+
+	// Only if there is a clock:
+	due   time.Duration // when it fires, since the program started
+	every time.Duration // the time between ticks
 }
 
 // The states of a timer.
@@ -30,8 +35,36 @@ func tickerOf(t *time.Ticker) *timer
 func asTimer(t *timer) *time.Timer
 func asTicker(t *timer) *time.Ticker
 
-// fill puts a value in the buffer of c, which has room for one, unless there is
-// one already. The value is not the time.
+// timed reports whether there is a clock.
+func timed() bool
+
+// readClock moves the clock to some moment, not before the last one, and returns
+// it. If lasting, the program may compare another moment with this one.
+func readClock(lasting bool) time.Duration
+
+// A time is some time after the program started or, if it is not running, after
+// the zero time.
+func isRunning(t time.Time) bool
+func offset(t time.Time) time.Duration
+func timeAt(running bool, d time.Duration) time.Time
+
+// farthest returns the longest duration, or the longest negative one.
+func farthest(forward bool) time.Duration
+
+// mark makes the clock stop at d and right after it.
+func mark(d time.Duration)
+
+// deadline returns when something that takes d from now on ends.
+func deadline(d time.Duration) time.Duration
+
+// elapse moves the clock to d, unless it is later already.
+func elapse(d time.Duration)
+
+// nextTick returns when a ticker ticks next that was due by now.
+func nextTick(due, every time.Duration) time.Duration
+
+// fill puts the time in the buffer of c, which has room for one value, in place
+// of what is there.
 func fill(c chan time.Time)
 
 // drain empties the buffer of c and reports whether there was a value in it.
@@ -45,6 +78,12 @@ func keepsValues() bool
 // has room: while it has not, ticks are lost. The translator adds the waiting.
 // A goroutine that waits here does not keep a model from finishing.
 func atomicFire(t *timer) {
+	if timed() {
+		elapse(t.due)
+		if t.state == periodic {
+			t.due = nextTick(t.due, t.every)
+		}
+	}
 	if t.state == once {
 		t.state = stopped
 	}
@@ -55,11 +94,15 @@ func atomicFire(t *timer) {
 	}
 }
 
-// atomicSet changes the state of t. It reports whether t was still going to do
-// something, and whether t needs a new goroutine.
-func atomicSet(t *timer, state int) (active, start bool) {
+// atomicSet changes the state of t, which takes d. It reports whether t was
+// still going to do something, and whether t needs a new goroutine.
+func atomicSet(t *timer, state int, d time.Duration) (active, start bool) {
 	active = t.state != stopped
 	t.state = state
+	if timed() {
+		t.due = deadline(d)
+		t.every = d
+	}
 	if t.c != nil {
 		if !keepsValues() && drain(t.c) {
 			active = true
@@ -82,19 +125,26 @@ func run(t *timer) {
 	t.f()
 }
 
-func withChannel(state int) *timer {
+func withChannel(state int, d time.Duration) *timer {
 	c := make(chan time.Time, 1)
 	t := &timer{C: c, made: true, state: state, c: c}
+	if timed() {
+		t.due = deadline(d)
+		t.every = d
+	}
 	go fires(t)
 	return t
 }
 
-func NewTimer(d time.Duration) *time.Timer { return asTimer(withChannel(once)) }
+func NewTimer(d time.Duration) *time.Timer { return asTimer(withChannel(once, d)) }
 
-func After(d time.Duration) <-chan time.Time { return withChannel(once).C }
+func After(d time.Duration) <-chan time.Time { return withChannel(once, d).C }
 
 func AfterFunc(d time.Duration, f func()) *time.Timer {
 	t := &timer{made: true, state: once, f: f, waiting: true}
+	if timed() {
+		t.due = deadline(d)
+	}
 	go run(t)
 	return asTimer(t)
 }
@@ -104,7 +154,7 @@ func Timer_Stop(t *time.Timer) bool {
 	if !p.made {
 		panic("time: Stop called on uninitialized Timer")
 	}
-	active, _ := atomicSet(p, stopped)
+	active, _ := atomicSet(p, stopped, 0)
 	return active
 }
 
@@ -113,7 +163,7 @@ func Timer_Reset(t *time.Timer, d time.Duration) bool {
 	if !p.made {
 		panic("time: Reset called on uninitialized Timer")
 	}
-	active, start := atomicSet(p, once)
+	active, start := atomicSet(p, once, d)
 	if start {
 		go run(p)
 	}
@@ -124,19 +174,19 @@ func NewTicker(d time.Duration) *time.Ticker {
 	if d <= 0 {
 		panic("non-positive interval for NewTicker")
 	}
-	return asTicker(withChannel(periodic))
+	return asTicker(withChannel(periodic, d))
 }
 
 func Tick(d time.Duration) <-chan time.Time {
 	if d <= 0 {
 		return nil
 	}
-	return withChannel(periodic).C
+	return withChannel(periodic, d).C
 }
 
 func Ticker_Stop(t *time.Ticker) {
 	if p := tickerOf(t); p.made {
-		atomicSet(p, stopped)
+		atomicSet(p, stopped, 0)
 	}
 }
 
@@ -148,10 +198,82 @@ func Ticker_Reset(t *time.Ticker, d time.Duration) {
 	if !p.made {
 		panic("time: Reset called on uninitialized Ticker")
 	}
-	atomicSet(p, periodic)
+	atomicSet(p, periodic, d)
 }
 
-func Sleep(d time.Duration) {}
+func Sleep(d time.Duration) {
+	if timed() {
+		atomicWake(deadline(d))
+	}
+}
+
+func atomicWake(due time.Duration) { elapse(due) }
+
+func atomicReadClock(lasting bool) time.Duration { return readClock(lasting) }
+
+func atomicReadClockForStart(lasting bool) time.Duration { return readClock(lasting) }
+
+func Now() time.Time { return timeAt(true, atomicReadClock(true)) }
+
+func Since(t time.Time) time.Duration { return Time_Sub(Now(), t) }
+
+func Until(t time.Time) time.Duration { return Time_Sub(t, Now()) }
+
+// startNow is for a time that the program only measures from.
+func startNow() time.Time { return timeAt(true, atomicReadClockForStart(true)) }
+
+// These are for calls whose result is used up at once.
+func briefNow() time.Time { return timeAt(true, atomicReadClock(false)) }
+
+func briefSince(t time.Time) time.Duration { return Time_Sub(briefNow(), t) }
+
+func briefUntil(t time.Time) time.Duration { return Time_Sub(t, briefNow()) }
+
+func Time_After(t, u time.Time) bool {
+	if isRunning(t) == isRunning(u) {
+		return offset(t) > offset(u)
+	}
+	return isRunning(t)
+}
+
+func Time_Before(t, u time.Time) bool { return Time_After(u, t) }
+
+func Time_Equal(t, u time.Time) bool {
+	return isRunning(t) == isRunning(u) && offset(t) == offset(u)
+}
+
+func Time_Compare(t, u time.Time) int {
+	if Time_After(t, u) {
+		return 1
+	}
+	if Time_After(u, t) {
+		return -1
+	}
+	return 0
+}
+
+func Time_IsZero(t time.Time) bool { return !isRunning(t) && offset(t) == 0 }
+
+func Time_Add(t time.Time, d time.Duration) time.Time {
+	sum := offset(t) + d
+	if isRunning(t) {
+		mark(sum)
+	}
+	return timeAt(isRunning(t), sum)
+}
+
+// Time_Sub returns the longest duration if one of the two is the zero time,
+// since the other is centuries away from it.
+func Time_Sub(t, u time.Time) time.Duration {
+	if isRunning(t) == isRunning(u) {
+		return offset(t) - offset(u)
+	}
+	return farthest(isRunning(t))
+}
+
+func Time_Local(t time.Time) time.Time { return t }
+
+func Time_UTC(t time.Time) time.Time { return t }
 
 func Duration_Nanoseconds(d time.Duration) int64 { return int64(d) }
 

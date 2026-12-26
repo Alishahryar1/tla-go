@@ -18,10 +18,14 @@ import (
 const durationOperators = `Duration(n) == <<n \div 1000000000, n % 1000000000>>
 Nanoseconds(d) == d[1] * 1000000000 + d[2]
 Longer(x, y) == IF x[1] = y[1] THEN x[2] > y[2] ELSE x[1] > y[1]
+IsFarthest(d) == d[2] = 1000000000 \/ d[1] < -2147483647
 AddDuration(x, y) ==
   LET n == x[2] + y[2] IN
-  IF n < 1000000000 THEN <<x[1] + y[1], n>> ELSE <<x[1] + y[1] + 1, n - 1000000000>>
-NegDuration(d) == IF d[2] = 0 THEN <<-d[1], 0>> ELSE <<-d[1] - 1, 1000000000 - d[2]>>
+  IF IsFarthest(x) \/ IsFarthest(y) THEN Assert(FALSE, "` + RangeError + `")
+  ELSE IF n < 1000000000 THEN <<x[1] + y[1], n>> ELSE <<x[1] + y[1] + 1, n - 1000000000>>
+NegDuration(d) ==
+  IF IsFarthest(d) THEN Assert(FALSE, "` + RangeError + `")
+  ELSE IF d[2] = 0 THEN <<-d[1], 0>> ELSE <<-d[1] - 1, 1000000000 - d[2]>>
 RECURSIVE Times(_, _)
 Times(d, n) ==
   IF n < 0 THEN Times(NegDuration(d), -n)
@@ -119,10 +123,10 @@ func (c *compiler) count(r *run, v ssa.Value, pos token.Pos) string {
 	return toInt(c.operand(r, v, pos), v.Type())
 }
 
-// hasTime reports whether values of type t have a time.Time in them. The clock
-// is not modeled, so nothing is known about those.
+// hasTime reports whether values of type t have a time.Time in them. In Go, two
+// of those can differ although they are the same moment.
 func hasTime(t types.Type) bool {
-	if isTime(t, "Time") {
+	if isMoment(t) {
 		return true
 	}
 	if st, ok := structOf(t); ok {
@@ -165,12 +169,16 @@ func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
 	case "keepsValues":
 		return set(map[bool]string{true: "TRUE", false: "FALSE"}[c.pkg.oldTimers]), true
 	case "fill":
-		return buffer(zeroValue(chanElem(in.Call.Args[0]))), true
+		if !c.uses.clock.used {
+			return buffer(zeroTime), true
+		}
+		text := buffer(fmt.Sprintf("<<TRUE, %s[Clock].now>>", r.mem))
+		return text + r.setMem(fmt.Sprintf("[%s EXCEPT ![Clock].seen = TRUE]", r.mem)), true
 	case "drain":
 		full := set(fmt.Sprintf("Len(%s[%s].buf) > 0", r.mem, arg))
 		return full + buffer(""), true
 	}
-	return "", false
+	return c.clockCall(r, in, name)
 }
 
 // fires returns when the timer at address t can fire.

@@ -126,7 +126,7 @@ package could not be checked.
 | `errors`    | Everything                                                                                                                  |                                                          |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
-| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, and calculating with durations                                      | `Now` and everything else about points in time           |
+| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, comparing times                 | Dates, formatting, `Unix` and time zones                 |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -144,12 +144,16 @@ affect the model.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.
-- **Time** is not modeled. A timer or timeout can fire at any moment, whatever its
-  length, and `Sleep` does nothing. So a check also finds what happens only when
-  the machine is very slow.
+- **Time** is simulated. A timer or timeout can fire at any moment, whatever its
+  length, so a check also finds what happens only when the machine is very slow.
+  `time.Now` returns the same moment as before, one just after it, or one at or just
+  after each deadline: a time made with `Add`, or now plus a duration in your code.
+  A limit that is worked out in another way than by multiplying, such as
+  `limit / 2`, may not be tried, so a bug that depends on it can be missed.
 - **Endless loops** can be checked if they come back to an earlier state. One that
   makes a new timer or channel each time around, such as with `time.After`, never
-  does, and the check gives up after `-timeout`.
+  does, and neither does one that keeps setting new deadlines. Then the check gives
+  up after `-timeout`.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit

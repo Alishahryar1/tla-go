@@ -138,7 +138,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* leaves it out of what makes two states different.\n")
 	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
-	b.WriteString(intOperators + durationOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator())
+	b.WriteString(intOperators + durationOperators + clockOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator())
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s

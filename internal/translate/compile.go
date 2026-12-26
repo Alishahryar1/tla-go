@@ -91,12 +91,16 @@ type Point struct {
 
 	cases []string                        // of a select
 	key   func(mem []any, key any) string // shows a key of the map in a loop
+	clock bool                            // whether it reads the clock
 }
 
 // Did returns what a step from p did, given which way it went and memory after
 // it. For a select, that is the case it took, or -1 for the default case. For a
-// loop over a map, it is what came next.
+// loop over a map, it is what came next, and for a look at the clock, the moment.
 func (p Point) Did(which any, mem []any) string {
+	if p.clock {
+		return p.Text + ": " + formatTime([]any{true, which})
+	}
 	switch p.Op {
 	case Select:
 		if n := int(which.(float64)); n >= 0 {
@@ -140,8 +144,8 @@ type step struct {
 	// result and of memory after it.
 	alts []alternative
 
-	// For a loop over a map, next is a function of what comes next, which is
-	// any of these.
+	// For a loop over a map, next is a function of what comes next, and for a
+	// look at the clock, of the moment. It is any of these.
 	picks string
 }
 
@@ -269,6 +273,9 @@ func (r *run) setMem(expr string) string {
 func (c *compiler) operand(r *run, v ssa.Value, pos token.Pos) string {
 	switch v := v.(type) {
 	case *ssa.Const:
+		if isDuration(v.Type()) {
+			c.uses.clock.mention(v)
+		}
 		return c.literal(v, pos)
 	case *ssa.Global:
 		v = c.global(v, pos)
@@ -333,7 +340,8 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if _, isConst := in.Y.(*ssa.Const); !isConst && isNumber(in.Y.Type()) && (in.Op == token.QUO || in.Op == token.REM) {
 			check = c.must(r, b, i, y+" # "+zeroValue(in.Y.Type()), "integer divide by zero")
 		}
-		return check + c.bind(r, r.top(), in, c.binOp(in, x, y)), false
+		text := check + c.bind(r, r.top(), in, c.binOp(in, x, y))
+		return text + c.learn(r, in, r.top().env[in]), false
 	case *ssa.UnOp:
 		switch {
 		case in.Op == token.NOT:
@@ -354,7 +362,11 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if isNumber(in.Type()) {
 			return set(in, convert(arg(in.X), in.X.Type(), in.Type()))
 		}
-		if isPointer(in.Type()) && isDuration(elem(in.Type())) != isDuration(elem(in.X.Type())) {
+		to, from := in.Type(), in.X.Type()
+		if isPointer(to) {
+			to, from = elem(to), elem(from)
+		}
+		if isMoment(to) != isMoment(from) || isPointer(in.Type()) && isDuration(to) != isDuration(from) {
 			c.unsupported(pos, "converting %s to %s", in.X.Type(), in.Type())
 		}
 		return set(in, arg(in.X))
@@ -416,6 +428,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		return c.crash(r, b, i, nil, "panic"+panicValue(in)), true
 	case *ssa.If:
 		cond := arg(in.Cond)
+		if known := slices.Index([]string{"TRUE", "FALSE"}, cond); known >= 0 {
+			return c.jump(r, b, known), true
+		}
 		r.branches++
 		other := r.clone()
 		return fmt.Sprintf("IF %s\nTHEN %s\nELSE %s", cond,
@@ -440,6 +455,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		}
 		callee, args := c.evaluate(r, in)
 		r.top().block, r.top().index = b, i
+		if fn := c.readingFor(in); fn != nil {
+			return c.enter(r, fn, callee, args), true
+		}
 		return c.perform(r, b, i, nil, &in.Call, callee, args), true
 	case *ssa.Defer:
 		return c.pushDefer(r, b, i, in)
@@ -988,7 +1006,7 @@ func (c *compiler) point(key pointKey) *point {
 		}
 		if p.Op == Atomic || p.Op == OnceBegin || p.Op == OnceEnd {
 			name := instr.(*ssa.Call).Call.StaticCallee().Name()
-			p.Text, p.Idle = shimText[name], name == "atomicFire"
+			p.Text, p.Idle, p.clock = shimText[name], name == "atomicFire", strings.HasPrefix(name, "atomicReadClock")
 		}
 	}
 	if at := c.pos(instr); c.pkg.inLibrary(at) {
@@ -1169,6 +1187,12 @@ func (c *compiler) step(p *point) step {
 			if p.Idle {
 				call := &instr.(*ssa.Call).Call
 				s.guard = fires(call.StaticCallee(), c.operand(r, call.Args[0], pos))
+			}
+			if p.clock {
+				s.picks = "Moments(mem, Lengths \\cup mem[Clock].lengths)"
+				if instr.(*ssa.Call).Call.StaticCallee().Name() == "atomicReadClockForStart" {
+					s.picks = "Moments(mem, {})"
+				}
 			}
 			s.next = c.runAtomic(r, b, i)
 			return s

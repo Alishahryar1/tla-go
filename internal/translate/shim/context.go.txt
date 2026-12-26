@@ -1,7 +1,8 @@
 // Package context stands in for the standard package in models. It follows the
 // original closely enough to have the same behaviors, with these differences:
 //
-//   - A timeout can expire at any moment, whatever its length.
+//   - A timeout can expire at any moment, whatever its length. If there is a
+//     clock, that moves it as a timer does.
 //   - There is no mutex. A function whose name starts with atomic runs in one
 //     step, and all other code uses only fields that no longer change, or that
 //     no other goroutine uses.
@@ -11,6 +12,11 @@ import (
 	"context"
 	"time"
 )
+
+// The translator knows these functions, as described in package time.
+func timed() bool
+func deadline(d time.Duration) time.Duration
+func elapse(d time.Duration)
 
 type canceledError struct{ text string }
 
@@ -116,7 +122,12 @@ func atomicCancel(c *node, err error) bool {
 }
 
 // atomicExpire is atomicCancel by a timer.
-func atomicExpire(c *node) bool { return atomicCancel(c, DeadlineExceeded) }
+func atomicExpire(c *node, due time.Duration) bool {
+	if timed() {
+		elapse(due)
+	}
+	return atomicCancel(c, DeadlineExceeded)
+}
 
 func (c *node) cancel(err error) { c.settle(atomicCancel(c, err), err) }
 
@@ -190,9 +201,13 @@ func WithTimeout(parent context.Context, timeout time.Duration) (context.Context
 	if timeout <= 0 {
 		c.cancel(DeadlineExceeded)
 	} else {
-		go expire(c)
+		var due time.Duration
+		if timed() {
+			due = deadline(timeout)
+		}
+		go expire(c, due)
 	}
 	return c, func() { c.cancel(Canceled) }
 }
 
-func expire(c *node) { c.settle(atomicExpire(c), DeadlineExceeded) }
+func expire(c *node, due time.Duration) { c.settle(atomicExpire(c, due), DeadlineExceeded) }

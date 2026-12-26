@@ -64,6 +64,9 @@ func (c *compiler) zeroMemory() string {
 	for _, g := range c.uses.globals {
 		cells = append(cells, zeros(elem(g.Type()))...)
 	}
+	if c.uses.clock.used {
+		cells = append(cells, "NewClock")
+	}
 	return tuple(cells)
 }
 
@@ -91,7 +94,7 @@ type outside struct{}
 
 // isolated are the functions of replaced packages that affect nothing but their
 // arguments and result, and may run functions among their arguments.
-var isolated = []string{"New", "OnceFunc", "Once_Do"}
+var isolated = []string{"New", "OnceFunc", "Once_Do", "Now", "Since", "Until"}
 
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 	prog := c.pkg.ssa.Prog
@@ -269,5 +272,5 @@ func (c *compiler) addresses() string {
 		out += fmt.Sprintf("%s == %d\n", c.name(g), addr)
 		addr += size(elem(g.Type()))
 	}
-	return out
+	return out + c.uses.clock.definitions(addr)
 }

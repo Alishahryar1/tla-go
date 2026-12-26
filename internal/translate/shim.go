@@ -113,6 +113,10 @@ var shimText = map[string]string{
 	"end":          "finish a sync.Once",
 	"atomicFire":   "a timer fires",
 	"atomicSet":    "set a timer",
+	"atomicWake":   "wake up",
+
+	"atomicReadClock":         "read the clock",
+	"atomicReadClockForStart": "read the clock",
 }
 
 // function returns the function to translate for fn.
