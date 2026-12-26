@@ -30,6 +30,7 @@ const (
 	finish                    // after a function that WaitGroup.Go started
 	unwind                    // while a panic runs the deferred calls
 	crash                     // where the program has crashed
+	exit                      // where a goroutine called runtime.Goexit
 )
 
 // Op is what a goroutine does at a point.
@@ -180,13 +181,16 @@ type compiler struct {
 	live      map[*ssa.Function]liveness
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
-	recovers  bool // whether a panic may not be the end
+	recovers  bool // whether a goroutine can unwind and the program goes on
+	exits     bool // whether it can do so because of runtime.Goexit
 }
 
 func (c *compiler) unsupported(pos token.Pos, format string, args ...any) {
 	what := fmt.Sprintf(format, args...)
 	if from, fn := c.outsideLibrary(pos); fn != nil {
-		what = fmt.Sprintf("calling %s: %s (%s)", fn, what, c.pkg.libraryLine(pos))
+		if !c.pkg.inShim(pos) {
+			what = fmt.Sprintf("calling %s: %s (%s)", fn, what, c.pkg.libraryLine(pos))
+		}
 		pos = from
 	}
 	panic(&UnsupportedError{Pos: c.pkg.fset.Position(pos), What: what})
@@ -438,7 +442,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if r.mode != stepping || !c.recovers {
 			return c.crash(r, b, i, nil, "panic"+panicValue(in)), true
 		}
-		text, val := r.let("val", arg(in.X))
+		text, val := r.let("thrown", arg(in.X))
 		none := c.runtimePanic("panic called with nil argument (use GODEBUG=panicnil=1 to disable)")
 		p := c.point(pointKey{kind: crash, block: b, index: i, why: "panic" + panicValue(in)})
 		if p.Text == "panic" {
@@ -468,8 +472,13 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 			return set(in, n)
 		}
 		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && len(fn.Blocks) == 0 {
-			if fn.Name() == "itoa" {
+			switch fn.Name() {
+			case "itoa":
 				return set(in, "ToString("+arg(in.Call.Args[0])+")")
+			case "basicText", "stringText":
+				return set(in, c.uses.textOf(arg(in.Call.Args[0]), fn.Name() == "basicText"))
+			case "exit":
+				return c.exit(r, b, i), true
 			}
 			if text, ok := c.timerCall(r, in, fn.Name()); ok {
 				return text, false
@@ -606,6 +615,7 @@ func (c *compiler) started(v ssa.Value, pos token.Pos) (*ssa.Function, *ssa.Make
 	if !ok {
 		c.unsupported(pos, "calling WaitGroup.Go with a function that is not known here")
 	}
+	fn = c.pkg.function(fn)
 	c.needsBody(fn, pos, "calling")
 	c.entered(fn, pos)
 	return fn, mc
@@ -623,6 +633,10 @@ func (c *compiler) nilCheck(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, v
 // PanicError is in TLC's output when code that is not part of a goroutine
 // would have panicked.
 const PanicError = "tla-go: panic outside a goroutine"
+
+// FormatError is in TLC's output when a value has been formatted that has no
+// model as text.
+const FormatError = "tla-go: value without a model as text"
 
 func (c *compiler) crash(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, text string) string {
 	if r.mode != stepping {
@@ -794,12 +808,13 @@ func (r *run) state(stack string) string {
 // noDefers is what a frame has when no deferred calls are pending.
 const noDefers = "<<>>"
 
-// deferSites returns the defer statements of fn.
+// deferSites returns the defer statements of fn. It leaves out "defer recover()",
+// which does nothing, as no deferred function calls it.
 func deferSites(fn *ssa.Function) []*ssa.Defer {
 	var sites []*ssa.Defer
 	for _, b := range fn.Blocks {
 		for _, instr := range b.Instrs {
-			if d, ok := instr.(*ssa.Defer); ok {
+			if d, ok := instr.(*ssa.Defer); ok && !isRecover(&d.Call) {
 				sites = append(sites, d)
 			}
 		}
@@ -817,13 +832,13 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	if in.DeferStack != nil {
 		c.unsupported(c.pos(in), "defer in a range-over-func loop")
 	}
+	if isRecover(&in.Call) { // see deferSites
+		return "", false
+	}
 	if c.sites[in] == 0 {
 		c.sites[in] = len(c.sites) + 1
 	}
-	if isRecover(&in.Call) { // it does nothing, as no deferred function calls it
-		return "", false
-	}
-	if c.mayRecover(in) {
+	if c.mayRecover(in) || !c.exits && c.mayExit(&in.Call, map[*ssa.Function]bool{}) {
 		c.uses.recovers = true // from the next translation on
 	}
 	call := []string{fmt.Sprint(c.sites[in])}
@@ -1056,6 +1071,8 @@ func (c *compiler) point(key pointKey) *point {
 		p.Op, p.Text = Done, c.pkg.describeOp(Done, args[0])
 	case crash:
 		p.Op, p.Text = Crash, key.why
+	case exit:
+		p.Text = "runtime.Goexit"
 	}
 	if isShim(fn) {
 		p.Pos = token.Position{}

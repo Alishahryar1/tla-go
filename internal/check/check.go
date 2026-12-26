@@ -88,6 +88,9 @@ var ErrRange = errors.New("an integer went outside the range that can be checked
 // ErrPanic means that an invariant would panic.
 var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
 
+// ErrFormat means that the program formats a value whose text is not known.
+var ErrFormat = errors.New("an interface that is formatted with %v or %s holds a value that is not supported there (numbers, strings, booleans and types with an Error or String method are)")
+
 // ErrEndless means that a loop in an invariant went on for too long.
 var ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check (the limit is about 1000)")
 
@@ -118,6 +121,9 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	}
 	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.PanicError) {
 		return Result{}, ErrPanic
+	}
+	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.FormatError) {
+		return Result{}, ErrFormat
 	}
 	if errors.As(err, &failed) && strings.Contains(failed.Output, "StackOverflowError") {
 		return Result{}, ErrEndless
@@ -160,7 +166,7 @@ func newPanic(before, after any) []any {
 	}
 	old := panics(before)
 	for _, p := range panics(after) {
-		if !slices.ContainsFunc(old, func(q []any) bool { return reflect.DeepEqual(p, q) }) {
+		if !slices.ContainsFunc(old, func(q []any) bool { return reflect.DeepEqual(p[:2], q[:2]) || p[0] == q[2] }) {
 			return p
 		}
 	}

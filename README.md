@@ -121,8 +121,10 @@ package could not be checked.
 | Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`, `sync.Once`, `sync.OnceFunc`, `sync/atomic` | Other `sync` types, `TryLock`, `And` and `Or` of atomics |
 | Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                     | Floating-point numbers                                   |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                                           | Everything else                                          |
-| Functions   | Methods, closures, `defer`, `panic`, `recover`                                                                              | `runtime.Goexit`                                         |
+| Functions   | Methods, closures, `defer`, `panic`, `recover`                                                                              |                                                          |
+| `runtime`   | `Goexit`, `Gosched`, `Callers`, and `Stack` of `runtime/debug`                                                              | Everything else                                          |
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`                                                                                                     | Bit operators                                            |
+| `bytes`     | `IndexByte`                                                                                                                 | Everything else                                          |
 | `errors`    | Everything                                                                                                                  |                                                          |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
@@ -164,6 +166,11 @@ affect the model.
 - **`recover`** works as in Go. If no deferred call can recover, a panic is reported
   where it happens, without running the deferred calls. The messages of Go's own
   panics lack details such as the index, so do not compare those.
+- **Stack traces** have no real content: `runtime.Callers` and `debug.Stack` return
+  a placeholder.
+- **Formatting an interface**, such as an `any` with `%v`, works if it holds a
+  number, string or boolean, or has an `Error` or `String` method. For other values
+  the check stops with an error.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
   `fmt.Errorf` or `fmt.Sprintf` panics, that is reported as a panic. Go puts it in
   the text instead.

@@ -91,7 +91,8 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	c := &compiler{
 		pkg:       p,
 		uses:      uses,
-		recovers:  uses.recovers,
+		recovers:  uses.recovers || uses.exits,
+		exits:     uses.exits,
 		inits:     map[*ssa.Function]*relevance{},
 		points:    map[pointKey]*point{},
 		names:     map[ssa.Value]string{},
@@ -107,9 +108,11 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	for len(c.queue) > 0 {
 		next := c.queue[0]
 		c.queue = c.queue[1:]
-		if next.kind == crash {
+		switch next.kind {
+		case crash:
 			crashes = append(crashes, fmt.Sprintf("%q", next.pc))
-		} else {
+		case exit: // only for reports
+		default:
 			steps = append(steps, c.step(next))
 		}
 	}

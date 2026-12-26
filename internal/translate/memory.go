@@ -291,7 +291,7 @@ func (p *Package) describeValue(v ssa.Value) string {
 		return p.describeCall(&v.Call) + "()"
 	case *ssa.Global:
 		return p.qualified(v.Pkg, v.Name())
-	case *ssa.Parameter, *ssa.FreeVar:
+	case *ssa.Parameter, *ssa.FreeVar, *ssa.Builtin:
 		return v.Name()
 	case *ssa.MakeClosure:
 		return v.Fn.Name()

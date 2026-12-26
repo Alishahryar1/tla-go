@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -172,6 +173,14 @@ func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, ver
 		if generic && !hasNoTypeParams(t) {
 			return "a type that may depend on a type parameter"
 		}
+		if types.IsInterface(t) && !isError(t) && (verb == 'v' || verb == 's') {
+			if g.hasFormatter() {
+				return fmt.Sprintf("%%%c for a value that may format itself", verb)
+			}
+			params = append(params, fmt.Sprintf("a%d any", n))
+			text = append(text, fmt.Sprintf("format%c(a%d)", unicode.ToUpper(rune(verb)), n))
+			continue
+		}
 		v := fmt.Sprintf("v%d", n)
 		typ, expr, ok := g.format(verb, t, v)
 		if !ok {
@@ -249,17 +258,22 @@ func (g *generator) known(t types.Type, name string) bool {
 		g.needs = pkg.Path()
 		return false
 	}
-	// A type with a Format method, which an error may hold, formats itself.
+	return !g.hasFormatter()
+}
+
+// hasFormatter reports whether there is a type with a Format method. Its values,
+// which any interface may hold, format themselves.
+func (g *generator) hasFormatter() bool {
 	formatter := g.pkg.Imports["fmt"].Types.Scope().Lookup("Formatter").Type().Underlying().(*types.Interface)
 	for _, pkg := range g.pkgs {
 		for _, obj := range pkg.TypesInfo.Defs {
 			if tn, ok := obj.(*types.TypeName); ok && !types.IsInterface(tn.Type()) &&
 				(types.Implements(tn.Type(), formatter) || types.Implements(types.NewPointer(tn.Type()), formatter)) {
-				return false
+				return true
 			}
 		}
 	}
-	return true
+	return false
 }
 
 func isError(t types.Type) bool {
@@ -285,6 +299,8 @@ func hasNoTypeParams(t types.Type) bool {
 		return true
 	case *types.Pointer:
 		return hasNoTypeParams(t.Elem())
+	case *types.Interface:
+		return t.Empty()
 	case *types.Named: // a local type may use them without saying so
 		pkg := t.Obj().Pkg()
 		return t.TypeArgs().Len() == 0 && (pkg == nil || t.Obj().Parent() == pkg.Scope())
@@ -299,6 +315,9 @@ func shortType(t types.Type) string {
 // callee returns the function to translate for a call of a known function, or
 // nil. If the call is not supported, why says so.
 func (p *Package) callee(call *ssa.CallCommon) (fn *ssa.Function, why string) {
+	if b, ok := call.Value.(*ssa.Builtin); ok && b.Name() == "panic" { // in a go or defer statement
+		return p.shims["errors"].Func("panics"), ""
+	}
 	fn = call.StaticCallee()
 	if fn == nil {
 		return nil, ""

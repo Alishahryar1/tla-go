@@ -162,11 +162,17 @@ func (c *compiler) entered(fn *ssa.Function, from token.Pos) {
 	}
 }
 
+// inShim reports whether pos is in a package that stands in for a standard one.
+func (p *Package) inShim(pos token.Pos) bool {
+	return pos.IsValid() && strings.HasPrefix(p.fset.Position(pos).Filename, "shim/")
+}
+
 // outsideLibrary returns the call that leads to pos, which is in the standard
-// library, from code that is not, and the function that it calls.
+// library or a replacement of it, from code that is not, and the function that
+// it calls.
 func (c *compiler) outsideLibrary(pos token.Pos) (token.Pos, *ssa.Function) {
 	var called *ssa.Function
-	for c.pkg.inLibrary(pos) {
+	for c.pkg.inLibrary(pos) || c.pkg.inShim(pos) {
 		var in *entry // the innermost function around pos
 		for i, e := range c.entries {
 			if s := e.fn.Syntax(); s != nil && s.Pos() <= pos && pos < s.End() && (in == nil || s.Pos() > in.fn.Syntax().Pos()) {

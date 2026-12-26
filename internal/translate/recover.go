@@ -15,24 +15,34 @@ import (
 // function that calls recover empties it. Then the other deferred calls run,
 // and the function returns.
 //
+// runtime.Goexit does the same with a value of nil, but recover does not stop it.
+// A panic in between replaces it, but only until that is recovered.
+//
 // If no pending call can recover, the program ends whatever they do. Then the
 // panic is reported right where it happens, and so it always is for models that
 // do not use recover.
 
-const noPanic = "<<>>"
+const noFrames = "<<>>"
 
 const recoverOperators = `
+\* A panic is its pc, its value and the pc of the Goexit that goes on after it, if any.
+Exiting(panic) == panic[2][1] = 0
 Panicking(f) == "panic" \in DOMAIN f /\ f.panic # <<>>
 CanRecover(stack) ==
   \E i \in DOMAIN stack :
     "defers" \in DOMAIN stack[i] /\ \E k \in DOMAIN stack[i].defers : stack[i].defers[k][1] \in Recovering
 RECURSIVE Unwound(_, _)
-\* The stack after a panic, down to the first frame with a deferred call.
+Replacing(f, panic) == IF Panicking(f) THEN [panic EXCEPT ![3] = f.panic[3]] ELSE panic
+\* The stack after a panic, down to the first frame with a deferred call. The frame
+\* of a goroutine that WaitGroup.Go started counts as one, if the program goes on.
 Unwound(stack, panic) ==
-  IF ~CanRecover(stack) THEN <<[pc |-> panic[1], val |-> panic[2]]>>
-  ELSE IF "defers" \in DOMAIN Last(stack) /\ Len(Last(stack).defers) > 0
-  THEN Append(Front(stack), Unwinding(Last(stack), panic))
-  ELSE Unwound(Front(stack), panic)
+  IF ~Exiting(panic) /\ ~CanRecover(stack) THEN <<[pc |-> panic[1], val |-> panic[2]]>>
+  ELSE IF Len(stack) = 0 \/ (Exiting(panic) /\ "wg" \in DOMAIN Last(stack)) THEN stack
+  ELSE LET f == Last(stack)
+           p == IF Exiting(panic) THEN panic ELSE Replacing(f, panic)
+       IN IF "defers" \in DOMAIN f /\ Len(f.defers) > 0 THEN Append(Front(stack), Unwinding(f, p))
+          ELSE Unwound(Front(stack), p)
+AfterPanic(p) == IF p = <<>> \/ p[3] = "" THEN <<>> ELSE <<p[3], <<0, 0>>, p[3]>>
 \* The frame whose deferred call is the function on top of stack.
 RECURSIVE Deferrer(_)
 Deferrer(stack) ==
@@ -42,7 +52,7 @@ Recovered(stack) ==
   IF i > 0 /\ Panicking(stack[i]) THEN stack[i].panic[2] ELSE <<0, 0>>
 AfterRecover(stack) ==
   LET i == Deferrer(stack) IN
-  IF i > 0 /\ Panicking(stack[i]) THEN [stack EXCEPT ![i].panic = <<>>] ELSE stack
+  IF i > 0 /\ Panicking(stack[i]) THEN [stack EXCEPT ![i].panic = AfterPanic(@)] ELSE stack
 `
 
 // recoverRules returns the operators for recover, once all points are known.
@@ -95,17 +105,40 @@ func (c *compiler) unwind(r *run) string {
 	rest := r.clone()
 	rest.top().defers, rest.top().panic = noDefers, ""
 	stack := r.base + " \\o <<f>>"
-	return fmt.Sprintf("IF Panicking(f) /\\ (Len(f.defers) = 0 \\/ ~CanRecover(%s))\nTHEN %s\nELSE IF Len(f.defers) = 0\nTHEN %s\nELSE ",
+	return fmt.Sprintf("IF Panicking(f) /\\ (Len(f.defers) = 0 \\/ (~Exiting(f.panic) /\\ ~CanRecover(%s)))\nTHEN %s\nELSE IF Len(f.defers) = 0\nTHEN %s\nELSE ",
 		stack, r.state(fmt.Sprintf("Unwound(%s, f.panic)", stack)), indent(c.walk(rest, b, 0))) +
 		c.runLast(r, b, 0)
 }
 
-// throw returns the state after a panic at p with a value.
+// exit returns the state after a call of runtime.Goexit at instruction i of b.
+func (c *compiler) exit(r *run, b *ssa.BasicBlock, i int) string {
+	c.onlyInSteps(r, c.pos(b.Instrs[i]))
+	if !c.exits {
+		c.uses.exits = true // from the next translation on
+		return r.state(noFrames)
+	}
+	for _, f := range r.frames[:len(r.frames)-1] {
+		if !isShim(f.fn) { // the caller, rather than the replacement of Goexit
+			b, i = f.block, f.index
+		}
+	}
+	p := c.point(pointKey{kind: exit, block: b, index: i})
+	return c.throw(r, p, nilInterface)
+}
+
+// throw returns the state after a panic at p with a value, or nil for Goexit.
 func (c *compiler) throw(r *run, p *point, value string) string {
-	panics := fmt.Sprintf("<<%q, %s>>", p.pc, value)
+	next := ""
+	if p.kind == exit {
+		next = p.pc
+	}
+	panics := fmt.Sprintf("<<%q, %s, %q>>", p.pc, value, next)
 	stack := r.base
 	for i := len(r.frames) - 1; i >= 0; i-- { // from the last one with pending calls
 		if f := *r.frames[i]; f.defers != "" && f.defers != noDefers {
+			if f.panic != "" && p.kind != exit {
+				panics = fmt.Sprintf("Replacing([panic |-> %s], %s)", f.panic, panics)
+			}
 			f.panic = panics
 			stack += " \\o " + tuple(append(c.waiting(r.frames[:i]), c.record(c.unwindPoint(f.fn), &f, "0")))
 			break
@@ -130,7 +163,7 @@ func (c *compiler) recovered(r *run, in *ssa.Call) string {
 			return c.bind(r, f, in, nilInterface)
 		}
 		text := c.bind(r, f, in, fmt.Sprintf("IF %s = <<>> THEN %s ELSE %s[2]", by.panic, nilInterface, by.panic))
-		by.panic = noPanic
+		by.panic = fmt.Sprintf("AfterPanic(%s)", by.panic)
 		return text
 	}
 	if r.base == "<<>>" {
@@ -173,10 +206,50 @@ func (c *compiler) mayRecover(site *ssa.Defer) bool {
 	if op, _ := sharedCall(&site.Call); op != None {
 		return false
 	}
+	if c.exits { // it might call Goexit, which stops a panic too
+		return true
+	}
 	if fn, _ := c.pkg.callee(&site.Call); fn != nil {
 		return callsRecover(fn)
 	}
 	return slices.ContainsFunc(c.targets(&site.Call), func(t target) bool { return callsRecover(t.fn) })
+}
+
+// mayExit reports whether call can end up in runtime.Goexit. This has to be known
+// before the call is translated: after a panic, that only happens if the program
+// may go on. It skips the functions in seen.
+func (c *compiler) mayExit(call *ssa.CallCommon, seen map[*ssa.Function]bool) bool {
+	var fns []*ssa.Function
+	if fn, _ := c.pkg.callee(call); fn != nil {
+		fns = append(fns, fn)
+	} else if _, ok := call.Value.(*ssa.Builtin); !ok {
+		for _, t := range c.targets(call) {
+			fns = append(fns, t.fn)
+		}
+	}
+	for _, fn := range fns {
+		if seen[fn] {
+			continue
+		}
+		seen[fn] = true
+		if isShim(fn) && fn.Name() == "exit" {
+			return true
+		}
+		if obj := fn.Object(); len(fn.Blocks) == 0 && obj != nil && obj.Pkg() != nil && !c.pkg.imports().standard(obj.Pkg().Path()) {
+			c.require(obj.Pkg().Path())
+		}
+		for _, b := range fn.Blocks {
+			for _, instr := range b.Instrs {
+				if _, ok := instr.(*ssa.Go); ok {
+					continue
+				}
+				if in, ok := instr.(ssa.CallInstruction); ok && c.mayExit(in.Common(), seen) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // callsRecover reports whether fn, or the method that it stands for, does.

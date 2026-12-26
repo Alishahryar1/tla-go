@@ -1,0 +1,19 @@
+// Package runtime stands in for parts of the standard package in models.
+package runtime
+
+// exit ends the goroutine after its deferred calls. The translator knows it.
+func exit()
+
+func Goexit() { exit() }
+
+// Gosched does nothing: other goroutines can run between any two steps.
+func Gosched() {}
+
+// Callers finds one caller, that no program can tell anything about.
+func Callers(skip int, pc []uintptr) int {
+	if len(pc) == 0 {
+		return 0
+	}
+	pc[0] = 1
+	return 1
+}
