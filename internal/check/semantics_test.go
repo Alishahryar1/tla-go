@@ -117,8 +117,10 @@ func sameAsGo(t *testing.T, programs string, names []string) {
 	t.Helper()
 
 	imports := ""
-	if strings.Contains(programs, "strings.") {
-		imports = "import \"strings\"\n\n"
+	for _, pkg := range []string{"strings", "sync"} {
+		if strings.Contains(programs, pkg+".") {
+			imports += fmt.Sprintf("import %q\n\n", pkg)
+		}
 	}
 	var calls strings.Builder
 	for _, n := range names {
@@ -261,7 +263,6 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 // Code that is not understood must be an error, never a pass.
 func TestUnsupported(t *testing.T) {
 	tests := []struct{ name, decls, body, want string }{
-		{"channel", "", "c := make(chan int); c <- 1", "channels"},
 		{"division", "", "x = x / 2", "/ operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
 		{"string", `var s = "a"`, `s = "b"`, "string"},
@@ -275,6 +276,13 @@ func TestUnsupported(t *testing.T) {
 		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
 		{"string field", "var s struct{ n string }", "s.n = \"b\"", "string"},
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
+		{"copied wait group", "var wg sync.WaitGroup", "w := wg; w.Wait()", "copying a sync.WaitGroup"},
+		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
+		{"channel of strings", "var c chan string", "<-c", "values of type string"},
+		{"channel used in init", "var c = make(chan int, 1)\nfunc init() { c <- 1 }", "x = <-c", "using a channel in package initialization"},
+		{"channel used in an invariant", "var c chan bool\n//tla:invariant\nfunc inv() bool { return <-c }", "x = 1", "an invariant that does more"},
+		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "outside the package"},
+		{"deferred WaitGroup.Go", "var wg sync.WaitGroup", "defer wg.Go(func() {})", "deferring WaitGroup.Go"},
 		{"closure as a value", "func do(f func()) { f() }", "do(func() { x++ })", "func()"},
 		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
 		{"init function", "func init() { for i := range 3 { x += i } }", "x++", "loop"},

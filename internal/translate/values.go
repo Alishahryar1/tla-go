@@ -28,9 +28,17 @@ func isPointer(t types.Type) bool {
 	return ok
 }
 
-func isMutex(t types.Type) bool {
+func isChan(t types.Type) bool {
+	_, ok := t.Underlying().(*types.Chan)
+	return ok
+}
+
+func isMutex(t types.Type) bool     { return isSync(t, "Mutex") }
+func isWaitGroup(t types.Type) bool { return isSync(t, "WaitGroup") }
+
+func isSync(t types.Type, name string) bool {
 	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync" && n.Obj().Name() == "Mutex"
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync" && n.Obj().Name() == name
 }
 
 func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
@@ -92,7 +100,7 @@ var comparison = map[token.Token]string{
 
 func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	t := in.X.Type()
-	if !isInt(t) && !isBool(t) && !isPointer(t) {
+	if !isInt(t) && !isBool(t) && !isPointer(t) && !isChan(t) {
 		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
 	}
 	if op, ok := comparison[in.Op]; ok {

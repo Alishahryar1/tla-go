@@ -26,6 +26,7 @@ const (
 	local                     // before local code, to break up loops and long steps
 	resume                    // after a call, waiting for its result
 	deferred                  // before a shared operation that was deferred
+	finish                    // after a function that WaitGroup.Go started
 	crash                     // where the program has crashed
 )
 
@@ -39,10 +40,30 @@ const (
 	Lock
 	Unlock
 	Spawn
+	Send
+	Receive
+	Select
+	Close
+	Add  // to a WaitGroup
+	Done // which is Add(-1)
+	Wait
+	SpawnDone // WaitGroup.Go
 	Crash
 )
 
-var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock"}
+var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
+	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for"}
+
+// tool names what op uses, for errors.
+func (op Op) tool() string {
+	switch op {
+	case Lock, Unlock:
+		return "a mutex"
+	case Add, Done, Wait, SpawnDone:
+		return "a WaitGroup"
+	}
+	return "a channel"
+}
 
 // Point is a place where a goroutine can be between two steps.
 type Point struct {
@@ -50,6 +71,20 @@ type Point struct {
 	Func string
 	Pos  token.Position
 	Text string // what the goroutine does next; empty for local code
+
+	cases []string // of a select
+}
+
+// Did returns what a step from p did, given the case of the select it took, or
+// -1 for the default case.
+func (p Point) Did(which int) string {
+	switch {
+	case p.Op != Select:
+		return p.Text
+	case which < 0:
+		return "select: default"
+	}
+	return "select: " + p.cases[which]
 }
 
 type pointKey struct {
@@ -57,6 +92,7 @@ type pointKey struct {
 	block *ssa.BasicBlock
 	index int
 	site  *ssa.Defer // for a deferred operation
+	why   string     // for a crash
 }
 
 type point struct {
@@ -72,6 +108,10 @@ type step struct {
 	size  int
 	born  string // first state of the started goroutine, if any
 	next  string // new state of the goroutine and of memory
+
+	// For a send, receive or select, next is a function of the operation's
+	// result and of memory after it.
+	alts []alternative
 }
 
 // Limits on the local code in one step. Reaching one only splits the step.
@@ -90,6 +130,7 @@ type compiler struct {
 	globals   []*ssa.Global
 	names     map[ssa.Value]string // TLA+ names of globals and local values
 	sites     map[*ssa.Defer]int
+	receivers []receiver
 	live      map[*ssa.Function]liveness
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 }
@@ -234,8 +275,8 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	arg := func(v ssa.Value) string { return c.operand(r, v, pos) }
 	set := func(v ssa.Value, expr string) (string, bool) { return c.bind(r, r.top(), v, expr), false }
 
-	if op, addr := sharedOp(instr); op != None {
-		return c.execShared(r, b, i, op, addr)
+	if op, args := sharedOp(instr); op != None {
+		return c.execShared(r, b, i, op, args)
 	}
 	switch in := instr.(type) {
 	case *ssa.DebugRef, *ssa.Phi: // a phi gets its value on the jump into its block
@@ -264,6 +305,8 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		text, _ := set(in, fmt.Sprintf("Len(%s) + 1", r.mem))
 		r.fresh[r.top().env[in]] = true
 		return text + r.setMem(r.mem+" \\o "+tuple(zeros(elem(in.Type())))), false
+	case *ssa.MakeChan:
+		return c.makeChan(r, b, i, in), false
 	case *ssa.FieldAddr:
 		x := arg(in.X)
 		check := c.nilCheck(r, b, i, nil, in.X, x)
@@ -326,16 +369,26 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 
 // execShared translates an operation on memory. If other goroutines could
 // notice it, it ends the step.
-func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, addr ssa.Value) (string, bool) {
+func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ssa.Value) (string, bool) {
 	instr := b.Instrs[i]
 	pos := c.pos(instr)
-	if op == Spawn {
+	switch op {
+	case Spawn:
 		if r.mode != stepping {
 			c.unsupported(pos, "a go statement in %s", r.mode)
 		}
 		c.call(r, instr.(*ssa.Go))
 		return c.stop(r, shared, b, i, nil), true
+	case Send, Receive, Select, Close:
+		c.onlyInSteps(r, op, pos)
+		if v, ok := instr.(*ssa.UnOp); ok {
+			c.checkType(chanElem(v.X), pos)
+		}
+		return c.stop(r, shared, b, i, nil), true
+	case SpawnDone:
+		c.started(args[1], pos)
 	}
+	addr := args[0]
 	a := c.operand(r, addr, pos)
 	text := c.nilCheck(r, b, i, nil, addr, a)
 	hidden := private(addr) || r.fresh[a]
@@ -352,13 +405,31 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, addr ssa.
 			return text + r.setMem(store(r.mem, a, val.Type(), c.operand(r, val, pos))), false
 		}
 	}
+	c.onlyInSteps(r, op, pos)
+	return text + c.stop(r, shared, b, i, nil), true
+}
+
+func (c *compiler) onlyInSteps(r *run, op Op, pos token.Pos) {
 	switch r.mode {
 	case invariant:
 		c.unsupported(pos, "an invariant that does more than read variables")
 	case initializing:
-		c.unsupported(pos, "using a mutex in %s", r.mode)
+		c.unsupported(pos, "using %s in %s", op.tool(), r.mode)
 	}
-	return text + c.stop(r, shared, b, i, nil), true
+}
+
+// started returns the function that WaitGroup.Go starts, and its closure if it
+// has one.
+func (c *compiler) started(v ssa.Value, pos token.Pos) (*ssa.Function, *ssa.MakeClosure) {
+	mc, _ := v.(*ssa.MakeClosure)
+	if mc != nil {
+		v = mc.Fn
+	}
+	fn, ok := v.(*ssa.Function)
+	if !ok || len(fn.Blocks) == 0 {
+		c.unsupported(pos, "calling WaitGroup.Go with a function that is not known here")
+	}
+	return fn, mc
 }
 
 // nilCheck returns text that crashes the program if the pointer v, with value
@@ -378,8 +449,7 @@ func (c *compiler) crash(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, text
 	if r.mode != stepping {
 		return fmt.Sprintf("Assert(FALSE, %q)", PanicError)
 	}
-	p := c.point(pointKey{crash, b, i, site})
-	p.Text = text
+	p := c.point(pointKey{crash, b, i, site, text})
 	return fmt.Sprintf("[stack |-> <<[pc |-> %q]>>, mem |-> %s]", p.pc, r.mem)
 }
 
@@ -542,8 +612,12 @@ func (c *compiler) pushDefer(r *run, in *ssa.Defer) (string, bool) {
 		c.sites[in] = len(c.sites) + 1
 	}
 	call := []string{fmt.Sprint(c.sites[in])}
-	if op, addr := sharedCall(&in.Call); op != None {
-		call = append(call, c.operand(r, addr, c.pos(in)))
+	if op, args := sharedCall(&in.Call); op == SpawnDone {
+		c.unsupported(c.pos(in), "deferring WaitGroup.Go")
+	} else if op != None {
+		for _, a := range args {
+			call = append(call, c.operand(r, a, c.pos(in)))
+		}
 	} else {
 		_, closure, args := c.call(r, in)
 		if closure != "" {
@@ -580,11 +654,12 @@ func (c *compiler) runDefers(r *run, b *ssa.BasicBlock, i int) string {
 }
 
 func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, call string) string {
-	if op, addr := sharedCall(&site.Call); op != None {
-		if r.mode != stepping {
-			c.unsupported(c.pos(site), "using a mutex in %s", r.mode)
+	if op, args := sharedCall(&site.Call); op != None {
+		c.onlyInSteps(r, op, c.pos(site))
+		var check string
+		if op != Close { // which has its own message for nil
+			check = c.nilCheck(r, b, i, site, args[0], call+"[2]")
 		}
-		check := c.nilCheck(r, b, i, site, addr, call+"[2]")
 		return check + c.stop(r, deferred, b, i, site)
 	}
 	fn, next := c.callee(site), 2
@@ -611,17 +686,22 @@ func (c *compiler) stop(r *run, kind pointKind, b *ssa.BasicBlock, i int, site *
 	var frames []string
 	last := len(r.frames) - 1
 	for _, f := range r.frames[:last] {
-		frames = append(frames, c.record(c.point(pointKey{resume, f.block, f.index, nil}), f))
+		ret := "0" // set, but not used, by deferred calls
+		if call, ok := f.block.Instrs[f.index].(*ssa.Call); ok {
+			ret = zeroResult(call.Call.Signature().Results())
+		}
+		frames = append(frames, c.record(c.point(pointKey{kind: resume, block: f.block, index: f.index}), f, ret))
 	}
-	frames = append(frames, c.record(c.point(pointKey{kind, b, i, site}), r.top()))
+	frames = append(frames, c.record(c.point(pointKey{kind: kind, block: b, index: i, site: site}), r.top(), ""))
 	if r.base == "<<>>" {
 		return r.state(tuple(frames))
 	}
 	return r.state(r.base + " \\o " + tuple(frames))
 }
 
-// record returns the TLA+ value of f stopped at p.
-func (c *compiler) record(p *point, f *frame) string {
+// record returns the TLA+ value of f stopped at p, with the result it has if p
+// is a resume point.
+func (c *compiler) record(p *point, f *frame, ret string) string {
 	fields := []string{fmt.Sprintf("pc |-> %q", p.pc)}
 	for _, v := range c.liveAt(p) {
 		expr, ok := f.env[v]
@@ -634,10 +714,6 @@ func (c *compiler) record(p *point, f *frame) string {
 		fields = append(fields, "defers |-> "+f.defers)
 	}
 	if p.kind == resume {
-		ret := "0" // set, but not used, by deferred calls
-		if call, ok := p.block.Instrs[p.index].(*ssa.Call); ok {
-			ret = zeroResult(call.Call.Signature().Results())
-		}
 		fields = append(fields, "ret |-> "+ret)
 	}
 	return "[" + strings.Join(fields, ", ") + "]"
@@ -661,9 +737,9 @@ func (c *compiler) liveAt(p *point) []ssa.Value {
 		c.live[fn] = newLiveness(fn)
 	}
 	var live valueSet
-	if call, ok := p.block.Instrs[p.index].(*ssa.Call); ok && p.kind == resume {
+	if v, ok := p.block.Instrs[p.index].(ssa.Value); ok && p.kind == resume {
 		live = c.live[fn].at(p.block, p.index+1)
-		delete(live, call)
+		delete(live, v)
 	} else {
 		live = c.live[fn].at(p.block, p.index)
 	}
@@ -686,33 +762,61 @@ func (c *compiler) point(key pointKey) *point {
 	p.Func, p.Pos = fn.Name(), c.pkg.fset.Position(c.pos(instr))
 	switch key.kind {
 	case shared:
-		var addr ssa.Value
-		if p.Op, addr = sharedOp(instr); p.Op == Spawn {
+		var args []ssa.Value
+		switch p.Op, args = sharedOp(instr); p.Op {
+		case Spawn:
 			p.Text = "go " + c.callee(instr.(*ssa.Go)).Name()
-		} else {
-			p.Text = verbs[p.Op] + " " + describeAddr(addr)
+		case SpawnDone:
+			fn, _ := c.started(args[1], c.pos(instr))
+			p.Text = fmt.Sprintf("go %s in %s", fn.Name(), describeAddr(args[0]))
+		case Select:
+			cases, _ := commsOf(instr)
+			for _, k := range cases {
+				p.cases = append(p.cases, k.String())
+			}
+			p.Text = "select {" + strings.Join(p.cases, ", ") + "}"
+		default:
+			p.Text = describeOp(p.Op, args[0])
 		}
 	case deferred:
-		var addr ssa.Value
-		p.Op, addr = sharedCall(&key.site.Call)
-		p.Text = verbs[p.Op] + " " + describeAddr(addr) + " (deferred)"
+		var args []ssa.Value
+		p.Op, args = sharedCall(&key.site.Call)
+		p.Text = describeOp(p.Op, args[0]) + " (deferred)"
+	case finish:
+		_, args := sharedOp(instr)
+		p.Op, p.Text = Done, describeOp(Done, args[0])
 	case crash:
-		p.Op = Crash
+		p.Op, p.Text = Crash, key.why
 	}
 	c.points[key] = p
 	c.queue = append(c.queue, p)
 	return p
 }
 
-// sharedOp classifies an instruction that other goroutines may observe.
-func sharedOp(instr ssa.Instruction) (Op, ssa.Value) {
+func describeOp(op Op, arg ssa.Value) string {
+	if op == Send || op == Receive || op == Close {
+		return verbs[op] + " " + describeChan(arg)
+	}
+	return verbs[op] + " " + describeAddr(arg)
+}
+
+// sharedOp classifies an instruction that other goroutines may observe. The
+// first argument is what it works on.
+func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 	switch in := instr.(type) {
 	case *ssa.UnOp:
-		if in.Op == token.MUL {
-			return Read, in.X
+		switch in.Op {
+		case token.MUL:
+			return Read, []ssa.Value{in.X}
+		case token.ARROW:
+			return Receive, []ssa.Value{in.X}
 		}
 	case *ssa.Store:
-		return Write, in.Addr
+		return Write, []ssa.Value{in.Addr}
+	case *ssa.Send:
+		return Send, []ssa.Value{in.Chan}
+	case *ssa.Select:
+		return Select, nil
 	case *ssa.Go:
 		return Spawn, nil
 	case *ssa.Call:
@@ -721,20 +825,25 @@ func sharedOp(instr ssa.Instruction) (Op, ssa.Value) {
 	return None, nil
 }
 
-func sharedCall(call *ssa.CallCommon) (Op, ssa.Value) {
+var syncMethods = map[string]Op{
+	"(*sync.Mutex).Lock":     Lock,
+	"(*sync.Mutex).Unlock":   Unlock,
+	"(*sync.WaitGroup).Add":  Add,
+	"(*sync.WaitGroup).Done": Done,
+	"(*sync.WaitGroup).Wait": Wait,
+	"(*sync.WaitGroup).Go":   SpawnDone,
+}
+
+func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
+	if b, ok := call.Value.(*ssa.Builtin); ok && b.Name() == "close" {
+		return Close, call.Args
+	}
 	fn := call.StaticCallee()
-	if fn == nil || fn.Object() == nil {
+	if fn == nil || fn.Object() == nil || len(call.Args) == 0 { // without arguments, it is a bound method
 		return None, nil
 	}
-	switch fn.Object().(*types.Func).FullName() {
-	case "(*sync.Mutex).Lock":
-		if len(call.Args) == 1 {
-			return Lock, call.Args[0]
-		}
-	case "(*sync.Mutex).Unlock":
-		if len(call.Args) == 1 {
-			return Unlock, call.Args[0]
-		}
+	if op := syncMethods[fn.Object().(*types.Func).FullName()]; op != None {
+		return op, call.Args
 	}
 	return None, nil
 }
@@ -755,6 +864,18 @@ func (c *compiler) step(p *point) step {
 	b, i, instr := p.block, p.index, p.block.Instrs[p.index]
 	pos := c.pos(instr)
 	r := newRun(stepping, "base", "mem")
+	crashIf := func(cond, why string) string {
+		return fmt.Sprintf("IF %s\nTHEN %s\nELSE ", cond, c.crash(r, b, p.index, p.site, why))
+	}
+	add := func(delta string) string {
+		return crashIf(fmt.Sprintf("mem[%s] + %s < 0", s.addr, delta), "sync: negative WaitGroup counter") +
+			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = @ + %s]", s.addr, delta))
+	}
+	if p.kind == finish {
+		s.addr = "f.wg"
+		s.next = add("(-1)") + r.state("base")
+		return s
+	}
 	f := r.push(b.Parent())
 	f.visited[b] = true
 	for _, v := range c.liveAt(p) {
@@ -769,8 +890,8 @@ func (c *compiler) step(p *point) step {
 		s.next = c.walk(r, b, i)
 		return s
 	case resume:
-		if call, ok := instr.(*ssa.Call); ok {
-			f.env[call] = "f.ret"
+		if v, ok := instr.(ssa.Value); ok {
+			f.env[v] = "f.ret"
 			i++
 		} // otherwise it is RunDefers, which goes on to the next deferred call
 		s.next = c.walk(r, b, i)
@@ -779,10 +900,16 @@ func (c *compiler) step(p *point) step {
 		s.addr = "Last(f.defers)[2]"
 		f.defers = "Front(f.defers)"
 	case shared:
+		if p.Op == Send || p.Op == Receive || p.Op == Select {
+			c.communicate(&s, r, b, i)
+			return s
+		}
 		i++
-		if _, addr := sharedOp(instr); addr != nil {
-			s.addr = c.operand(r, addr, pos)
-			s.size = size(elem(addr.Type()))
+		if _, args := sharedOp(instr); args != nil {
+			s.addr = c.operand(r, args[0], pos)
+			if p.Op == Read || p.Op == Write {
+				s.size = size(elem(args[0].Type()))
+			}
 		}
 	}
 
@@ -803,6 +930,31 @@ func (c *compiler) step(p *point) step {
 	case Spawn:
 		fn, closure, args := c.call(r, instr.(*ssa.Go))
 		s.born = c.enter(newRun(stepping, "<<>>", "mem"), fn, closure, args)
+		r.mem = "born.mem"
+	case Close:
+		effect = crashIf(s.addr+" = 0", "close of nil channel") +
+			crashIf(fmt.Sprintf("mem[%s].closed", s.addr), "close of closed channel") +
+			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s].closed = TRUE]", s.addr))
+	case Add:
+		if p.kind == deferred {
+			effect = add("Last(f.defers)[3]")
+		} else {
+			effect = add(c.operand(r, instr.(*ssa.Call).Call.Args[1], pos))
+		}
+	case Done:
+		effect = add("(-1)")
+	case Wait:
+		s.guard = fmt.Sprintf("mem[%s] = 0", s.addr)
+	case SpawnDone: // Add, then a goroutine that calls the function and then Done
+		fn, mc := c.started(instr.(*ssa.Call).Call.Args[1], pos)
+		var closure string
+		if mc != nil {
+			closure = c.operand(r, mc, pos)
+		}
+		after := c.point(pointKey{kind: finish, block: b, index: p.index})
+		born := newRun(stepping, fmt.Sprintf("<<[pc |-> %q, wg |-> %s]>>", after.pc, s.addr), "mem")
+		added := born.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = @ + 1]", s.addr))
+		s.born = added + c.enter(born, fn, closure, nil)
 		r.mem = "born.mem"
 	}
 	s.next = effect + c.walk(r, b, i)
@@ -880,8 +1032,6 @@ func indent(s string) string { return strings.ReplaceAll(s, "\n", "\n  ") }
 
 func describe(instr ssa.Instruction) string {
 	switch instr.(type) {
-	case *ssa.Send, *ssa.MakeChan, *ssa.Select:
-		return "channels"
 	case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.TypeAssert:
 		return "interfaces"
 	case *ssa.MakeMap, *ssa.MapUpdate, *ssa.Lookup:

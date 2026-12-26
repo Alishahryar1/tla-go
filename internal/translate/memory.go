@@ -11,8 +11,8 @@ import (
 
 // Memory is a sequence of cells, as in a real machine, so a pointer is just an
 // index into it and nil is 0. Package variables come first, at fixed addresses,
-// and allocation appends cells. An integer, boolean, pointer or mutex takes one
-// cell, and a struct takes the cells of its fields in order.
+// and allocation appends cells. An integer, boolean, pointer, channel, mutex or
+// WaitGroup takes one cell, and a struct the cells of its fields in order.
 //
 // In a local variable a struct is the sequence of its cells.
 
@@ -63,24 +63,31 @@ func offset(st *types.Struct, field int) int {
 	return n
 }
 
-func hasMutex(t types.Type) bool {
+// lockIn returns the type in t, if any, that must not be copied.
+func lockIn(t types.Type) string {
 	if st, ok := structOf(t); ok {
 		for f := range st.Fields() {
-			if hasMutex(f.Type()) {
-				return true
+			if name := lockIn(f.Type()); name != "" {
+				return name
 			}
 		}
 	}
-	return isMutex(t)
+	switch {
+	case isMutex(t):
+		return "sync.Mutex"
+	case isWaitGroup(t):
+		return "sync.WaitGroup"
+	}
+	return ""
 }
 
 // checkType fails unless values of type t can be held in a local variable.
 func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	_, isStruct := structOf(t)
 	switch {
-	case hasMutex(t):
-		c.unsupported(pos, "copying a sync.Mutex")
-	case !isInt(t) && !isBool(t) && !isPointer(t) && !isStruct:
+	case lockIn(t) != "":
+		c.unsupported(pos, "copying a %s", lockIn(t))
+	case !isInt(t) && !isBool(t) && !isPointer(t) && !isChan(t) && !isStruct:
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
@@ -186,6 +193,12 @@ func format(mem []any, addr int, t types.Type, depth int) string {
 			return "locked"
 		}
 		return "unlocked"
+	case isChan(t):
+		target := int(cell().(float64))
+		if target == 0 {
+			return "nil"
+		}
+		return formatChan(mem[target-1].(map[string]any), t.Underlying().(*types.Chan).Elem())
 	case isPointer(t):
 		target := int(cell().(float64))
 		if target == 0 {
@@ -195,7 +208,7 @@ func format(mem []any, addr int, t types.Type, depth int) string {
 			return "&..."
 		}
 		return "&" + format(mem, target, elem(t), depth-1)
-	case isInt(t) || isBool(t):
+	case isInt(t) || isBool(t) || isWaitGroup(t):
 		return fmt.Sprint(cell())
 	}
 	return "" // not supported, so there is nothing to show

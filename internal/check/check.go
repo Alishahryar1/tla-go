@@ -8,7 +8,6 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/Alishahryar1/tla-go/internal/tlc"
@@ -123,7 +122,7 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 		return result, nil
 	}
 
-	v := &Violation{Steps: steps(spec, r.Trace), Pending: pending(spec, r.Trace[len(r.Trace)-1])}
+	v := &Violation{Steps: steps(spec, r.Trace[1:]), Pending: pending(spec, r.Trace[len(r.Trace)-1])}
 	switch {
 	case r.Outcome == tlc.Deadlock:
 		v.Kind = Deadlock
@@ -140,21 +139,21 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	return result, nil
 }
 
-// steps describes how the trace gets from each state to the next. Only the
-// goroutine that takes a step changes its own stack, which identifies it.
-func steps(spec *translate.Spec, trace []tlc.State) []Step {
+// steps describes the steps that led to each of the states.
+func steps(spec *translate.Spec, states []tlc.State) []Step {
 	var out []Step
-	for i := 1; i < len(trace); i++ {
-		before, after := stacks(trace[i-1]), stacks(trace[i])
-		for g := range before {
-			if reflect.DeepEqual(before[g], after[g]) {
-				continue
-			}
-			if s := describe(spec, trace[i], g, before[g]); s.Action != "" {
-				out = append(out, s)
-			}
-			break
+	for _, s := range states {
+		action := s["action"].([]any)
+		num := func(i int) int { return int(action[i].(float64)) }
+		p := spec.Points[action[1].(string)]
+		text := p.Did(num(2))
+		if text == "" { // local code
+			continue
 		}
+		if to := num(3); to > 0 {
+			text += fmt.Sprintf(" (to goroutine %d)", to)
+		}
+		out = append(out, step(spec, s, num(0), p, text))
 	}
 	return out
 }
@@ -162,20 +161,15 @@ func steps(spec *translate.Spec, trace []tlc.State) []Step {
 // pending describes what each unfinished goroutine would do next.
 func pending(spec *translate.Spec, last tlc.State) []Step {
 	var out []Step
-	for g, stack := range stacks(last) {
-		if len(stack.([]any)) > 0 {
-			out = append(out, describe(spec, last, g, stack))
+	for g, stack := range last["stacks"].([]any) {
+		if frames := stack.([]any); len(frames) > 0 {
+			p := spec.Points[frames[len(frames)-1].(map[string]any)["pc"].(string)]
+			out = append(out, step(spec, last, g+1, p, p.Text))
 		}
 	}
 	return out
 }
 
-func stacks(s tlc.State) []any { return s["stacks"].([]any) }
-
-// describe describes the action of goroutine index g with the given stack, and
-// the variables in state s.
-func describe(spec *translate.Spec, s tlc.State, g int, stack any) Step {
-	frames := stack.([]any)
-	p := spec.Points[frames[len(frames)-1].(map[string]any)["pc"].(string)]
-	return Step{Goroutine: g + 1, Func: p.Func, Pos: p.Pos, Action: p.Text, Vars: spec.Vars(s["mem"].([]any))}
+func step(spec *translate.Spec, s tlc.State, goroutine int, p translate.Point, action string) Step {
+	return Step{Goroutine: goroutine, Func: p.Func, Pos: p.Pos, Action: action, Vars: spec.Vars(s["mem"].([]any))}
 }

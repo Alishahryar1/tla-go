@@ -71,7 +71,7 @@ func (p *Package) translate(model *ssa.Function) *Spec {
 	}
 	spec := &Spec{Points: map[string]Point{}, Invariants: map[string]string{}}
 	var invariants strings.Builder
-	config := fmt.Sprintf("INIT Init\nNEXT Next\nINVARIANTS\n  %s\n  %s\n  %s\n", NoPanic, NoBadUnlock, NoDataRace)
+	config := fmt.Sprintf("INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n", NoPanic, NoBadUnlock, NoDataRace)
 	for i, inv := range p.Invariants {
 		name := fmt.Sprintf("Inv%d_%s", i+1, clean(inv.Name()))
 		fmt.Fprintf(&invariants, "%s ==\n  %s\n\n", name, indent(c.enter(newRun(invariant, "", "mem"), inv, "", nil)))
@@ -91,9 +91,12 @@ func (p *Package) translate(model *ssa.Function) *Spec {
 	b.WriteString("EXTENDS Integers, Sequences, TLC\n\n")
 	b.WriteString("\\* stacks[g] is the call stack of goroutine g, empty once it has finished.\n")
 	b.WriteString("\\* mem holds all variables; a pointer is an index into it, and nil is 0.\n")
-	b.WriteString("VARIABLES stacks, mem\n\nvars == <<stacks, mem>>\n\n")
+	b.WriteString("\\* action is what the last step did: its goroutine, pc and select case, and the\n")
+	b.WriteString("\\* goroutine it handed a value to, if any. It only explains traces, so View\n")
+	b.WriteString("\\* leaves it out of what makes two states different.\n")
+	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
-	b.WriteString(intOperators + operators)
+	b.WriteString(intOperators + operators + channelOperators)
 	fmt.Fprintf(&b, `Init ==
   LET initial ==
         %s
@@ -102,8 +105,10 @@ func (p *Package) translate(model *ssa.Function) *Spec {
   IN
   /\ mem = start.mem
   /\ stacks = <<start.stack>>
+  /\ action = <<0, "", 0, 0>>
 
 `, indentBy(8, initial), indentBy(8, start))
+	writeChannelRules(&b, c.receivers)
 	for _, s := range steps {
 		writeStep(&b, s)
 	}
@@ -139,6 +144,10 @@ func writeStep(b *strings.Builder, s step) {
 	}
 	fmt.Fprintf(b, "\\* line %d: %s\n", s.Pos.Line, text)
 	fmt.Fprintf(b, "At_%s(g) ==\n  LET f == Last(stacks[g])\n      base == Front(stacks[g])\n", s.pc)
+	if s.Op == Send || s.Op == Receive || s.Op == Select {
+		writeAlternatives(b, s)
+		return
+	}
 	stacks := "[stacks EXCEPT ![g] = next.stack]"
 	if s.born != "" {
 		fmt.Fprintf(b, "      born ==\n        %s\n", indentBy(8, s.born))
@@ -149,7 +158,7 @@ func writeStep(b *strings.Builder, s step) {
 	if s.guard != "" {
 		fmt.Fprintf(b, "  /\\ %s\n", s.guard)
 	}
-	fmt.Fprintf(b, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n\n", stacks)
+	fmt.Fprintf(b, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n", stacks, s.pc)
 }
 
 // writeBuiltinRules writes the rules that hold for every correct Go program.
@@ -159,6 +168,10 @@ func writeStep(b *strings.Builder, s step) {
 // least one of them to write. The Go memory model promises that programs
 // without data races behave as if their goroutines were interleaved, so this
 // check is also what makes it valid to explore only interleavings.
+//
+// One kind of race is missed: when all that orders two accesses is that a
+// select took its default case because a buffer was full or empty. Go does not
+// count that as synchronization, but in an interleaving it does order them.
 func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
 	accesses, unlocks := []string{}, []string{}
 	for _, s := range steps {

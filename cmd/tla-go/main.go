@@ -20,8 +20,8 @@ import (
 const usage = `usage: tla-go check [flags] [dir]
 
 Checks every //tla:model function of the Go package in dir (default ".")
-against its //tla:invariant functions. It also looks for data races, deadlocks
-and unlocks of unlocked mutexes.
+against its //tla:invariant functions. It also looks for data races, deadlocks,
+panics and unlocks of unlocked mutexes.
 
 Exit status: 0 no violations, 1 violation found, 2 could not check.
 
