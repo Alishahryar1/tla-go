@@ -19,7 +19,7 @@ import (
 //go:embed shim/*.go.txt
 var shimFiles embed.FS
 
-var shimmed = []string{"errors", "context"}
+var shimmed = []string{"errors", "context", "sync"}
 
 const shimPath = "tla-go/"
 
@@ -110,10 +110,15 @@ var shimText = map[string]string{
 	"atomicErr":    "check a context's Err",
 	"atomicCancel": "cancel a context",
 	"atomicExpire": "timeout of a context",
+	"begin":        "call a sync.Once",
+	"end":          "finish a sync.Once",
 }
 
 // function returns the function to translate for fn.
 func (p *Package) function(fn *ssa.Function) *ssa.Function {
+	if shim := p.shims["sync"]; shim != nil && fn.Object() != nil && fn.Object().(*types.Func).FullName() == "(*sync.Once).Do" {
+		return shim.Func("do")
+	}
 	if fn.Pkg != nil && fn.Signature.Recv() == nil && fn.Parent() == nil {
 		if shim := p.shims[fn.Pkg.Pkg.Path()]; shim != nil && ast.IsExported(fn.Name()) {
 			if f := shim.Func(fn.Name()); f != nil {

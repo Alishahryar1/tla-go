@@ -175,11 +175,16 @@ func writeStep(b *strings.Builder, s step) {
 	fmt.Fprintf(b, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n", stacks, s.pc)
 }
 
+// access returns an access to n cells of memory from addr on, as TLA+.
+func access(addr, n string, write, atomic bool) string {
+	return fmt.Sprintf("<<%s, %s, %s, %s>>", addr, n, strings.ToUpper(fmt.Sprint(write)), strings.ToUpper(fmt.Sprint(atomic)))
+}
+
 // writeBuiltinRules writes the rules that hold for every correct Go program.
 //
 // A program has a data race exactly when some interleaving of it reaches a
 // state where two goroutines are both about to access the same memory, at
-// least one of them to write. The Go memory model promises that programs
+// least one of them to write and not both with package sync/atomic. The Go memory model promises that programs
 // without data races behave as if their goroutines were interleaved, so this
 // check is also what makes it valid to explore only interleavings.
 //
@@ -208,7 +213,7 @@ func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
 		NoPanic, strings.Join(crashes, ", "))
 	fmt.Fprintf(b, "%s ==\n  \\A g \\in Goroutines : Running(g) =>\n    LET f == Last(stacks[g]) IN\n    /\\ %s\n\n",
 		NoBadUnlock, strings.Join(unlocks, "\n    /\\ "))
-	fmt.Fprintf(b, `\* The first cell, the number of cells, and whether it is a write.
+	fmt.Fprintf(b, `\* The first cell, the number of cells, whether it is a write and whether atomic.
 Accesses(g) ==
   LET f == Last(stacks[g]) IN
   %s
@@ -218,6 +223,7 @@ Accesses(g) ==
   IN \A g, h \in DOMAIN access :
        g < h => \A a \in access[g], b \in access[h] :
                   ~(/\ a[3] \/ b[3]
+                    /\ ~(a[4] /\ b[4])
                     /\ a[2] > 0 /\ b[2] > 0
                     /\ a[1] < b[1] + b[2]
                     /\ b[1] < a[1] + a[2])

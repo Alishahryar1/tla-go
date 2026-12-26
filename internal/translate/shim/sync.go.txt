@@ -1,0 +1,23 @@
+// Package sync stands in for parts of the standard package in models.
+package sync
+
+// once is the memory of a Once: 0 at first, 1 while its function runs, and 2
+// after that.
+type once struct{ state int }
+
+// begin waits while o's function runs, and then reports whether it still has to
+// run. The translator knows it, and end, which is for when it has run.
+func begin(o *once) bool
+func end(o *once)
+
+func do(o *once, f func()) {
+	if begin(o) {
+		f()
+		end(o)
+	}
+}
+
+func OnceFunc(f func()) func() {
+	o := new(once)
+	return func() { do(o, f) }
+}

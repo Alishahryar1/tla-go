@@ -116,16 +116,16 @@ package could not be checked.
 
 ## What it supports
 
-| Area        | Supported                                                                                          | Not yet                            |
-| ----------- | -------------------------------------------------------------------------------------------------- | ---------------------------------- |
-| Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`                     | Other `sync` types, `TryLock`      |
-| Types       | Integers, booleans, structs, pointers, slices, arrays, interfaces                                  | Maps                               |
-| Strings     | Storing, joining and comparing with `==` and `!=`                                                  | Everything else                    |
-| Functions   | Methods, closures, `defer`                                                                         | `recover`                          |
-| Arithmetic  | `+`, `-`, `*`                                                                                      | Division, remainder, bit operators |
-| `errors`    | Everything                                                                                         |                                    |
-| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf` | Everything else                    |
-| `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                           | Deadlines and the rest             |
+| Area        | Supported                                                                                                                   | Not yet                                                  |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`, `sync.Once`, `sync.OnceFunc`, `sync/atomic` | Other `sync` types, `TryLock`, `And` and `Or` of atomics |
+| Types       | Integers, booleans, structs, pointers, slices, arrays, interfaces                                                           | Maps                                                     |
+| Strings     | Storing, joining and comparing with `==` and `!=`                                                                           | Everything else                                          |
+| Functions   | Methods, closures, `defer`                                                                                                  | `recover`                                                |
+| Arithmetic  | `+`, `-`, `*`                                                                                                               | Division, remainder, bit operators                       |
+| `errors`    | Everything                                                                                                                  |                                                          |
+| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
+| `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
 
 Calls to other packages are not supported either. Unsupported code is allowed only
 where it initializes variables that cannot affect the model.

@@ -54,6 +54,13 @@ const (
 	Wait
 	SpawnDone // WaitGroup.Go
 	Atomic    // a call of a function that isAtomic
+	AtomicLoad
+	AtomicStore
+	AtomicSwap
+	AtomicCompareAndSwap
+	AtomicAdd
+	OnceBegin
+	OnceEnd
 	Append
 	Copy
 	Clear
@@ -63,6 +70,7 @@ const (
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
 	WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
+	AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap", AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to",
 	Append: "append to", Copy: "copy to", Clear: "clear"}
 
 // Point is a place where a goroutine can be between two steps.
@@ -107,7 +115,7 @@ type step struct {
 	guard string
 	addr  string // what an operation on memory uses
 
-	accesses []string // to memory, each <<first cell, number of cells, is a write>>
+	accesses []string // to memory, see access
 	born     string   // first state of the started goroutine, if any
 	next     string   // new state of the goroutine and of memory
 
@@ -454,6 +462,10 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 		hidden = true
 	}
 	switch op {
+	case AtomicLoad:
+		if r.mode != stepping {
+			return text + c.bind(r, r.top(), instr.(*ssa.Call), fmt.Sprintf("%s[%s]", r.mem, a)), false
+		}
 	case Read:
 		c.checkType(instr.(*ssa.UnOp).Type(), pos)
 		if hidden || r.mode != stepping {
@@ -892,7 +904,7 @@ func (c *compiler) point(key pointKey) *point {
 		if p.Op == Write {
 			p.Text = "write the target of errors.As"
 		}
-		if p.Op == Atomic {
+		if p.Op == Atomic || p.Op == OnceBegin || p.Op == OnceEnd {
 			p.Text = shimText[instr.(*ssa.Call).Call.StaticCallee().Name()]
 		}
 	}
@@ -945,6 +957,8 @@ var syncMethods = map[string]Op{
 	"(*sync.WaitGroup).Done":  Done,
 	"(*sync.WaitGroup).Wait":  Wait,
 	"(*sync.WaitGroup).Go":    SpawnDone,
+	shimPath + "sync.begin":   OnceBegin,
+	shimPath + "sync.end":     OnceEnd,
 }
 
 func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
@@ -962,6 +976,9 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 		return Atomic, call.Args
 	}
 	if op := syncMethods[fn.Object().(*types.Func).FullName()]; op != None {
+		return op, call.Args
+	}
+	if op := atomicOp(fn.Object().(*types.Func)); op != None {
 		return op, call.Args
 	}
 	return None, nil
@@ -1043,8 +1060,7 @@ func (c *compiler) step(p *point) step {
 		if _, args := sharedOp(instr); args != nil {
 			s.addr = c.operand(r, args[0], pos)
 			if p.Op == Read || p.Op == Write {
-				s.accesses = []string{fmt.Sprintf("<<%s, %d, %s>>", s.addr, size(elem(args[0].Type())),
-					strings.ToUpper(fmt.Sprint(p.Op == Write)))}
+				s.accesses = []string{access(s.addr, fmt.Sprint(size(elem(args[0].Type()))), p.Op == Write, false)}
 			}
 		}
 	}
@@ -1086,6 +1102,38 @@ func (c *compiler) step(p *point) step {
 	case ReadUnlock:
 		s.guard = fmt.Sprintf("mem[%s] \\notin {-1, 0}", s.addr)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ > 0 THEN @ - 1 ELSE @ + 1]", s.addr))
+	case AtomicLoad, AtomicStore, AtomicSwap, AtomicCompareAndSwap, AtomicAdd:
+		var call *ssa.CallCommon
+		var args []string
+		if p.kind == deferred {
+			call = &p.site.Call
+			for k := range call.Args[1:] {
+				args = append(args, fmt.Sprintf("Last(f.defers)[%d]", k+3))
+			}
+		} else {
+			call = &instr.(*ssa.Call).Call
+			for _, a := range call.Args[1:] {
+				if p.Op == AtomicAdd {
+					args = append(args, c.delta(r, a, pos))
+				} else {
+					args = append(args, c.operand(r, a, pos))
+				}
+			}
+		}
+		checks, result, val := c.atomic(&s, call, args, crashIf)
+		effect = checks
+		if p.kind == shared && result != "" {
+			effect += c.bind(r, f, instr.(*ssa.Call), result)
+		}
+		if val != "" {
+			effect += r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = %s]", s.addr, val))
+		}
+	case OnceBegin:
+		s.guard = fmt.Sprintf("mem[%s] # 1", s.addr)
+		effect = c.bind(r, f, instr.(*ssa.Call), fmt.Sprintf("mem[%s] = 0", s.addr)) +
+			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ = 0 THEN 1 ELSE @]", s.addr))
+	case OnceEnd:
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = 2]", s.addr))
 	case Spawn:
 		call := instr.(*ssa.Go)
 		callee, args := c.evaluate(r, call)

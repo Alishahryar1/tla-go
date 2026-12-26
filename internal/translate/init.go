@@ -71,6 +71,10 @@ type code struct{ fn *ssa.Function }
 // outside marks other packages, which can keep a callback and call it later.
 type outside struct{}
 
+// isolated are the functions of replaced packages that affect nothing but their
+// arguments and result, and may run functions among their arguments.
+var isolated = []string{"New", "OnceFunc", "do"}
+
 func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance {
 	rel := &relevance{parent: map[any]any{}, used: slices.Clone(c.uses.globals)}
 	var calls, external []ssa.Instruction
@@ -104,9 +108,9 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 				if call, ok := instr.(ssa.CallInstruction); ok {
 					calls = append(calls, instr)
 					callee, _ = c.pkg.callee(call.Common())
-					if callee != nil && isShim(callee) && (callee.Name() == "New" || callee.Name() == "itoa") {
-						// It affects nothing but its result, so the errors of a
-						// package do not depend on each other.
+					if callee != nil && isShim(callee) && (len(callee.Blocks) == 0 || slices.Contains(isolated, callee.Name())) {
+						// What it does with its arguments is no reason to connect
+						// it to its other calls, or to calls of other packages.
 					} else if callee != nil && ours(callee) {
 						rel.join(instr, code{callee})
 						visit(callee)

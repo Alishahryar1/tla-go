@@ -33,10 +33,17 @@ func TestInitialization(t *testing.T) {
 		{"by a callback", rejected, "var _ = strings.Map(func(r rune) rune { x = 5; return r }, \"a\")"},
 		{"by a method called elsewhere", rejected, "type str struct{}\nfunc (str) String() string { x = 5; return \"\" }\nvar text = fmt.Sprint(str{})"},
 		{"through a slice", modelled, "var ps = []*int{&x}\nfunc init() { *ps[0] = 5 }"},
+		{"by a Once", modelled, "var once sync.Once\nfunc init() { once.Do(func() { x = 5 }) }"},
+		{"by a Once next to other code", modelled, "var up = strings.ToUpper(\"a\")\nvar once sync.Once\nfunc set() { x = 5 }\nfunc init() { once.Do(set) }"},
+		{"by a Once with a variable function", modelled, "var once sync.Once\nvar f = func() { x = 5 }\nfunc init() { once.Do(f) }"},
+		{"by a OnceFunc", modelled, "var set = sync.OnceFunc(func() { x = 5 })\nfunc init() { set() }"},
+		{"by an atomic", modelled, "var n atomic.Int32\nfunc init() { n.Store(5); x = int(n.Load()) }"},
+		{"by a callback from a Once", rejected, "var once sync.Once\nfunc init() { once.Do(func() { strings.Map(func(r rune) rune { x = 5; return r }, \"a\") }) }"},
 		{"by other code", rejected, "func init() { fmt.Sscan(\"5\", &x) }"},
 		{"messages", skipped, "type config struct{ name string; n int }\nvar cfg = &config{name: \"a\", n: 3}\nvar err = errors.New(\"e\")\nvar names = []string{\"a\", \"b\"}\nvar msg = fmt.Sprintf(\"%d\", cfg.n)"},
 		{"interface check", skipped, "type str struct{}\nfunc (str) String() string { x++; return \"\" }\nvar _ fmt.Stringer = str{}\nvar _ fmt.Stringer = (*str)(nil)"},
 		{"table of functions", skipped, "var hooks = map[string]func(){\"a\": bump}\nfunc bump() { x++ }"},
+		{"unused OnceFunc", skipped, "var up = strings.ToUpper(\"a\")\nvar set = sync.OnceFunc(func() { x = 5 })\nvar other = sync.OnceFunc(func() { up = strings.ToLower(up) })"},
 		{"loop over other data", skipped, "var sum int\nfunc init() { for i := range 3 { sum += i } }"},
 	}
 	for _, tt := range tests {
@@ -46,7 +53,7 @@ func TestInitialization(t *testing.T) {
 			if tt.want == skipped {
 				start = "0"
 			}
-			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"strings\")\n\nvar _, _, _, _ = errors.New, fmt.Sprint, strings.Map, context.TODO\n\nvar x int\nvar done bool\n" + tt.decls + `
+			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"strings\"; \"sync\"; \"sync/atomic\")\n\nvar _ sync.Mutex\nvar _ atomic.Bool\nvar _, _, _, _ = errors.New, fmt.Sprint, strings.Map, context.TODO\n\nvar x int\nvar done bool\n" + tt.decls + `
 
 //tla:model
 func model() { done = x == ` + start + ` }

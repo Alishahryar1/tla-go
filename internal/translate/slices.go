@@ -72,6 +72,9 @@ func aggregate(t types.Type) bool {
 }
 
 func hasPointers(t types.Type) bool {
+	if e := atomicElem(t); e != nil {
+		return hasPointers(e)
+	}
 	if st, ok := structOf(t); ok {
 		for f := range st.Fields() {
 			if hasPointers(f.Type()) {
@@ -83,7 +86,7 @@ func hasPointers(t types.Type) bool {
 	if a, ok := arrayOf(t); ok {
 		return a.Len() > 0 && hasPointers(a.Elem())
 	}
-	return !isInt(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t)
+	return !isInt(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t) && !isOnce(t)
 }
 
 // indexed returns the element type and the TLA+ address of the first element
@@ -247,8 +250,8 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 	elemType := args[0].Type().Underlying().(*types.Slice).Elem()
 	c.checkType(elemType, pos)
 	k, zero := size(elemType), tuple(zeros(elemType))
-	access := func(addr, n string, write bool) {
-		accesses = append(accesses, fmt.Sprintf("<<%s, (%s) * %d, %s>>", addr, n, k, strings.ToUpper(fmt.Sprint(write))))
+	add := func(addr, n string, write bool) {
+		accesses = append(accesses, access(addr, fmt.Sprintf("(%s) * %d", n, k), write, false))
 	}
 	s := c.operand(r, args[0], pos)
 	switch bulkOp(&in.Call) {
@@ -266,10 +269,11 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 		} else {
 			t := c.operand(r, args[1], pos)
 			n, cells = t+"[2]", fmt.Sprintf("Cells(%s, %s[1], %s[2] * %d)", r.mem, t, t, k)
-			access(t+"[1]", n, false)
+			add(t+"[1]", n, false)
 		}
-		accesses = append(accesses, fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN <<%s[1] + %s[2] * %d, %s * %d, TRUE>> ELSE <<%s[1], %s[2] * %d, FALSE>>",
-			s, n, s, s, s, k, n, k, s, s, k))
+		accesses = append(accesses, fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s ELSE %s", s, n, s,
+			access(fmt.Sprintf("%s[1] + %s[2] * %d", s, s, k), fmt.Sprintf("%s * %d", n, k), true, false),
+			access(s+"[1]", fmt.Sprintf("%s[2] * %d", s, k), false, false)))
 		bytes := types.SizesFor("gc", "amd64").Sizeof(elemType)
 		var grown string
 		text, grown = r.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", r.mem, s, n, cells, zero,
@@ -278,13 +282,13 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 	case Copy:
 		from := c.operand(r, args[1], pos)
 		n := fmt.Sprintf("Min(%s[2], %s[2])", s, from)
-		access(s+"[1]", n, true)
-		access(from+"[1]", n, false)
+		add(s+"[1]", n, true)
+		add(from+"[1]", n, false)
 		text = c.bind(r, r.top(), in, n)
 		return text + r.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
 			r.mem, s, r.mem, from, r.top().env[in], k)), accesses
 	default: // Clear
-		access(s+"[1]", s+"[2]", true)
+		add(s+"[1]", s+"[2]", true)
 		return r.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", r.mem, s, s, zero)), accesses
 	}
 }
