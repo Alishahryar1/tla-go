@@ -426,7 +426,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.Return:
 		var vals []string
 		for _, v := range in.Results {
-			c.checkType(v.Type(), pos)
+			c.checkCopy(v, pos)
 			vals = append(vals, arg(v))
 		}
 		return c.ret(r, vals), true
@@ -494,13 +494,13 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 			return text + c.bind(r, r.top(), instr.(*ssa.Call), fmt.Sprintf("%s[%s]", r.mem, a)), false
 		}
 	case Read:
-		c.checkType(instr.(*ssa.UnOp).Type(), pos)
+		c.checkCopy(instr.(*ssa.UnOp), pos)
 		if hidden || r.mode != stepping {
 			return text + c.bind(r, r.top(), instr.(*ssa.UnOp), load(r.mem, a, elem(addr.Type()))), false
 		}
 	case Write:
 		val := instr.(*ssa.Store).Val
-		c.checkType(val.Type(), pos)
+		c.checkCopy(val, pos)
 		if hidden {
 			return text + r.setMem(store(r.mem, a, val.Type(), c.operand(r, val, pos))), false
 		}
@@ -1076,6 +1076,7 @@ func (c *compiler) step(p *point) step {
 	}
 	if p.kind == finish {
 		s.addr = "f.wg"
+		s.accesses = []string{access(s.addr, "1", true, true)}
 		s.next = add("(-1)") + r.state("base")
 		return s
 	}
@@ -1133,6 +1134,11 @@ func (c *compiler) step(p *point) step {
 		}
 	}
 
+	if s.accesses == nil && s.addr != "" && p.Op != Close {
+		// Operations on locks and the like do not race with each other, but
+		// they do with code that assigns to the variable.
+		s.accesses = []string{access(s.addr, "1", true, true)}
+	}
 	var effect string
 	switch p.Op {
 	case Read:
