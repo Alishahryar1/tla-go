@@ -168,7 +168,7 @@ func notDone() bool { return !done }
 // imports that programs needs.
 func runInGo(t *testing.T, programs string, names []string, others map[string]string) (imports string, results []string) {
 	t.Helper()
-	pkgs := []string{"container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "slices", "strings", "sync", "sync/atomic", "time"}
+	pkgs := []string{"container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "runtime", "slices", "strings", "sync", "sync/atomic", "time"}
 	for name := range others {
 		pkgs = append(pkgs, "p/"+name)
 	}
@@ -354,7 +354,7 @@ func TestUnsupported(t *testing.T) {
 		{"RLocker", "var rw sync.RWMutex", "rw.RLocker().Lock()", "RWMutex).RLocker"},
 		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
 		{"large constant", "", "x = 1 << 40", "limited to"},
-		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
+		{"Goexit", "", "defer func() { recover() }(); runtime.Goexit()", "Goexit"},
 
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied struct with a mutex", "type s struct{ mu sync.Mutex }\nvar a = s{}", "b := a; b.mu.Lock()", "copying a sync.Mutex"},

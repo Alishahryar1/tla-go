@@ -21,3 +21,35 @@ func OnceFunc(f func()) func() {
 	o := new(once)
 	return func() { Once_Do(o, f) }
 }
+
+// These replace the functions above in models that use recover, where f can
+// panic and the program goes on.
+
+func Once_DoOrPanic(o *once, f func()) {
+	if begin(o) {
+		defer end(o)
+		f()
+	}
+}
+
+func OnceFuncOrPanic(f func()) func() {
+	o := new(once)
+	valid := false
+	var p any
+	g := func() {
+		defer func() {
+			p = recover()
+			if !valid {
+				panic(p)
+			}
+		}()
+		f()
+		valid = true
+	}
+	return func() {
+		Once_Do(o, g)
+		if !valid {
+			panic(p)
+		}
+	}
+}

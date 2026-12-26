@@ -8,6 +8,8 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/Alishahryar1/tla-go/internal/tlc"
@@ -145,6 +147,26 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	return result, nil
 }
 
+// newPanic returns the panic that unwinds the stack after a step but did not
+// before it: where it happened and its value.
+func newPanic(before, after any) []any {
+	panics := func(stack any) (out [][]any) {
+		for _, f := range stack.([]any) {
+			if p, _ := f.(map[string]any)["panic"].([]any); len(p) > 0 {
+				out = append(out, p)
+			}
+		}
+		return out
+	}
+	old := panics(before)
+	for _, p := range panics(after) {
+		if !slices.ContainsFunc(old, func(q []any) bool { return reflect.DeepEqual(p, q) }) {
+			return p
+		}
+	}
+	return nil
+}
+
 // explain describes the steps of a trace and what was about to happen after it.
 //
 // Some code has no position in the package: the replacements of standard
@@ -183,22 +205,33 @@ func explain(spec *translate.Spec, trace []tlc.State) *Violation {
 		if n := len(stacks(s)); n > len(stacks(before)) {
 			latest[n] = pos
 		}
-		text := p.Did(action[2], s["mem"].([]any))
-		if text == "" || initializing(before) && !initializing(last) {
+		if initializing(before) && !initializing(last) && action[1] != spec.Begin {
 			continue
 		}
-		if to := num(3); to > 0 {
-			text += fmt.Sprintf(" (to goroutine %d)", to)
+		if text := p.Did(action[2], s["mem"].([]any)); text != "" {
+			if to := num(3); to > 0 {
+				text += fmt.Sprintf(" (to goroutine %d)", to)
+			}
+			v.Steps = append(v.Steps, step(g, p, pos, text, s))
 		}
-		v.Steps = append(v.Steps, step(g, p, pos, text, s))
+		// The step may have gone on to code that panics.
+		if panicked := newPanic(stacks(before)[g-1], stacks(s)[g-1]); panicked != nil {
+			at := spec.Points[panicked[0].(string)]
+			if !at.Pos.IsValid() {
+				at.Pos = pos
+			}
+			text := at.Next(map[string]any{"val": panicked[1]}, s["mem"].([]any))
+			v.Steps = append(v.Steps, step(g, at, at.Pos, text, s))
+		}
 	}
 	for i, stack := range stacks(last) {
 		if frames := stack.([]any); len(frames) > 0 {
-			p := frame(frames[len(frames)-1])
+			top := frames[len(frames)-1]
+			p := frame(top)
 			if p.Idle {
 				continue
 			}
-			v.Pending = append(v.Pending, step(i+1, p, position(i+1, stack), p.Text, last))
+			v.Pending = append(v.Pending, step(i+1, p, position(i+1, stack), p.Next(top.(map[string]any), last["mem"].([]any)), last))
 		}
 	}
 	return v
