@@ -14,7 +14,7 @@ import (
 
 // Memory is a sequence of cells, as in a real machine, so a pointer is just an
 // index into it and nil is 0. Package variables come first, at fixed addresses,
-// and allocation appends cells. An integer, boolean, pointer, channel, mutex or
+// and allocation appends cells. An integer, boolean, pointer, channel, map, mutex or
 // WaitGroup takes one cell, and a struct or array the cells of its fields or
 // elements in order.
 //
@@ -136,7 +136,7 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	switch {
 	case lockIn(t) != "":
 		c.unsupported(pos, "copying a %s", lockIn(t))
-	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !aggregate(t):
+	case !isInt(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !isMap(t) && !aggregate(t):
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
@@ -181,7 +181,7 @@ func private(v ssa.Value) bool {
 		seen[v] = true
 		var from []ssa.Value
 		switch v := v.(type) {
-		case *ssa.Alloc, *ssa.MakeSlice:
+		case *ssa.Alloc, *ssa.MakeSlice, *ssa.MakeMap:
 		case *ssa.Const: // nil
 			return true
 		case *ssa.FieldAddr:
@@ -207,7 +207,11 @@ func private(v ssa.Value) bool {
 		}
 		for _, use := range *v.Referrers() {
 			switch use := use.(type) {
-			case *ssa.DebugRef, *ssa.UnOp, *ssa.BinOp, *ssa.Return:
+			case *ssa.DebugRef, *ssa.UnOp, *ssa.BinOp, *ssa.Return, *ssa.Lookup, *ssa.Range:
+			case *ssa.MapUpdate:
+				if use.Key == v || use.Value == v {
+					return false
+				}
 			case *ssa.Store:
 				if use.Val == v {
 					return false
@@ -222,7 +226,7 @@ func private(v ssa.Value) bool {
 					return false
 				}
 				switch b.Name() {
-				case "len", "cap", "copy", "clear":
+				case "len", "cap", "copy", "clear", "delete":
 				case "append": // which copies the elements of its second argument
 					if use.Call.Args[0] == v && !visit(use) {
 						return false
@@ -276,6 +280,13 @@ func describeValue(v ssa.Value) string {
 	return "a " + types.TypeString(v.Type(), func(*types.Package) string { return "" })
 }
 
+func describeIndex(v ssa.Value) string {
+	if s := describeValue(v); !strings.HasPrefix(s, "a ") {
+		return s
+	}
+	return "..."
+}
+
 // describeAddr names the variable at addr as the source would.
 func describeAddr(addr ssa.Value) string {
 	switch v := addr.(type) {
@@ -283,16 +294,13 @@ func describeAddr(addr ssa.Value) string {
 		st := elem(v.X.Type()).Underlying().(*types.Struct)
 		return describeAddr(v.X) + "." + st.Field(v.Field).Name()
 	case *ssa.IndexAddr:
-		x, index := "", describeValue(v.Index)
+		x := ""
 		if isSlice(v.X.Type()) {
 			x = describeValue(v.X)
 		} else {
 			x = describeAddr(v.X)
 		}
-		if strings.HasPrefix(index, "a ") {
-			index = "..."
-		}
-		return x + "[" + index + "]"
+		return x + "[" + describeIndex(v.Index) + "]"
 	case *ssa.UnOp: // a pointer that was itself read from memory
 		if v.Op == token.MUL {
 			return describeAddr(v.X)
@@ -365,6 +373,13 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 			return "nil"
 		}
 		return u.formatElems(mem, mem[addr-1:], t.Underlying().(*types.Slice).Elem(), n, depth-1)
+	case isMap(t):
+		target := int(cell().(float64))
+		if target == 0 {
+			return "nil"
+		}
+		entries := mem[target-1].(map[string]any)["entries"].([]any)
+		return u.formatMap(mem, entries, t.Underlying().(*types.Map), depth-1)
 	case isPointer(t):
 		target := int(cell().(float64))
 		if target == 0 {
@@ -380,11 +395,7 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		if n == 0 {
 			return "nil"
 		}
-		held := val[1:]
-		if aggregate(u.types[n-1]) {
-			held = val[1].([]any)
-		}
-		return u.format(mem, held, u.types[n-1], depth)
+		return u.formatValue(mem, val[1], u.types[n-1], depth)
 	case isFunc(t):
 		if n := int(cell().([]any)[0].(float64)); n > 0 {
 			return u.funcs[n-1].Name()
@@ -398,16 +409,27 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 	return "" // not supported, so there is nothing to show
 }
 
-// formatElems shows n elements of type t. It leaves out those after the tenth.
+// formatValue shows a value of type t as held in a local variable.
+func (u *usage) formatValue(mem []any, val any, t types.Type, depth int) string {
+	if aggregate(t) {
+		return u.format(mem, val.([]any), t, depth)
+	}
+	return u.format(mem, []any{val}, t, depth)
+}
+
+// maxShown is how many elements of a slice, array or map are shown.
+const maxShown = 10
+
+// formatElems shows n elements of type t, up to maxShown.
 func (u *usage) formatElems(mem, cells []any, t types.Type, n, depth int) string {
 	if depth < 0 && n > 0 {
 		return "[...]"
 	}
 	var elems []string
-	for i := range min(n, 10) {
+	for i := range min(n, maxShown) {
 		elems = append(elems, u.format(mem, cells[i*size(t):], t, depth))
 	}
-	if n > 10 {
+	if n > maxShown {
 		elems = append(elems, "...")
 	}
 	return "[" + strings.Join(elems, " ") + "]"

@@ -119,7 +119,7 @@ package could not be checked.
 | Area        | Supported                                                                                                                   | Not yet                                                  |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
 | Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`, `sync.Once`, `sync.OnceFunc`, `sync/atomic` | Other `sync` types, `TryLock`, `And` and `Or` of atomics |
-| Types       | Integers, booleans, structs, pointers, slices, arrays, interfaces                                                           | Maps                                                     |
+| Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                     | Floating-point numbers                                   |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                                           | Everything else                                          |
 | Functions   | Methods, closures, `defer`                                                                                                  | `recover`                                                |
 | Arithmetic  | `+`, `-`, `*`                                                                                                               | Division, remainder, bit operators                       |
@@ -134,6 +134,9 @@ where it initializes variables that cannot affect the model.
 
 - **Invariants** may call functions and use loops, for example to check every
   element of a slice. They cannot change anything except their own variables.
+- **Loops over maps** are checked for every order that Go allows, and an invariant
+  must hold for all of them. That is fast for up to 7 entries, but an invariant
+  that loops over 9 can take a minute.
 - **Time** is not modeled. A timeout can expire at any moment, whatever its
   length.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit
