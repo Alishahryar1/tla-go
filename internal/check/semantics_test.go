@@ -272,7 +272,7 @@ func TestUnsupported(t *testing.T) {
 		{"shift", "", "x = x << 2", "<< operator"},
 		{"joined strings", `var s = "a"`, `s += "b"`, "the + operator on string"},
 		{"length of a string", `var s = "a"`, `x = len(s)`, "the builtin len"},
-		{"formatted error", `func fail(err error) error { return fmt.Errorf("a: %w", err) }`, `_ = fail(nil)`, "slices"},
+		{"formatted error", `func fail(err error) error { return fmt.Errorf("a: %w", err) }`, `_ = fail(nil)`, "fmt.Errorf, which is outside"},
 		{"errors.As", `type e struct{}; func (*e) Error() string { return "" }`, `var t *e; if errors.As(&e{}, &t) { x = 1 }`, "errors.As, which is outside"},
 		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
 		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "context.Cause, which is outside"},
@@ -280,8 +280,13 @@ func TestUnsupported(t *testing.T) {
 		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "outside the package"},
 		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
-		{"slice", "var s []int", "s[0] = 1", "[]int"},
-
+		{"map", "var m map[int]int", "m[0] = 1", "map[int]int"},
+		{"indexing a string", `var s = "abc"`, "x = int(s[x])", "on string"},
+		{"bytes of a string", `var s = "abc"`, "x = len([]byte(s))", "converting string to []byte"},
+		{"append of a string", "var b []byte", `b = append(b, "ab"...)`, "string"},
+		{"deferred copy", "var b []int", "defer copy(b, b)", "deferring copy"},
+		{"append in an invariant", "var b []int\n//tla:invariant\nfunc inv() bool { return len(append(b, 1)) == 1 }", "x = 1", "an invariant that does more"},
+		{"loop in an invariant", "var b []int\n//tla:invariant\nfunc inv() bool { for _, n := range b { if n < 0 { return false } }; return true }", "b = nil", "a loop in an invariant"},
 		{"other package", `func now() { runtime.Gosched() }`, "now()", "outside the package"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
 		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},
@@ -291,14 +296,14 @@ func TestUnsupported(t *testing.T) {
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied wait group", "var wg sync.WaitGroup", "w := wg; w.Wait()", "copying a sync.WaitGroup"},
 		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
-		{"channel of slices", "var c chan []int", "<-c", "values of type []int"},
+		{"channel of maps", "var c chan map[int]int", "<-c", "values of type map[int]int"},
 		{"channel used in an invariant", "var c chan bool\n//tla:invariant\nfunc inv() bool { return <-c }", "x = 1", "an invariant that does more"},
 		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "outside the package"},
 		{"deferred WaitGroup.Go", "var wg sync.WaitGroup", "defer wg.Go(func() {})", "deferring WaitGroup.Go"},
 
 		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
 
-		{"address given away in init", "var y = keep(&x)\nvar kept []*int\nfunc keep(p *int) int { kept = append(kept, p); return 1 }", "x = 2", "[]*int"},
+		{"address given away in init", "var y = keep(&x)\nvar kept = map[*int]int{}\nfunc keep(p *int) int { kept[p] = 1; return 1 }", "x = 2", "map"},
 		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
 	}
 	for _, tt := range tests {

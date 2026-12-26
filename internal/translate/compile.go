@@ -50,11 +50,15 @@ const (
 	Wait
 	SpawnDone // WaitGroup.Go
 	Atomic    // a call of a function that isAtomic
+	Append
+	Copy
+	Clear
 	Crash
 )
 
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
-	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for"}
+	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
+	Append: "append to", Copy: "copy to", Clear: "clear"}
 
 // Point is a place where a goroutine can be between two steps.
 type Point struct {
@@ -96,9 +100,10 @@ type step struct {
 	*point
 	guard string
 	addr  string // what a Read, Write, Lock or Unlock uses
-	size  int
-	born  string // first state of the started goroutine, if any
-	next  string // new state of the goroutine and of memory
+
+	accesses []string // to memory, each <<first cell, number of cells, is a write>>
+	born     string   // first state of the started goroutine, if any
+	next     string   // new state of the goroutine and of memory
 
 	// For a send, receive or select, next is a function of the operation's
 	// result and of memory after it.
@@ -243,7 +248,7 @@ func (c *compiler) walk(r *run, b *ssa.BasicBlock, i int) string {
 			}
 		case *ssa.Jump, *ssa.Return:
 		default:
-			if c.skips(r, b.Instrs[i]) {
+			if c.skips(r, b.Instrs[i]) || leftOut(b.Instrs[i]) {
 				continue
 			}
 		}
@@ -298,7 +303,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.Alloc:
 		text, _ := set(in, fmt.Sprintf("Len(%s) + 1", r.mem))
 		r.fresh[r.top().env[in]] = true
-		return text + r.setMem(r.mem+" \\o "+tuple(zeros(elem(in.Type())))), false
+		return text + r.setMem(r.mem+" \\o "+zeroCells(elem(in.Type()))), false
 	case *ssa.MakeChan:
 		return c.makeChan(r, b, i, in), false
 	case *ssa.FieldAddr:
@@ -314,6 +319,16 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		st := in.X.Type().Underlying().(*types.Struct)
 		c.checkType(in.Type(), pos)
 		return set(in, load(arg(in.X), fmt.Sprint(offset(st, in.Field)+1), in.Type()))
+	case *ssa.IndexAddr:
+		return c.indexAddr(r, b, i, in), false
+	case *ssa.Index:
+		return c.index(r, b, i, in), false
+	case *ssa.Slice:
+		return c.slice(r, b, i, in), false
+	case *ssa.MakeSlice:
+		return c.makeSlice(r, b, i, in), false
+	case *ssa.SliceToArrayPointer:
+		return c.sliceToArray(r, b, i, in), false
 	case *ssa.MakeClosure:
 		var captured []string
 		for _, v := range in.Bindings {
@@ -345,6 +360,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if w, ok := in.Call.Value.(*ssa.Builtin); ok && w.Name() == "ssa:wrapnilchk" {
 			ptr := in.Call.Args[0]
 			return c.nilCheck(r, b, i, nil, ptr, arg(ptr)) + c.bind(r, r.top(), in, arg(ptr)), false
+		}
+		if n, ok := c.length(r, in); ok {
+			return set(in, n)
 		}
 		callee, args := c.evaluate(r, in)
 		r.top().block, r.top().index = b, i
@@ -399,6 +417,15 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 		return c.stop(r, shared, b, i, nil), true
 	case SpawnDone:
 		c.started(args[1], pos)
+	case Append, Copy, Clear:
+		c.onlyInSteps(r, pos)
+		for _, a := range args {
+			if spreadOf(a) == nil && !private(a) && !isShim(b.Parent()) && !r.fresh[c.operand(r, a, pos)] {
+				return c.stop(r, shared, b, i, nil), true
+			}
+		}
+		text, _ := c.bulk(r, instr.(*ssa.Call))
+		return text, false
 	}
 	addr := args[0]
 	a := c.operand(r, addr, pos)
@@ -612,6 +639,8 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	call := []string{fmt.Sprint(c.sites[in])}
 	if op, args := sharedCall(&in.Call); op == SpawnDone {
 		c.unsupported(c.pos(in), "deferring WaitGroup.Go")
+	} else if op == Copy || op == Clear {
+		c.unsupported(c.pos(in), "deferring %s", in.Call.Value.Name())
 	} else if op != None {
 		for _, a := range args {
 			call = append(call, c.operand(r, a, c.pos(in)))
@@ -807,7 +836,8 @@ func (c *compiler) point(key pointKey) *point {
 }
 
 func describeOp(op Op, arg ssa.Value) string {
-	if op == Send || op == Receive || op == Close || op == Atomic {
+	switch op {
+	case Send, Receive, Close, Atomic, Append, Copy, Clear:
 		return verbs[op] + " " + describeValue(arg)
 	}
 	return verbs[op] + " " + describeAddr(arg)
@@ -850,6 +880,9 @@ var syncMethods = map[string]Op{
 func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 	if b, ok := call.Value.(*ssa.Builtin); ok && b.Name() == "close" {
 		return Close, call.Args
+	}
+	if op := bulkOp(call); op != None {
+		return op, call.Args
 	}
 	fn := call.StaticCallee()
 	if fn == nil || fn.Object() == nil || len(call.Args) == 0 { // without arguments, it is a bound method
@@ -930,12 +963,18 @@ func (c *compiler) step(p *point) step {
 		case Atomic:
 			s.next = c.runAtomic(r, b, i)
 			return s
+		case Append, Copy, Clear:
+			var text string
+			text, s.accesses = c.bulk(r, instr.(*ssa.Call))
+			s.next = text + c.walk(r, b, i+1)
+			return s
 		}
 		i++
 		if _, args := sharedOp(instr); args != nil {
 			s.addr = c.operand(r, args[0], pos)
 			if p.Op == Read || p.Op == Write {
-				s.size = size(elem(args[0].Type()))
+				s.accesses = []string{fmt.Sprintf("<<%s, %d, %s>>", s.addr, size(elem(args[0].Type())),
+					strings.ToUpper(fmt.Sprint(p.Op == Write)))}
 			}
 		}
 	}
@@ -1064,8 +1103,6 @@ func describe(instr ssa.Instruction) string {
 		return "interfaces"
 	case *ssa.MakeMap, *ssa.MapUpdate, *ssa.Lookup:
 		return "maps"
-	case *ssa.MakeSlice, *ssa.Slice, *ssa.IndexAddr, *ssa.Index:
-		return "slices, arrays and strings"
 	}
 	return fmt.Sprintf("this code (%T)", instr)
 }

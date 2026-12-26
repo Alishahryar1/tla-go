@@ -52,10 +52,8 @@ func (l liveness) at(b *ssa.BasicBlock, i int) valueSet {
 		if v, ok := instr.(ssa.Value); ok {
 			delete(live, v)
 		}
-		for _, op := range instr.Operands(nil) {
-			if *op != nil {
-				addLocal(live, *op)
-			}
+		for _, v := range operands(instr) {
+			addLocal(live, v)
 		}
 	}
 	return live
