@@ -68,6 +68,40 @@ type runtimeError struct{ text string }
 func (e runtimeError) Error() string { return e.text }
 func (e runtimeError) RuntimeError() {}
 
+// panics is what "go panic(v)" and "defer panic(v)" run.
+func panics(v any) { panic(v) }
+
+// formatV formats a value for %v whose type is not known at the call.
+func formatV(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "<nil>"
+	case error:
+		return v.Error()
+	case interface{ String() string }:
+		return v.String()
+	}
+	return basicText(v)
+}
+
+// formatS does so for %s.
+func formatS(v any) string {
+	switch v := v.(type) {
+	case nil:
+		return "%!s(<nil>)"
+	case error:
+		return v.Error()
+	case interface{ String() string }:
+		return v.String()
+	}
+	return stringText(v)
+}
+
+// basicText returns the text of a number, string or boolean, and stringText that
+// of a string. The check fails for other values. The translator knows them.
+func basicText(v any) string
+func stringText(v any) string
+
 // itoa returns n in decimal. The translator knows it.
 func itoa(n int) string
 

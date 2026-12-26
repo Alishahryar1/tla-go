@@ -76,6 +76,7 @@ func direct() (n int) {
 		panic("x")
 	}()
 	if recover() == nil { n += 10000 }
+	func() { defer recover(); n += 1000000 }()
 	defer func() { if recover() == nil { n += 100000 } }()
 	return n
 }
@@ -239,6 +240,10 @@ func channels() (n int) {
 	}()
 	if <-c == "sent" { n = 1 }
 	<-done
+	go func() { c <- "back" }()
+	if try(func() { panic(<-c) }) == "back" { n += 10 }
+	go func() { c <- 3 }()
+	if try(func() { select { case v := <-c: panic(v) } }) == 3 { n += 100 }
 	return n
 }
 `

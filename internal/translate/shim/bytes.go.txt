@@ -1,0 +1,11 @@
+// Package bytes stands in for parts of the standard package in models.
+package bytes
+
+func IndexByte(b []byte, c byte) int {
+	for i, x := range b {
+		if x == c {
+			return i
+		}
+	}
+	return -1
+}

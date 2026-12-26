@@ -168,7 +168,7 @@ func notDone() bool { return !done }
 // imports that programs needs.
 func runInGo(t *testing.T, programs string, names []string, others map[string]string) (imports string, results []string) {
 	t.Helper()
-	pkgs := []string{"container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "runtime", "slices", "strings", "sync", "sync/atomic", "time"}
+	pkgs := []string{"bytes", "container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "runtime", "runtime/debug", "slices", "strings", "sync", "sync/atomic", "time"}
 	for name := range others {
 		pkgs = append(pkgs, "p/"+name)
 	}
@@ -308,6 +308,8 @@ func TestUnsupported(t *testing.T) {
 		{"verb that does not fit", "", `_ = fmt.Errorf("%d", "a")`, "fmt.Errorf with %d for a value of type string"},
 		{"struct in an error", "type s struct{ n int }", `_ = fmt.Errorf("%v", s{1})`, "fmt.Errorf with %v for a value of type"},
 		{"error that formats itself", "type e struct{}; func (e) Error() string { return \"\" }; func (e) Format(fmt.State, rune) {}", `_ = fmt.Errorf("%v", e{})`, "fmt.Errorf with %v for a value of type e"},
+		{"interface that may format itself", "type e struct{}; func (e) Format(fmt.State, rune) {}\nvar v any = e{}", `_ = fmt.Sprintf("%v", v)`, "fmt.Sprintf with %v for a value that may format itself"},
+		{"duration in an interface", "var v any = time.Second", `_ = fmt.Sprintf("%v", v)`, "String, which has no model"},
 		{"text of another package", "var c runtime.Error", `_ = fmt.Errorf("%v", runtime.PanicNilError{})`, "fmt.Errorf with %v for a value of type"},
 		{"missing argument", "", `_ = fmt.Errorf("%d %d", x)`, "arguments that do not match"},
 		{"extra argument", "", `_ = fmt.Errorf("a", x)`, "arguments that do not match"},
@@ -324,7 +326,7 @@ func TestUnsupported(t *testing.T) {
 		{"target of unknown type", "var target any", `errors.As(errors.New("a"), target)`, "errors.As with a target of type any"},
 		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
 		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "calling context.Cause, which has no model"},
-		{"function of another package as a value", "var f = runtime.Gosched", "f()", "using runtime.Gosched"},
+		{"function of another package as a value", "var f = runtime.GC", "f()", "using runtime.GC"},
 		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "which has no model"},
 		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
@@ -342,7 +344,7 @@ func TestUnsupported(t *testing.T) {
 		{"defer in a loop in an invariant", "func f() bool { for range 2 { defer func() { x = 9 }() }; return true }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "defer in an invariant"},
 		{"goto into a loop in an invariant", "func f() bool {\nn := x\nif n == 0 { goto b }\na: n++\nb: n += 2\nif n < 10 { goto a }\nreturn n > 0 }\n//tla:invariant\nfunc inv() bool { return f() }", "x = 1", "a goto into a loop in an invariant"},
 		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
-		{"other package", `func now() { runtime.Gosched() }`, "now()", "which has no model"},
+		{"other package", `func now() { runtime.GC() }`, "now()", "which has no model"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "which has no model"},
 		{"bits of an atomic", "var n atomic.Int32", "n.Or(1)", "Int32).Or"},
 		{"comparing an atomic.Value", "var v atomic.Value", "v.CompareAndSwap(1, 2)", "Value).CompareAndSwap"},
@@ -354,7 +356,6 @@ func TestUnsupported(t *testing.T) {
 		{"RLocker", "var rw sync.RWMutex", "rw.RLocker().Lock()", "RWMutex).RLocker"},
 		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
 		{"large constant", "", "x = 1 << 40", "limited to"},
-		{"Goexit", "", "defer func() { recover() }(); runtime.Goexit()", "Goexit"},
 
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied struct with a mutex", "type s struct{ mu sync.Mutex }\nvar a = s{}", "b := a; b.mu.Lock()", "copying a sync.Mutex"},
@@ -375,7 +376,7 @@ func TestUnsupported(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			shard.Parallel(t)
-			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\"; \"sync/atomic\")\n\nvar _ atomic.Bool\nvar _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO\nvar mu sync.Mutex\nvar x int\n" +
+			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\"; \"sync/atomic\"; \"time\")\n\nvar _ atomic.Bool\nvar _, _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO, time.Now\nvar mu sync.Mutex\nvar x int\n" +
 				tt.decls + "\n\n//tla:model\nfunc model() { mu.Lock(); mu.Unlock(); " + tt.body + " }\n"
 			_, err := Check(t.Context(), writePackage(t, src), Options{Jar: tlcJar(t)})
 			if tt.want == "" {
@@ -388,8 +389,8 @@ func TestUnsupported(t *testing.T) {
 			if !errors.As(err, &unsupported) || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want an UnsupportedError about %q", err, tt.want)
 			}
-			if unsupported.Pos.Line == 0 {
-				t.Errorf("no source position in %v", err)
+			if unsupported.Pos.Line == 0 || filepath.Base(unsupported.Pos.Filename) != "p.go" {
+				t.Errorf("no position in the checked code in %v", err)
 			}
 		})
 	}

@@ -34,12 +34,15 @@ type usage struct {
 	clock   clockUse
 
 	recovers bool // whether a deferred call can stop a panic
+	exits    bool // whether a goroutine can call runtime.Goexit
 }
 
 func (u *usage) size() int {
 	n := 0
-	if u.recovers {
-		n = 1
+	for _, used := range []bool{u.recovers, u.exits} {
+		if used {
+			n++
+		}
 	}
 	return n + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
 }
@@ -140,8 +143,13 @@ func (c *compiler) compareCheck(r *run, b *ssa.BasicBlock, i int, x, y string) s
 // hasCallee reports whether what call runs depends on a value: an interface, a
 // function value or a closure.
 func hasCallee(call *ssa.CallCommon) bool {
-	_, closure := call.Value.(*ssa.MakeClosure)
-	return closure || call.StaticCallee() == nil
+	switch call.Value.(type) {
+	case *ssa.MakeClosure:
+		return true
+	case *ssa.Builtin:
+		return false
+	}
+	return call.StaticCallee() == nil
 }
 
 // evaluate returns the values that call needs: callee, if hasCallee, and the
@@ -153,7 +161,7 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 		c.require(c.pkg.calls[common.Pos()].needs)
 		c.unsupported(pos, "%s", why)
 	}
-	if b, ok := common.Value.(*ssa.Builtin); ok {
+	if b, ok := common.Value.(*ssa.Builtin); ok && fn == nil {
 		c.unsupported(pos, "the builtin %s", b.Name())
 	}
 	if fn != nil {
@@ -210,6 +218,28 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 		out.WriteString(body)
 	}
 	return out.String()
+}
+
+// textOf returns the text of the interface value v if it holds a string or, if
+// basic, a number or boolean. For other types, the check fails.
+func (u *usage) textOf(v string, basic bool) string {
+	var out strings.Builder
+	for i, t := range u.types {
+		text := ""
+		switch {
+		case !u.boxed[i+1]:
+		case isString(t):
+			text = v + "[2]"
+		case basic && isNumber(t) && !isDuration(t):
+			text = "ToString(" + v + "[2])"
+		case basic && isBool(t):
+			text = fmt.Sprintf(`IF %s[2] THEN "true" ELSE "false"`, v)
+		}
+		if text != "" {
+			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", v, i+1, text)
+		}
+	}
+	return fmt.Sprintf("%sAssert(FALSE, %q)", out.String(), FormatError)
 }
 
 // target is a function that a call through a value can run, and the number of

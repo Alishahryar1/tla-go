@@ -15,10 +15,10 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt
+//go:embed shim/*.go.txt shim/runtime/*.go.txt
 var shimFiles embed.FS
 
-var shimmed = []string{"errors", "context", "sync", "time"}
+var shimmed = []string{"errors", "context", "sync", "time", "runtime", "runtime/debug", "bytes"}
 
 const shimPath = "tla-go/"
 

@@ -1,0 +1,5 @@
+// Package debug stands in for parts of the standard package in models.
+package debug
+
+// Stack returns some text, but not the real stack.
+func Stack() []byte { return []byte{'?'} }
