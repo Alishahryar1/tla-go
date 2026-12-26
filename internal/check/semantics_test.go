@@ -298,8 +298,7 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 func TestUnsupported(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, decls, body, want string }{
-		{"bits", "", "x = x & 2", "& operator"},
-		{"shift", "", "x = x << 2", "<< operator"},
+		{"copied pool", "var pool sync.Pool", "p := pool; p.Get()", "copying a sync.Pool"},
 		{"length of a string", `var s = "a"`, `x = len(s)`, "the builtin len"},
 		{"order of strings", `var s = "a"`, `if s < "b" { x = 1 }`, "the < operator on string"},
 		{"quoted text in an error", "", `_ = fmt.Errorf("%q", "a")`, "fmt.Errorf with %q in the format"},
@@ -346,7 +345,6 @@ func TestUnsupported(t *testing.T) {
 		{"write in a loop in an invariant", "//tla:invariant\nfunc inv() bool { for i := range 2 { x = i }; return true }", "x = 1", "an invariant that does more"},
 		{"other package", `func now() { runtime.GC() }`, "now()", "which has no model"},
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "which has no model"},
-		{"bits of an atomic", "var n atomic.Int32", "n.Or(1)", "Int32).Or"},
 		{"comparing an atomic.Value", "var v atomic.Value", "v.CompareAndSwap(1, 2)", "Value).CompareAndSwap"},
 		{"copied atomic", "var n atomic.Int32", "m := n; m.Load()", "copying a sync/atomic.Int32"},
 		{"copied Once", "var o sync.Once", "m := o; m.Do(nil)", "copying a sync.Once"},

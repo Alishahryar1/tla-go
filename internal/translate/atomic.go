@@ -17,7 +17,7 @@ import (
 // AddInt32, can race with ordinary reads and writes of the same variable.
 
 var atomicOps = map[string]Op{"Load": AtomicLoad, "Store": AtomicStore, "Swap": AtomicSwap,
-	"CompareAndSwap": AtomicCompareAndSwap, "Add": AtomicAdd}
+	"CompareAndSwap": AtomicCompareAndSwap, "Add": AtomicAdd, "And": AtomicAnd, "Or": AtomicOr}
 
 // atomicOp returns the operation that fn is, if it is supported.
 func atomicOp(fn *types.Func) Op {
@@ -91,6 +91,9 @@ func (c *compiler) atomic(s *step, call *ssa.CallCommon, args []string, crashIf 
 		return checks, old, args[0]
 	case AtomicCompareAndSwap:
 		return checks, fmt.Sprintf("(%s = %s)", old, args[0]), fmt.Sprintf("IF @ = %s THEN %s ELSE @", args[0], args[1])
+	case AtomicAnd, AtomicOr:
+		val, _ := c.bitOp(map[Op]token.Token{AtomicAnd: token.AND, AtomicOr: token.OR}[s.Op], t, "@", args[0])
+		return checks, old, val
 	}
 	if c.wide(t) {
 		return checks, wrapWide(t, fmt.Sprintf("WideAdd(%s, %s)", old, args[0])), wrapWide(t, "WideAdd(@, "+args[0]+")")

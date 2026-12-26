@@ -148,11 +148,11 @@ func (c *compiler) clockCall(r *run, in *ssa.Call, name string) (string, bool) {
 	return "", false
 }
 
-// learn notes d, the product or the quotient of two durations: the program can
+// learn notes d, a duration that is multiplied, divided or shifted: the program can
 // compare the time that something took with it. That is not so if a product only
 // scales a duration, or if a quotient counts how often one is in another.
 func (c *compiler) learn(r *run, in *ssa.BinOp, d string) string {
-	if !c.uses.clock.used || r.mode != stepping || in.Op != token.MUL && in.Op != token.QUO || !isDuration(in.Type()) {
+	if !c.uses.clock.used || r.mode != stepping || !slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, in.Op) || !isDuration(in.Type()) {
 		return ""
 	}
 	for _, v := range []ssa.Value{in.X, in.Y} {
@@ -161,7 +161,7 @@ func (c *compiler) learn(r *run, in *ssa.BinOp, d string) string {
 			continue
 		}
 		short := constant.Compare(k.Value, token.LSS, constant.MakeInt64(int64(time.Microsecond)))
-		if in.Op == token.MUL && short || in.Op == token.QUO && !short && v == in.Y {
+		if in.Op == token.MUL && short || in.Op == token.SHL && v == in.Y || in.Op == token.QUO && !short && v == in.Y {
 			return ""
 		}
 	}

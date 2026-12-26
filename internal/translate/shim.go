@@ -111,6 +111,8 @@ var shimText = map[string]string{
 	"atomicExpire": "timeout of a context",
 	"begin":        "call a sync.Once",
 	"end":          "finish a sync.Once",
+	"take":         "Get of a sync.Pool",
+	"give":         "Put of a sync.Pool",
 	"atomicFire":   "a timer fires",
 	"atomicSet":    "set a timer",
 	"atomicWake":   "wake up",
