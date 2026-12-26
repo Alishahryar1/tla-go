@@ -23,6 +23,7 @@ const (
 	DataRace  Kind = "data race"
 	Deadlock  Kind = "deadlock"
 	BadUnlock Kind = "unlock of unlocked mutex"
+	Panic     Kind = "panic"
 )
 
 // Options configures Check.
@@ -83,6 +84,9 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 // check could not finish.
 var ErrRange = errors.New("an integer went outside the range that can be checked (about ±2 billion, and not below zero for unsigned types)")
 
+// ErrPanic means that an invariant or package initialization would panic.
+var ErrPanic = errors.New("an invariant or package initialization panics, for example with a nil pointer")
+
 func run(ctx context.Context, model string, spec *translate.Spec, opts Options) (Result, error) {
 	var dir string
 	var err error
@@ -108,6 +112,9 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 		strings.Contains(failed.Output, translate.RangeError)) {
 		return Result{}, ErrRange
 	}
+	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.PanicError) {
+		return Result{}, ErrPanic
+	}
 	if err != nil {
 		return Result{}, err
 	}
@@ -120,6 +127,8 @@ func run(ctx context.Context, model string, spec *translate.Spec, opts Options) 
 	switch {
 	case r.Outcome == tlc.Deadlock:
 		v.Kind = Deadlock
+	case r.Invariant == translate.NoPanic:
+		v.Kind = Panic
 	case r.Invariant == translate.NoDataRace:
 		v.Kind = DataRace
 	case r.Invariant == translate.NoBadUnlock:
@@ -168,13 +177,5 @@ func stacks(s tlc.State) []any { return s["stacks"].([]any) }
 func describe(spec *translate.Spec, s tlc.State, g int, stack any) Step {
 	frames := stack.([]any)
 	p := spec.Points[frames[len(frames)-1].(map[string]any)["pc"].(string)]
-	vars := map[string]string{}
-	for name, goName := range spec.Vars {
-		val := fmt.Sprint(s[name])
-		if spec.Mutexes[name] {
-			val = map[string]string{"true": "locked", "false": "unlocked"}[val]
-		}
-		vars[goName] = val
-	}
-	return Step{Goroutine: g + 1, Func: p.Func, Pos: p.Pos, Action: p.Text, Vars: vars}
+	return Step{Goroutine: g + 1, Func: p.Func, Pos: p.Pos, Action: p.Text, Vars: spec.Vars(s["mem"].([]any))}
 }

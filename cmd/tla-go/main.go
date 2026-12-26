@@ -102,7 +102,7 @@ func report(w io.Writer, r check.Result) {
 
 func line(s check.Step) string {
 	where := fmt.Sprintf("%s:%d", filepath.Base(s.Pos.Filename), s.Pos.Line)
-	return fmt.Sprintf("goroutine %d  %-14s %-20s", s.Goroutine, where, s.Action)
+	return fmt.Sprintf("goroutine %d  %-14s %-28s", s.Goroutine, where, s.Action)
 }
 
 func values(vars map[string]string) string {

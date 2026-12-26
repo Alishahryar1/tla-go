@@ -7,14 +7,24 @@ its goroutines with the TLC model checker.
 Mark a scenario and a rule in your package:
 
 ```go
+type Account struct {
+	mu      sync.Mutex
+	balance int
+}
+
+func (a *Account) Withdraw(n int) bool { /* ... */ }
+
+var acct = &Account{balance: 100}
+
 //tla:model
-func twoWithdrawals() {
-	go Withdraw(100)
-	go Withdraw(100)
+func threeWithdrawals() {
+	for range 3 {
+		go acct.Withdraw(60)
+	}
 }
 
 //tla:invariant
-func nonNegative() bool { return balance >= 0 }
+func nonNegative() bool { return acct.balance >= 0 }
 ```
 
 Install it (it also needs Java and
@@ -30,11 +40,14 @@ Then run it:
 tla-go check -tlc path/to/tla2tools.jar ./your/package
 ```
 
-It prints the steps that break the rule, and also reports data races, deadlocks
-and unlocks of unlocked mutexes. "ok" covers only the scenario you wrote.
+It prints the steps that break the rule, and also reports data races, deadlocks,
+panics and unlocks of unlocked mutexes. "ok" covers only the scenario you wrote.
 
-**Early stage.** It supports integers, booleans, control flow, functions,
-goroutines and package-level `sync.Mutex` variables. Anything else, such as
-`defer`, structs and channels, is reported as an error, never skipped.
+**Early stage.** It supports integers, booleans, structs, pointers, functions and
+methods, captured variables, `defer`, goroutines and `sync.Mutex`. It does not yet
+support channels, `select`, other `sync` types, slices, maps, strings, interfaces,
+`recover`, division, or calls to other packages. Code that is not supported is an
+error, never ignored, unless it only initializes variables that cannot affect the
+model.
 
 To run the tests, put `tla2tools.jar` in `.tools/` and run `go test ./...`.

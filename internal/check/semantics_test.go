@@ -106,15 +106,25 @@ func switches() int {
 `
 
 func TestSameResultsAsGo(t *testing.T) {
-	names := []string{"loops", "swap", "recursion", "mutual", "results", "wrap8", "wrapU8", "wrap16",
+	sameAsGo(t, programs, []string{"loops", "swap", "recursion", "mutual", "results", "wrap8", "wrapU8", "wrap16",
 		"negMin", "mul8", "convert", "shortCircuit", "method", "generic", "literal", "manyIfs",
-		"deepCalls", "names", "switches"}
+		"deepCalls", "names", "switches"})
+}
 
+// sameAsGo checks that the named functions of programs return the same in Go
+// and in the model.
+func sameAsGo(t *testing.T, programs string, names []string) {
+	t.Helper()
+
+	imports := ""
+	if strings.Contains(programs, "strings.") {
+		imports = "import \"strings\"\n\n"
+	}
 	var calls strings.Builder
 	for _, n := range names {
 		fmt.Fprintf(&calls, "\tprintln(%s())\n", n)
 	}
-	dir := writePackage(t, "package main\n\nvar hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
+	dir := writePackage(t, "package main\n\n"+imports+"var hits int\n"+programs+"\nfunc main() {\n"+calls.String()+"}\n")
 	cmd := exec.Command("go", "run", ".")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
@@ -130,7 +140,7 @@ func TestSameResultsAsGo(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			// The second invariant must break: that shows the model got to the end.
-			src := "package p\n\nvar hits, result int\nvar done bool\n" + programs + `
+			src := "package p\n\n" + imports + "var hits, result int\nvar done bool\n" + programs + `
 //tla:model
 func model() { result = ` + name + `(); done = true }
 
@@ -251,14 +261,9 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 // Code that is not understood must be an error, never a pass.
 func TestUnsupported(t *testing.T) {
 	tests := []struct{ name, decls, body, want string }{
-		{"defer", "", "mu.Lock(); defer mu.Unlock()", "defer"},
 		{"channel", "", "c := make(chan int); c <- 1", "channels"},
 		{"division", "", "x = x / 2", "/ operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
-		{"panic", "", `panic("no")`, "panic"},
-		{"captured variable", "", "n := 1; go func() { n++ }()", "address is taken"},
-		{"pointer", "func set(p *int) { *p = 1 }", "set(&x)", "address of x"},
-		{"struct", "var s struct{ n int }", "s.n = 1", "struct fields"},
 		{"string", `var s = "a"`, `s = "b"`, "string"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
 		{"slice", "var s []int", "s[0] = 1", "[]int"},
@@ -267,8 +272,13 @@ func TestUnsupported(t *testing.T) {
 		{"TryLock", "", "if mu.TryLock() { x = 1 }", "outside the package"},
 		{"RWMutex", "var rw sync.RWMutex", "rw.RLock()", "RWMutex).RLock"},
 		{"large constant", "", "x = 1 << 40", "limited to"},
-		{"computed initial value", "var y = five()\nfunc five() int { return 5 }", "x = y", "five during package initialization"},
-		{"init function", "func init() { x = 7 }", "x++", "during package initialization"},
+		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
+		{"string field", "var s struct{ n string }", "s.n = \"b\"", "string"},
+		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
+		{"closure as a value", "func do(f func()) { f() }", "do(func() { x++ })", "func()"},
+		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
+		{"init function", "func init() { for i := range 3 { x += i } }", "x++", "loop"},
+		{"address given away in init", "var y = keep(&x)\nvar kept []*int\nfunc keep(p *int) int { kept = append(kept, p); return 1 }", "x = 2", "[]*int"},
 		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
 	}
 	for _, tt := range tests {

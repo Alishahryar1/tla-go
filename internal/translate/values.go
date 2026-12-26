@@ -23,20 +23,21 @@ func isInt(t types.Type) bool {
 	return ok && b.Info()&types.IsInteger != 0
 }
 
+func isPointer(t types.Type) bool {
+	_, ok := t.Underlying().(*types.Pointer)
+	return ok
+}
+
 func isMutex(t types.Type) bool {
 	n, ok := types.Unalias(t).(*types.Named)
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync" && n.Obj().Name() == "Mutex"
 }
 
-// checkType fails unless values of type t can be held in a local variable.
-func (c *compiler) checkType(t types.Type, pos token.Pos) {
-	if !isInt(t) && !isBool(t) {
-		c.unsupported(pos, "values of type %s", t)
-	}
-}
-
 func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 	c.checkType(k.Type(), pos)
+	if k.Value == nil { // nil, or the zero value of a struct
+		return zeroValue(k.Type())
+	}
 	if isBool(k.Type()) {
 		if constant.BoolVal(k.Value) {
 			return "TRUE"
@@ -51,24 +52,6 @@ func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 		return fmt.Sprintf("(%d)", n)
 	}
 	return fmt.Sprint(n)
-}
-
-// zero returns the zero value for a function's results.
-func (c *compiler) zero(results *types.Tuple) string {
-	one := func(t types.Type) string {
-		if isBool(t) {
-			return "FALSE"
-		}
-		return "0"
-	}
-	if results.Len() == 1 {
-		return one(results.At(0).Type())
-	}
-	var vals []string
-	for v := range results.Variables() {
-		vals = append(vals, one(v.Type()))
-	}
-	return tuple(vals)
 }
 
 // wrap makes an integer result behave like Go's type t. Narrow types wrap
@@ -108,7 +91,10 @@ var comparison = map[token.Token]string{
 }
 
 func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
-	c.checkType(in.X.Type(), c.pos(in))
+	t := in.X.Type()
+	if !isInt(t) && !isBool(t) && !isPointer(t) {
+		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
+	}
 	if op, ok := comparison[in.Op]; ok {
 		return fmt.Sprintf("(%s %s %s)", x, op, y)
 	}
