@@ -153,7 +153,8 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 
 // checkCopy is checkType for a value that is about to be copied. A new value may
 // have locks in it, since nothing has used them yet; go vet makes the same
-// exceptions.
+// exceptions. If a copied lock was used after all, the copy is in the same state
+// as in Go.
 func (c *compiler) checkCopy(v ssa.Value, pos token.Pos) {
 	if lockIn(v.Type()) == "" || !isNew(v) {
 		c.checkType(v.Type(), pos)
@@ -161,7 +162,9 @@ func (c *compiler) checkCopy(v ssa.Value, pos token.Pos) {
 }
 
 // isNew reports whether v is a zero value, a composite literal, or the result of
-// a function, which must be new as well for the function to return it.
+// a function, which must be new as well for the function to return it. What the
+// result points to is probably new, but not if it is a timer, whose copies do
+// not work.
 func isNew(v ssa.Value) bool {
 	switch v := v.(type) {
 	case *ssa.Const, *ssa.Call:
@@ -169,10 +172,29 @@ func isNew(v ssa.Value) bool {
 	case *ssa.Extract:
 		return isNew(v.Tuple)
 	case *ssa.UnOp:
-		lit, ok := v.X.(*ssa.Alloc)
-		return ok && !lit.Heap && lit.Comment == "complit"
+		switch from := v.X.(type) {
+		case *ssa.Alloc:
+			return !from.Heap && from.Comment == "complit"
+		case *ssa.Call:
+			return !hasTimer(v.Type())
+		}
 	}
 	return false
+}
+
+func hasTimer(t types.Type) bool {
+	if isTime(t, "Timer") || isTime(t, "Ticker") {
+		return true
+	}
+	if st, ok := structOf(t); ok {
+		for f := range st.Fields() {
+			if hasTimer(f.Type()) {
+				return true
+			}
+		}
+	}
+	a, ok := arrayOf(t)
+	return ok && hasTimer(a.Elem())
 }
 
 func load(mem, addr string, t types.Type) string {

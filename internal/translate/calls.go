@@ -87,9 +87,9 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 	case "errors.AsType":
 		why = g.asType(name, call, generic)
 	case "fmt.Errorf":
-		why = g.formatted(name, call, generic, "vdstw")
+		why = g.formatted(name, call, generic, "vdstTw")
 	case "fmt.Sprintf":
-		why = g.formatted(name, call, generic, "vdst")
+		why = g.formatted(name, call, generic, "vdstT")
 	default:
 		return
 	}
@@ -168,6 +168,11 @@ func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, ver
 		n++
 		if n > len(args) {
 			break
+		}
+		if verb == 'T' {
+			params = append(params, fmt.Sprintf("a%d any", n))
+			text = append(text, fmt.Sprintf("typeName(a%d)", n))
+			continue
 		}
 		t := g.pkg.TypesInfo.TypeOf(args[n-1])
 		if generic && !hasNoTypeParams(t) {

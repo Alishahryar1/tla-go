@@ -308,6 +308,7 @@ func TestTimeErrors(t *testing.T) {
 		{"comparing structs with times", `a := struct{ at time.Time }{<-time.After(1)}; b := a; if a == b { x = 1 }`, "comparing values of type"},
 		{"times in interfaces", `var i any = <-time.After(1); if i == nil { x = 1 }`, "a time.Time in an interface"},
 		{"times as keys", `m := map[time.Time]int{}; m[<-time.After(1)] = 1`, "comparing values of type time.Time"},
+		{"copied struct with a timer", `f := func() *struct { n int; t time.Timer } { return nil }; s := *f(); x = s.n`, "copying a "},
 		{"copied timer", `t := *time.NewTimer(1); t.Stop()`, "copying a time.Timer"},
 		{"too long", `d := time.Duration(1<<63 - 1); if d > 0 { x = 1 }`, "the constant"},
 		{"duration as a number in place", `d := time.Second; p := (*int64)(&d); *p = 1`, "converting *time.Duration to *int64"},

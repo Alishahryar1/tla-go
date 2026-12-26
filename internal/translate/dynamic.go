@@ -221,6 +221,17 @@ func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, ca
 	return out.String()
 }
 
+// typeNameOf returns the name of the type of what the interface value v holds.
+func (u *usage) typeNameOf(v string) string {
+	out := fmt.Sprintf(`IF %s[1] = 0 THEN "<nil>" ELSE `, v)
+	for i, t := range u.types {
+		if name := typeName(t); u.boxed[i+1] && name != "" {
+			out += fmt.Sprintf("IF %s[1] = %d THEN %s ELSE ", v, i+1, quote(name))
+		}
+	}
+	return fmt.Sprintf("%sAssert(FALSE, %q)", out, FormatError)
+}
+
 // textOf returns the text of the interface value v if it holds a string or, if
 // basic, a number or boolean. For other types, the check fails.
 func (u *usage) textOf(v string, basic bool) string {

@@ -17,3 +17,8 @@ func Callers(skip int, pc []uintptr) int {
 	pc[0] = 1
 	return 1
 }
+
+// SetFinalizer does nothing: Go does not promise to run finalizers.
+func SetFinalizer(obj, finalizer any) {}
+
+func KeepAlive(x any) {}
