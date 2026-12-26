@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // channelPrograms return the same result in Go however their goroutines are
@@ -308,7 +310,7 @@ func model() { wg.Go(func() { x = 1 }); wg.Go(func() { x = 2 }); wg.Wait() }`, D
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, channelHeader+tt.body)).Violation
 			var got Kind
 			if v != nil {
@@ -375,7 +377,7 @@ func TestChannelOutcomes(t *testing.T) {
 				want = want || o == v
 			}
 			t.Run(fmt.Sprintf("%s/%d", tt.name, v), func(t *testing.T) {
-				t.Parallel()
+				shard.Parallel(t)
 				got := checkOne(t, writePackage(t, fmt.Sprintf("%s\n//tla:model\nfunc model() {%s\n}\n\n//tla:invariant\nfunc never() bool { return y != %d }\n",
 					channelHeader, tt.body, v))).Violation
 				if got != nil && got.Rule != "never" {
@@ -390,7 +392,7 @@ func TestChannelOutcomes(t *testing.T) {
 }
 
 func TestShowsWhoReceives(t *testing.T) {
-	t.Parallel()
+	shard.Parallel(t)
 	v := checkOne(t, writePackage(t, channelHeader+`
 //tla:model
 func model() { go func() { c <- 7 }(); x = <-c }
