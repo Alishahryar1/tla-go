@@ -64,6 +64,12 @@ const (
 	Append
 	Copy
 	Clear
+	MapGet
+	MapSet
+	MapLen
+	MapDelete
+	MapClear
+	MapNext
 	Crash
 )
 
@@ -71,7 +77,8 @@ var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "u
 	WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
 	AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap", AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to",
-	Append: "append to", Copy: "copy to", Clear: "clear"}
+	Append: "append to", Copy: "copy to", Clear: "clear",
+	MapGet: "read", MapSet: "write", MapLen: "read", MapDelete: "delete", MapClear: "clear", MapNext: "range over"}
 
 // Point is a place where a goroutine can be between two steps.
 type Point struct {
@@ -80,19 +87,27 @@ type Point struct {
 	Pos  token.Position // not valid for code without source of its own
 	Text string         // what the goroutine does next; empty for local code
 
-	cases []string // of a select
+	cases []string                        // of a select
+	key   func(mem []any, key any) string // shows a key of the map in a loop
 }
 
-// Did returns what a step from p did, given the case of the select it took, or
-// -1 for the default case.
-func (p Point) Did(which int) string {
-	switch {
-	case p.Op != Select:
-		return p.Text
-	case which < 0:
+// Did returns what a step from p did, given which way it went and memory after
+// it. For a select, that is the case it took, or -1 for the default case. For a
+// loop over a map, it is what came next.
+func (p Point) Did(which any, mem []any) string {
+	switch p.Op {
+	case Select:
+		if n := int(which.(float64)); n >= 0 {
+			return "select: " + p.cases[n]
+		}
 		return "select: default"
+	case MapNext:
+		if pick := which.([]any); pick[0] == true {
+			return p.Text + ": " + p.key(mem, pick[1])
+		}
+		return p.Text + ": done"
 	}
-	return "select: " + p.cases[which]
+	return p.Text
 }
 
 type pointKey struct {
@@ -122,6 +137,10 @@ type step struct {
 	// For a send, receive or select, next is a function of the operation's
 	// result and of memory after it.
 	alts []alternative
+
+	// For a loop over a map, next is a function of what comes next, which is
+	// any of these.
+	picks string
 }
 
 // Limits on the local code in one step. Reaching one only splits the step.
@@ -327,6 +346,12 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		return text + r.setMem(r.mem+" \\o "+zeroCells(elem(in.Type()))), false
 	case *ssa.MakeChan:
 		return c.makeChan(r, b, i, in), false
+	case *ssa.MakeMap: // whatever the size it is given, even if negative
+		text, _ := set(in, fmt.Sprintf("Len(%s) + 1", r.mem))
+		r.fresh[r.top().env[in]] = true
+		return text + r.setMem(fmt.Sprintf("Append(%s, NewMap)", r.mem)), false
+	case *ssa.Range:
+		return c.startLoop(r, in), false
 	case *ssa.FieldAddr:
 		x := arg(in.X)
 		check := c.nilCheck(r, b, i, nil, in.X, x)
@@ -450,6 +475,8 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 		}
 		text, _ := c.bulk(r, instr.(*ssa.Call))
 		return text, false
+	case MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext:
+		return c.execMap(r, b, i, op, args)
 	}
 	addr := args[0]
 	a := c.operand(r, addr, pos)
@@ -561,6 +588,10 @@ func panicValue(in *ssa.Panic) string {
 
 // jump follows the succ'th edge out of b.
 func (c *compiler) jump(r *run, b *ssa.BasicBlock, succ int) string {
+	return c.endLoops(r, b.Succs[succ], firstNonPhi(b.Succs[succ])) + c.follow(r, b, succ)
+}
+
+func (c *compiler) follow(r *run, b *ssa.BasicBlock, succ int) string {
 	f, to, pred := r.top(), b.Succs[succ], predIndex(b, succ)
 	start := firstNonPhi(to)
 	// The phis of a block all take their values at once.
@@ -703,7 +734,7 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	call := []string{fmt.Sprint(c.sites[in])}
 	if op, args := sharedCall(&in.Call); op == SpawnDone {
 		c.unsupported(c.pos(in), "deferring WaitGroup.Go")
-	} else if op == Copy || op == Clear {
+	} else if op == Copy || op == Clear || op == MapClear {
 		c.unsupported(c.pos(in), "deferring %s", in.Call.Value.Name())
 	} else if op != None {
 		for _, a := range args {
@@ -751,7 +782,11 @@ func (c *compiler) runDeferred(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer
 	if op, args := sharedCall(&site.Call); op != None {
 		c.onlyInSteps(r, c.pos(site))
 		var check string
-		if op != Close { // which has its own message for nil
+		switch op {
+		case Close: // which has its own message for nil
+		case MapDelete:
+			check = c.hashCheck(r, b, i, site, args[0].Type().Underlying().(*types.Map).Key(), call+"[3]")
+		default:
 			check = c.nilCheck(r, b, i, site, args[0], call+"[2]")
 		}
 		return check + c.stop(r, deferred, b, i, site)
@@ -829,18 +864,22 @@ func zeroResult(results *types.Tuple) string {
 	return tuple(vals)
 }
 
-// liveAt returns the local values that a frame stopped at p holds.
-func (c *compiler) liveAt(p *point) []ssa.Value {
-	fn := p.block.Parent()
+func (c *compiler) liveness(fn *ssa.Function) liveness {
 	if c.live[fn] == nil {
 		c.live[fn] = newLiveness(fn)
 	}
+	return c.live[fn]
+}
+
+// liveAt returns the local values that a frame stopped at p holds.
+func (c *compiler) liveAt(p *point) []ssa.Value {
+	fn := p.block.Parent()
 	var live valueSet
 	if v, ok := p.block.Instrs[p.index].(ssa.Value); ok && p.kind == resume {
-		live = c.live[fn].at(p.block, p.index+1)
+		live = c.liveness(fn).at(p.block, p.index+1)
 		delete(live, v)
 	} else {
-		live = c.live[fn].at(p.block, p.index)
+		live = c.liveness(fn).at(p.block, p.index)
 	}
 	if rel := c.inits[fn]; rel != nil {
 		maps.DeleteFunc(live, func(v ssa.Value, _ bool) bool { return !rel.has(v) })
@@ -878,7 +917,11 @@ func (c *compiler) point(key pointKey) *point {
 			}
 			p.Text = "select {" + strings.Join(p.cases, ", ") + "}"
 		default:
-			p.Text = describeOp(p.Op, args[0])
+			p.Text = describeOp(p.Op, args...)
+			if next, ok := instr.(*ssa.Next); ok {
+				t := next.Iter.(*ssa.Range).X.Type().Underlying().(*types.Map).Key()
+				p.key = func(mem []any, key any) string { return c.uses.formatValue(mem, key, t, 0) }
+			}
 			if key.queued {
 				p.Text += " (waiting for readers)"
 			}
@@ -886,7 +929,7 @@ func (c *compiler) point(key pointKey) *point {
 	case deferred:
 		var args []ssa.Value
 		p.Op, args = sharedCall(&key.site.Call)
-		p.Text = describeOp(p.Op, args[0]) + " (deferred)"
+		p.Text = describeOp(p.Op, args...) + " (deferred)"
 		if key.queued {
 			p.Text = describeOp(p.Op, args[0]) + " (deferred, waiting for readers)"
 		}
@@ -913,12 +956,16 @@ func (c *compiler) point(key pointKey) *point {
 	return p
 }
 
-func describeOp(op Op, arg ssa.Value) string {
+func describeOp(op Op, args ...ssa.Value) string {
 	switch op {
-	case Send, Receive, Close, Atomic, Append, Copy, Clear:
-		return verbs[op] + " " + describeValue(arg)
+	case Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext:
+		return verbs[op] + " " + describeValue(args[0])
+	case MapGet, MapSet, MapDelete:
+		return verbs[op] + " " + describeValue(args[0]) + "[" + describeIndex(args[1]) + "]"
+	case MapLen:
+		return verbs[op] + " len(" + describeValue(args[0]) + ")"
 	}
-	return verbs[op] + " " + describeAddr(arg)
+	return verbs[op] + " " + describeAddr(args[0])
 }
 
 // sharedOp classifies an instruction that other goroutines may observe. The
@@ -938,6 +985,16 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 		return Send, []ssa.Value{in.Chan}
 	case *ssa.Select:
 		return Select, nil
+	case *ssa.Lookup:
+		if isMap(in.X.Type()) {
+			return MapGet, []ssa.Value{in.X, in.Index}
+		}
+	case *ssa.MapUpdate:
+		return MapSet, []ssa.Value{in.Map, in.Key}
+	case *ssa.Next:
+		if !in.IsString {
+			return MapNext, []ssa.Value{in.Iter.(*ssa.Range).X}
+		}
 	case *ssa.Go:
 		return Spawn, nil
 	case *ssa.Call:
@@ -966,6 +1023,9 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 		return Close, call.Args
 	}
 	if op := bulkOp(call); op != None {
+		return op, call.Args
+	}
+	if op := builtinMapOp(call); op != None {
 		return op, call.Args
 	}
 	fn := call.StaticCallee()
@@ -1053,6 +1113,14 @@ func (c *compiler) step(p *point) step {
 		case Append, Copy, Clear:
 			var text string
 			text, s.accesses = c.bulk(r, instr.(*ssa.Call))
+			s.next = text + c.walk(r, b, i+1)
+			return s
+		case MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext:
+			if next, ok := instr.(*ssa.Next); ok {
+				s.picks = fmt.Sprintf("Picks(mem, %s)", c.operand(r, next.Iter, pos))
+			}
+			text, access := c.useMap(r, instr, "pick")
+			s.accesses = []string{access}
 			s.next = text + c.walk(r, b, i+1)
 			return s
 		}
@@ -1149,6 +1217,9 @@ func (c *compiler) step(p *point) step {
 		} else {
 			effect = add(c.operand(r, instr.(*ssa.Call).Call.Args[1], pos))
 		}
+	case MapDelete: // deferred
+		s.accesses = []string{mapAccess(s.addr, true)}
+		effect = r.setMem(fmt.Sprintf("DeleteEntry(mem, %s, Last(f.defers)[3])", s.addr))
 	case Done:
 		effect = add("(-1)")
 	case Wait:
@@ -1173,6 +1244,9 @@ func (c *compiler) step(p *point) step {
 // none of their own, so it comes from their debug information or, failing that,
 // from the instruction that uses them.
 func (c *compiler) pos(instr ssa.Instruction) token.Pos {
+	if next, ok := instr.(*ssa.Next); ok {
+		instr = next.Iter.(*ssa.Range)
+	}
 	if instr.Pos().IsValid() {
 		return instr.Pos()
 	}
@@ -1242,8 +1316,6 @@ func describe(instr ssa.Instruction) string {
 	switch instr.(type) {
 	case *ssa.MakeInterface, *ssa.ChangeInterface, *ssa.TypeAssert:
 		return "interfaces"
-	case *ssa.MakeMap, *ssa.MapUpdate, *ssa.Lookup:
-		return "maps"
 	}
 	return fmt.Sprintf("this code (%T)", instr)
 }

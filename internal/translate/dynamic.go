@@ -103,15 +103,22 @@ func (c *compiler) typeAssert(r *run, b *ssa.BasicBlock, i int, in *ssa.TypeAsse
 		c.bind(r, r.top(), in, val)
 }
 
+// uncomparable returns the numbers of the types in interfaces that cannot be
+// compared.
+func (u *usage) uncomparable() []string {
+	var numbers []string
+	for i, t := range u.types {
+		if u.boxed[i+1] && !types.Comparable(t) {
+			numbers = append(numbers, fmt.Sprint(i+1))
+		}
+	}
+	return numbers
+}
+
 // compareCheck returns text that crashes if x and y, both interfaces, hold
 // values of the same type and that type cannot be compared.
 func (c *compiler) compareCheck(r *run, b *ssa.BasicBlock, i int, x, y string) string {
-	var numbers []string
-	for k, t := range c.uses.types {
-		if c.uses.boxed[k+1] && !types.Comparable(t) {
-			numbers = append(numbers, fmt.Sprint(k+1))
-		}
-	}
+	numbers := c.uses.uncomparable()
 	if len(numbers) == 0 {
 		return ""
 	}

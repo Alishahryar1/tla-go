@@ -183,7 +183,7 @@ func explain(spec *translate.Spec, trace []tlc.State) *Violation {
 		if n := len(stacks(s)); n > len(stacks(before)) {
 			latest[n] = pos
 		}
-		text := p.Did(num(2))
+		text := p.Did(action[2], s["mem"].([]any))
 		if text == "" || initializing(before) && !initializing(last) {
 			continue
 		}

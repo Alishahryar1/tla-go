@@ -303,7 +303,11 @@ func TestUnsupported(t *testing.T) {
 		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "outside the package"},
 		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},
 		{"float", "", "x = int(float64(x) * 1.5)", "float64"},
-		{"map", "var m map[int]int", "m[0] = 1", "map[int]int"},
+		{"map of floats", "var m map[float64]int", "m[0] = 1", "values of type float64"},
+		{"map of mutexes", "var m map[int]sync.Mutex", "_, _ = m[0]", "copying a sync.Mutex"},
+		{"deferred clear", "var m map[int]int", "defer clear(m)", "deferring clear"},
+		{"range over a string", `var s = "abc"`, "for range s { x++ }", "a loop over a string"},
+		{"changing a map in an invariant", "var m = map[int]int{}\n//tla:invariant\nfunc inv() bool { m[1] = 1; return true }", "x = 1", "an invariant that does more"},
 		{"indexing a string", `var s = "abc"`, "x = int(s[x])", "on string"},
 		{"bytes of a string", `var s = "abc"`, "x = len([]byte(s))", "converting string to []byte"},
 		{"append of a string", "var b []byte", `b = append(b, "ab"...)`, "string"},
@@ -330,14 +334,14 @@ func TestUnsupported(t *testing.T) {
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied wait group", "var wg sync.WaitGroup", "w := wg; w.Wait()", "copying a sync.WaitGroup"},
 		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
-		{"channel of maps", "var c chan map[int]int", "<-c", "values of type map[int]int"},
+		{"channel of floats", "var c chan float64", "<-c", "values of type float64"},
 		{"channel used in an invariant", "var c chan bool\n//tla:invariant\nfunc inv() bool { return <-c }", "x = 1", "an invariant that does more"},
 		{"go statement on a method of sync", "var wg sync.WaitGroup", "go wg.Wait()", "outside the package"},
 		{"deferred WaitGroup.Go", "var wg sync.WaitGroup", "defer wg.Go(func() {})", "deferring WaitGroup.Go"},
 
 		{"initial value from elsewhere", "var y = runtime.NumCPU()", "x = y", "outside the package"},
 
-		{"address given away in init", "var y = keep(&x)\nvar kept = map[*int]int{}\nfunc keep(p *int) int { kept[p] = 1; return 1 }", "x = 2", "map"},
+		{"address given away in init", "var y = keep(&x)\nvar kept = map[float64]*int{}\nfunc keep(p *int) int { kept[1.5] = p; return 1 }", "x = 2", "float64"},
 		{"unused code is fine", "func unused(c chan int) { close(c) }", "x++", ""},
 	}
 	for _, tt := range tests {
