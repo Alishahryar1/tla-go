@@ -109,12 +109,43 @@ func join() (n int) {
 }
 func wrapIn[T any](v T, err error) error { return fmt.Errorf("in: %w", err) }
 func inGeneric() int { if err := wrapIn(1, errFull); errors.Is(err, errFull) && err.Error() == "in: full" { return 1 }; return 0 }
+type rangeError struct { at, size int }
+func (e *rangeError) Error() string { return fmt.Sprintf("%d is outside %v", e.at, span{0, e.size}) }
+type span struct { from, to int }
+func (s span) String() string { return fmt.Sprintf("[%d,%d)", s.from, s.to) }
+var label = fmt.Sprintf("%s-%d", "a", 1)
+
+func texts() (n int) {
+	bit := 1
+	check := func(got, want string) { if got == want { n += bit }; bit *= 2 }
+	check(fmt.Sprintf("plain"), "plain")
+	check(fmt.Sprintf(""), "")
+	check(fmt.Sprintf("%d%%, %v %t %s", 5, -1, true, "x"), "5%, -1 true x")
+	check(fmt.Sprintf("%v and %s", span{1, 2}, &span{3, 4}), "[1,2) and [3,4)")
+	check((&rangeError{7, 3}).Error(), "7 is outside [0,3)")
+	check(fmt.Errorf("at: %w", &rangeError{7, 3}).Error(), "at: 7 is outside [0,3)")
+	var none error
+	check(fmt.Sprintf("%v %s", none, errFull), "<nil> full")
+	check(label, "a-1")
+	check(fmt.Sprintf("%s", fmt.Sprintf("%s%s", "a", "b")) + "c", "abc")
+	return n
+}
+func largeNumbers() (n int) {
+	bit := 1
+	check := func(got, want string) { if got == want { n += bit }; bit *= 2 }
+	a, b, c, d := uint8(255), int8(-128), uint16(65535), int32(-2147483647)
+	check(fmt.Sprintf("%d %d %d %d", a, b, c, d), "255 -128 65535 -2147483647")
+	a++
+	b--
+	check(fmt.Sprintf("%v %v", a, b), "0 127")
+	return n
+}
 func unsupported() int { if errors.Is(fmt.Errorf("%w", errors.ErrUnsupported), errors.ErrUnsupported) { return 1 }; return 0 }
 `
 
 func TestErrorsSameAsGo(t *testing.T) {
 	t.Parallel()
-	sameAsGo(t, errorPrograms, []string{"joinedStrings", "messages", "wraps", "as", "asMethod", "asLocalType", "asType", "join", "inGeneric", "unsupported"})
+	sameAsGo(t, errorPrograms, []string{"joinedStrings", "messages", "wraps", "as", "asMethod", "asLocalType", "asType", "join", "inGeneric", "unsupported", "texts", "largeNumbers"})
 }
 
 func TestErrorRules(t *testing.T) {
@@ -145,6 +176,17 @@ func model() { for range 2 { go func() { var c *codeError; if !errors.As(err, &c
 func model() { go func() { found.code = 1 }(); _ = fmt.Errorf("a: %v", found) }`, DataRace, "found.code"},
 		{"nil target", `//tla:model
 func model() { var c **codeError; errors.As(err, c) }`, Panic, "target must be a non-nil pointer"},
+		{"race in the arguments of a text", `//tla:model
+func model() { go func() { found.code = 1 }(); _ = fmt.Sprintf("%d", found.code) }`, DataRace, "read found.code"},
+		{"race in a String method", `type counter struct { n int }
+func (c *counter) String() string { return fmt.Sprintf("n=%d", c.n) }
+var shared = &counter{}
+//tla:model
+func model() { go func() { shared.n++ }(); _ = fmt.Sprintf("%v", shared) }`, DataRace, "read c.n"},
+		{"text in an invariant", `//tla:model
+func model() { x = 1; x = 2 }
+//tla:invariant
+func small() bool { return fmt.Sprintf("x=%d", x) != "x=2" }`, Invariant, "write x"},
 		{"wrapped error in an invariant", `var last error
 //tla:model
 func model() { last = fmt.Errorf("a: %w", base) }

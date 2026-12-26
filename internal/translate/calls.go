@@ -14,7 +14,7 @@ import (
 	"golang.org/x/tools/go/types/typeutil"
 )
 
-// The standard library implements errors.As and fmt.Errorf with reflection.
+// The standard library implements errors.As and the functions of fmt with reflection.
 // Here, each call of them gets a function of its own, written for the types at
 // that call and added to the replacement of package errors.
 
@@ -73,7 +73,9 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 	case "errors.AsType":
 		why = g.asType(name, call, generic)
 	case "fmt.Errorf":
-		why = g.errorf(name, call, generic)
+		why = g.formatted(name, call, generic, "vdstw")
+	case "fmt.Sprintf":
+		why = g.formatted(name, call, generic, "vdst")
 	default:
 		return
 	}
@@ -117,8 +119,9 @@ func (g *generator) asType(name string, call *ast.CallExpr, generic bool) string
 	return ""
 }
 
-// errorf writes a function that takes the arguments after the format.
-func (g *generator) errorf(name string, call *ast.CallExpr, generic bool) string {
+// formatted writes a function that takes the arguments after the format. It
+// returns an error if verbs, the supported ones, has w, and otherwise a string.
+func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, verbs string) string {
 	if call.Ellipsis.IsValid() {
 		return "arguments in a slice"
 	}
@@ -129,7 +132,7 @@ func (g *generator) errorf(name string, call *ast.CallExpr, generic bool) string
 	args := call.Args[1:]
 	var params, text, wrapped []string
 	var body strings.Builder
-	verbs, rest := 0, constant.StringVal(format)
+	n, rest := 0, constant.StringVal(format)
 	for {
 		literal, after, found := strings.Cut(rest, "%")
 		text = append(text, strconv.Quote(literal))
@@ -145,53 +148,55 @@ func (g *generator) errorf(name string, call *ast.CallExpr, generic bool) string
 			text = append(text, `"%"`)
 			continue
 		}
-		if !strings.ContainsRune("vdstw", rune(verb)) {
+		if !strings.ContainsRune(verbs, rune(verb)) {
 			return fmt.Sprintf("%%%c in the format", verb)
 		}
-		verbs++
-		if verbs > len(args) {
+		n++
+		if n > len(args) {
 			break
 		}
-		t := g.pkg.TypesInfo.TypeOf(args[verbs-1])
+		t := g.pkg.TypesInfo.TypeOf(args[n-1])
 		if generic && !hasNoTypeParams(t) {
 			return "a type that may depend on a type parameter"
 		}
-		v := fmt.Sprintf("v%d", verbs)
+		v := fmt.Sprintf("v%d", n)
 		typ, expr, ok := g.format(verb, t, v)
 		if !ok {
 			return fmt.Sprintf("%%%c for a value of type %s", verb, shortType(t))
 		}
-		params = append(params, fmt.Sprintf("a%d any", verbs))
-		fmt.Fprintf(&body, "\t%s, _ := a%d.(%s)\n", v, verbs, typ)
+		params = append(params, fmt.Sprintf("a%d any", n))
+		fmt.Fprintf(&body, "\t%s, _ := a%d.(%s)\n", v, n, typ)
 		switch {
 		case isBool(t):
-			fmt.Fprintf(&body, "\ts%d := \"false\"\n\tif %s {\n\t\ts%d = \"true\"\n\t}\n", verbs, v, verbs)
-			expr = fmt.Sprintf("s%d", verbs)
+			fmt.Fprintf(&body, "\ts%d := \"false\"\n\tif %s {\n\t\ts%d = \"true\"\n\t}\n", n, v, n)
+			expr = fmt.Sprintf("s%d", n)
 		case strings.HasSuffix(expr, "()"): // a method
 			none := "<nil>"
 			if verb != 'v' {
 				none = fmt.Sprintf("%%!%c(<nil>)", verb)
 			}
-			fmt.Fprintf(&body, "\ts%d := %q\n\tif %s != nil {\n\t\ts%d = %s\n\t}\n", verbs, none, v, verbs, expr)
-			expr = fmt.Sprintf("s%d", verbs)
+			fmt.Fprintf(&body, "\ts%d := %q\n\tif %s != nil {\n\t\ts%d = %s\n\t}\n", n, none, v, n, expr)
+			expr = fmt.Sprintf("s%d", n)
 		}
 		text = append(text, expr)
 		if verb == 'w' {
 			wrapped = append(wrapped, v)
 		}
 	}
-	if verbs != len(args) {
+	if n != len(args) {
 		return "arguments that do not match the format"
 	}
-	result := "&errorString{text}"
+	typ, result := "error", "&errorString{text}"
 	switch {
+	case !strings.Contains(verbs, "w"):
+		typ, result = "string", "text"
 	case len(wrapped) == 1:
 		result = fmt.Sprintf("&wrapError{text, %s}", wrapped[0])
 	case len(wrapped) > 1:
 		result = fmt.Sprintf("&wrapErrors{text, notNil([]error{%s})}", strings.Join(wrapped, ", "))
 	}
-	fmt.Fprintf(&g.src, "func %s(%s) error {\n%s\ttext := %s\n\treturn %s\n}\n\n",
-		name, strings.Join(params, ", "), body.String(), strings.Join(text, " + "), result)
+	fmt.Fprintf(&g.src, "func %s(%s) %s {\n%s\ttext := %s\n\treturn %s\n}\n\n",
+		name, strings.Join(params, ", "), typ, body.String(), strings.Join(text, " + "), result)
 	return ""
 }
 
@@ -291,14 +296,15 @@ func (p *Package) callee(call *ssa.CallCommon) (fn *ssa.Function, why string) {
 	return p.function(fn), ""
 }
 
-func isErrorf(call *ssa.CallCommon) bool {
+// isFormat reports whether call is one that formatted handles.
+func isFormat(call *ssa.CallCommon) bool {
 	fn := call.StaticCallee()
-	return fn != nil && fn.Object() != nil && fn.Object().(*types.Func).FullName() == "fmt.Errorf"
+	return fn != nil && (fn.String() == "fmt.Errorf" || fn.String() == "fmt.Sprintf")
 }
 
 // arguments returns what call passes to the function that callee returns.
 func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
-	if !isErrorf(call) {
+	if !isFormat(call) {
 		return call.Args
 	}
 	if k, ok := call.Args[1].(*ssa.Const); ok && k.IsNil() {
@@ -306,7 +312,7 @@ func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
 	}
 	args := spreadOf(call.Args[1])
 	if args == nil {
-		c.unsupported(pos, "fmt.Errorf in a go or defer statement")
+		c.unsupported(pos, "%s in a go or defer statement", call.StaticCallee())
 	}
 	return args
 }
