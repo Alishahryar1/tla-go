@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Alishahryar1/tla-go/internal/shard"
 	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
@@ -141,7 +142,7 @@ func sameAsGo(t *testing.T, programs string, names []string) {
 
 	for i, name := range names {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			// The second invariant must break: that shows the model got to the end.
 			src := "package p\n\n" + imports + "var hits, result int\nvar done bool\n" + programs + `
 //tla:model
@@ -187,7 +188,7 @@ func never() bool { return !(finished == 2 && count == %d) }
 `
 	for outcome, reachable := range []bool{false, true, true, false} {
 		t.Run(fmt.Sprint(outcome), func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, fmt.Sprintf(src, outcome))).Violation
 			if (v != nil) != reachable {
 				t.Errorf("count = %d reachable: %v, want %v", outcome, v != nil, reachable)
@@ -247,7 +248,7 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, header+tt.body)).Violation
 			var got Kind
 			if v != nil {
@@ -302,7 +303,7 @@ func TestUnsupported(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			src := "package p\n\nimport (\"context\"; \"errors\"; \"fmt\"; \"runtime\"; \"sync\")\n\nvar _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO\nvar mu sync.Mutex\nvar x int\n" +
 				tt.decls + "\n\n//tla:model\nfunc model() { mu.Lock(); mu.Unlock(); " + tt.body + " }\n"
 			_, err := Check(t.Context(), writePackage(t, src), Options{Jar: tlcJar(t)})
@@ -330,7 +331,7 @@ func TestIntegersOutOfRange(t *testing.T) {
 		"unsigned": "var x uint\n//tla:model\nfunc model() { x-- }",
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			_, err := Check(t.Context(), writePackage(t, "package p\n"+src+"\n"), Options{Jar: tlcJar(t)})
 			if !errors.Is(err, ErrRange) {
 				t.Fatalf("err = %v, want ErrRange", err)
@@ -351,7 +352,7 @@ func TestDirectiveMistakes(t *testing.T) {
 		"compile error":   {"//tla:model\nfunc f() { x = 1 }", "undefined: x"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			_, err := Check(t.Context(), writePackage(t, "package p\n\n"+tt.src+"\n"), Options{Jar: tlcJar(t)})
 			if err == nil || !strings.Contains(err.Error(), tt.want) {
 				t.Fatalf("err = %v, want it to contain %q", err, tt.want)

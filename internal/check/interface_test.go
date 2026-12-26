@@ -3,6 +3,8 @@ package check
 import (
 	"strings"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // interfacePrograms return the same result in Go however their goroutines are
@@ -337,7 +339,7 @@ func never() bool { return y == 0 }`, Invariant, "write y"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, contextHeader+tt.body)).Violation
 			var got Kind
 			if v != nil {

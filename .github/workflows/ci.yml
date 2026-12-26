@@ -12,8 +12,12 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# The job names are required checks in the rules of the main branch: renaming
-# one here blocks merging until the rules are changed too.
+env:
+  TEST_SHARDS: 4 # how many machines share the tests
+
+# The jobs go build, go test, go mod tidy and go fmt are required checks in the
+# rules of the main branch: renaming one here blocks merging until the rules are
+# changed too.
 jobs:
   build:
     name: go build
@@ -26,10 +30,27 @@ jobs:
           go-version-file: go.mod
       - run: go build ./...
 
-  test:
-    name: go test
+  shards:
+    name: test shards
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      list: ${{ steps.list.outputs.list }}
+    steps:
+      - id: list # [0,1,2,3] for 4
+        run: echo "list=$(seq 0 $((TEST_SHARDS - 1)) | jq -sc .)" >> "$GITHUB_OUTPUT"
+
+  test-shard:
+    name: go test shard ${{ matrix.shard }}
+    needs: shards
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.shards.outputs.list) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    env:
+      TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -48,6 +69,17 @@ jobs:
             https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
           sha256sum .tools/tla2tools.jar
       - run: go test ./...
+
+  test:
+    name: go test
+    needs: test-shard
+    if: always() # a skipped job would count as passed
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: test "$RESULT" = success
+        env:
+          RESULT: ${{ needs.test-shard.result }}
 
   tidy:
     name: go mod tidy
