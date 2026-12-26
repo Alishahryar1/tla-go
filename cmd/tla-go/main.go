@@ -65,7 +65,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	results, err := check.Check(ctx, dir, check.Options{Jar: *jar, Workers: *workers, SpecDir: *spec})
 	status := 0
 	for _, r := range results {
-		report(stdout, r)
+		report(stdout, r, dir)
 		if r.Violation != nil {
 			status = 1
 		}
@@ -77,7 +77,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return status
 }
 
-func report(w io.Writer, r check.Result) {
+// report writes the result of checking the package in dir.
+func report(w io.Writer, r check.Result, dir string) {
 	v := r.Violation
 	if v == nil {
 		fmt.Fprintf(w, "ok    %s: no violations in any of its %d states\n", r.Model, r.States)
@@ -89,19 +90,23 @@ func report(w io.Writer, r check.Result) {
 	}
 	fmt.Fprintf(w, "FAIL  %s: %s\n\n", r.Model, what)
 	for i, s := range v.Steps {
-		fmt.Fprintf(w, "  %2d. %s   %s\n", i+1, line(s), values(s.Vars))
+		fmt.Fprintf(w, "  %2d. %s   %s\n", i+1, line(s, dir), values(s.Vars))
 	}
 	if v.Kind != check.Invariant && len(v.Pending) > 0 {
 		fmt.Fprintf(w, "\n  now stuck or about to run:\n")
 		for _, s := range v.Pending {
-			fmt.Fprintf(w, "      %s\n", line(s))
+			fmt.Fprintf(w, "      %s\n", line(s, dir))
 		}
 	}
 	fmt.Fprintln(w)
 }
 
-func line(s check.Step) string {
+func line(s check.Step, dir string) string {
 	where := fmt.Sprintf("%s:%d", filepath.Base(s.Pos.Filename), s.Pos.Line)
+	in := filepath.Dir(s.Pos.Filename)
+	if abs, err := filepath.Abs(dir); err == nil && in != abs { // in another package
+		where = filepath.Base(in) + "/" + where
+	}
 	return fmt.Sprintf("goroutine %d  %-14s %-28s", s.Goroutine, where, s.Action)
 }
 

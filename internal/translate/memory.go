@@ -268,21 +268,23 @@ func private(v ssa.Value) bool {
 }
 
 // describeValue names a value as the source would.
-func describeValue(v ssa.Value) string {
+func (p *Package) describeValue(v ssa.Value) string {
 	switch v := v.(type) {
 	case *ssa.ChangeType:
-		return describeValue(v.X)
+		return p.describeValue(v.X)
 	case *ssa.ChangeInterface:
-		return describeValue(v.X)
+		return p.describeValue(v.X)
 	case *ssa.MakeInterface:
-		return describeValue(v.X)
+		return p.describeValue(v.X)
 	case *ssa.UnOp:
 		if v.Op == token.MUL {
-			return describeAddr(v.X)
+			return p.describeAddr(v.X)
 		}
 	case *ssa.Call:
-		return describeCall(&v.Call) + "()"
-	case *ssa.Parameter, *ssa.FreeVar, *ssa.Global:
+		return p.describeCall(&v.Call) + "()"
+	case *ssa.Global:
+		return p.qualified(v.Pkg, v.Name())
+	case *ssa.Parameter, *ssa.FreeVar:
 		return v.Name()
 	case *ssa.MakeClosure:
 		return v.Fn.Name()
@@ -304,36 +306,38 @@ func describeValue(v ssa.Value) string {
 	return "a " + types.TypeString(v.Type(), func(*types.Package) string { return "" })
 }
 
-func describeIndex(v ssa.Value) string {
-	if s := describeValue(v); !strings.HasPrefix(s, "a ") {
+func (p *Package) describeIndex(v ssa.Value) string {
+	if s := p.describeValue(v); !strings.HasPrefix(s, "a ") {
 		return s
 	}
 	return "..."
 }
 
 // describeAddr names the variable at addr as the source would.
-func describeAddr(addr ssa.Value) string {
+func (p *Package) describeAddr(addr ssa.Value) string {
 	switch v := addr.(type) {
 	case *ssa.FieldAddr:
 		st := elem(v.X.Type()).Underlying().(*types.Struct)
-		return describeAddr(v.X) + "." + st.Field(v.Field).Name()
+		return p.describeAddr(v.X) + "." + st.Field(v.Field).Name()
 	case *ssa.IndexAddr:
 		x := ""
 		if isSlice(v.X.Type()) {
-			x = describeValue(v.X)
+			x = p.describeValue(v.X)
 		} else {
-			x = describeAddr(v.X)
+			x = p.describeAddr(v.X)
 		}
-		return x + "[" + describeIndex(v.Index) + "]"
+		return x + "[" + p.describeIndex(v.Index) + "]"
 	case *ssa.UnOp: // a pointer that was itself read from memory
 		if v.Op == token.MUL {
-			return describeAddr(v.X)
+			return p.describeAddr(v.X)
 		}
 	case *ssa.Alloc:
 		if v.Comment != "" && !strings.Contains(v.Comment, " ") && v.Comment != "complit" && v.Comment != "new" {
 			return v.Comment
 		}
-	case *ssa.Global, *ssa.Parameter, *ssa.FreeVar:
+	case *ssa.Global:
+		return p.qualified(v.Pkg, v.Name())
+	case *ssa.Parameter, *ssa.FreeVar:
 		return v.Name()
 	case *ssa.Phi:
 		if v.Comment != "" {

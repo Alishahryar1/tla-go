@@ -163,10 +163,16 @@ type compiler struct {
 	receivers []receiver
 	live      map[*ssa.Function]liveness
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
+	entries   []entry
 }
 
 func (c *compiler) unsupported(pos token.Pos, format string, args ...any) {
-	panic(&UnsupportedError{Pos: c.pkg.fset.Position(pos), What: fmt.Sprintf(format, args...)})
+	what := fmt.Sprintf(format, args...)
+	if from, fn := c.outsideLibrary(pos); fn != nil {
+		what = fmt.Sprintf("calling %s: %s (%s)", fn, what, c.pkg.libraryLine(pos))
+		pos = from
+	}
+	panic(&UnsupportedError{Pos: c.pkg.fset.Position(pos), What: what})
 }
 
 // frame is a function being run by the current step.
@@ -535,9 +541,11 @@ func (c *compiler) started(v ssa.Value, pos token.Pos) (*ssa.Function, *ssa.Make
 		v = mc.Fn
 	}
 	fn, ok := v.(*ssa.Function)
-	if !ok || len(fn.Blocks) == 0 {
+	if !ok {
 		c.unsupported(pos, "calling WaitGroup.Go with a function that is not known here")
 	}
+	c.needsBody(fn, pos, "calling")
+	c.entered(fn, pos)
 	return fn, mc
 }
 
@@ -906,18 +914,18 @@ func (c *compiler) point(key pointKey) *point {
 		var args []ssa.Value
 		switch p.Op, args = sharedOp(instr); p.Op {
 		case Spawn:
-			p.Text = "go " + describeCall(instr.(*ssa.Go).Common())
+			p.Text = "go " + c.pkg.describeCall(instr.(*ssa.Go).Common())
 		case SpawnDone:
 			fn, _ := c.started(args[1], c.pos(instr))
-			p.Text = fmt.Sprintf("go %s in %s", fn.Name(), describeAddr(args[0]))
+			p.Text = fmt.Sprintf("go %s in %s", fn.Name(), c.pkg.describeAddr(args[0]))
 		case Select:
 			cases, _ := commsOf(instr)
 			for _, k := range cases {
-				p.cases = append(p.cases, k.String())
+				p.cases = append(p.cases, c.pkg.describeComm(k))
 			}
 			p.Text = "select {" + strings.Join(p.cases, ", ") + "}"
 		default:
-			p.Text = describeOp(p.Op, args...)
+			p.Text = c.pkg.describeOp(p.Op, args...)
 			if next, ok := instr.(*ssa.Next); ok {
 				t := next.Iter.(*ssa.Range).X.Type().Underlying().(*types.Map).Key()
 				p.key = func(mem []any, key any) string { return c.uses.formatValue(mem, key, t, 0) }
@@ -929,13 +937,13 @@ func (c *compiler) point(key pointKey) *point {
 	case deferred:
 		var args []ssa.Value
 		p.Op, args = sharedCall(&key.site.Call)
-		p.Text = describeOp(p.Op, args...) + " (deferred)"
+		p.Text = c.pkg.describeOp(p.Op, args...) + " (deferred)"
 		if key.queued {
-			p.Text = describeOp(p.Op, args[0]) + " (deferred, waiting for readers)"
+			p.Text = c.pkg.describeOp(p.Op, args[0]) + " (deferred, waiting for readers)"
 		}
 	case finish:
 		_, args := sharedOp(instr)
-		p.Op, p.Text = Done, describeOp(Done, args[0])
+		p.Op, p.Text = Done, c.pkg.describeOp(Done, args[0])
 	case crash:
 		p.Op, p.Text = Crash, key.why
 	}
@@ -951,21 +959,27 @@ func (c *compiler) point(key pointKey) *point {
 			p.Text = shimText[instr.(*ssa.Call).Call.StaticCallee().Name()]
 		}
 	}
+	if at := c.pos(instr); c.pkg.inLibrary(at) {
+		p.Pos = token.Position{}
+		if p.Text != "" {
+			p.Text += " (" + c.pkg.libraryLine(at) + ")"
+		}
+	}
 	c.points[key] = p
 	c.queue = append(c.queue, p)
 	return p
 }
 
-func describeOp(op Op, args ...ssa.Value) string {
+func (p *Package) describeOp(op Op, args ...ssa.Value) string {
 	switch op {
 	case Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext:
-		return verbs[op] + " " + describeValue(args[0])
+		return verbs[op] + " " + p.describeValue(args[0])
 	case MapGet, MapSet, MapDelete:
-		return verbs[op] + " " + describeValue(args[0]) + "[" + describeIndex(args[1]) + "]"
+		return verbs[op] + " " + p.describeValue(args[0]) + "[" + p.describeIndex(args[1]) + "]"
 	case MapLen:
-		return verbs[op] + " len(" + describeValue(args[0]) + ")"
+		return verbs[op] + " len(" + p.describeValue(args[0]) + ")"
 	}
-	return verbs[op] + " " + describeAddr(args[0])
+	return verbs[op] + " " + p.describeAddr(args[0])
 }
 
 // sharedOp classifies an instruction that other goroutines may observe. The
@@ -1048,8 +1062,19 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 // the variable that stands for it.
 func (c *compiler) global(g *ssa.Global, pos token.Pos) *ssa.Global {
 	g = c.pkg.variable(g)
-	if g.Pkg != c.pkg.ssa && !strings.HasPrefix(g.Pkg.Pkg.Path(), shimPath) {
-		c.unsupported(pos, "%s, a variable of another package", g)
+	if path := g.Pkg.Pkg.Path(); g.Pkg != c.pkg.ssa && !strings.HasPrefix(path, shimPath) {
+		c.require(path)
+		if c.pkg.followed[path] == nil {
+			c.unsupported(pos, "%s, a variable that has no model", g)
+		}
+		// Any package that can reach the variable may change it when it is
+		// initialized. The standard library is trusted not to do that to its own.
+		if imports := c.pkg.imports(); !imports.standard(path) {
+			c.require(imports.importers(path)...)
+		}
+	}
+	if by := c.pkg.set[g.Object()]; by != "" {
+		c.unsupported(pos, "%s, a variable that is set by %s", c.pkg.qualified(g.Pkg, g.Name()), by)
 	}
 	if !slices.Contains(c.uses.globals, g) {
 		c.uses.globals = append(c.uses.globals, g)

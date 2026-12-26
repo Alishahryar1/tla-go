@@ -65,7 +65,7 @@ func TestInvariantLoopsSameAsGo(t *testing.T) {
 	t.Parallel()
 	names := []string{"total", "returns", "breaks", "continues", "none", "counts", "swaps", "nested", "labels", "calls",
 		"follows", "localArray", "localStruct", "newVariables", "jumps", "wraps", "contains", "inChain", "many"}
-	imports, want := runInGo(t, invariantPrograms, names)
+	imports, want := runInGo(t, invariantPrograms, names, nil)
 	for i, name := range names {
 		t.Run(name, func(t *testing.T) {
 			shard.Parallel(t)

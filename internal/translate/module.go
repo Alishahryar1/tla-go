@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	"go/token"
+	"maps"
 	"slices"
 	"strings"
 
@@ -31,11 +32,36 @@ type Spec struct {
 
 // Translate translates model and the invariants of p to TLA+.
 func (p *Package) Translate(model *ssa.Function) (*Spec, error) {
-	var spec *Spec
-	if err := try(func() { spec = p.translate(model) }); err != nil {
-		return nil, err
+	for {
+		// Loading more packages replaces all functions, also the model.
+		spec, more, err := p.attempt(p.ssa.Func(model.Name()))
+		if err != nil || more == nil {
+			return spec, err
+		}
+		paths := append(slices.Collect(maps.Keys(p.followed)), more...)
+		slices.Sort(paths)
+		if err := p.load(paths); err != nil {
+			return nil, err
+		}
 	}
-	return spec, nil
+}
+
+// attempt translates model, or returns what other packages that needs.
+func (p *Package) attempt(model *ssa.Function) (spec *Spec, more []string, err error) {
+	defer func() {
+		switch r := recover().(type) {
+		case nil:
+		case *UnsupportedError:
+			err = r
+		case loadError:
+			err = r.error
+		case *needed:
+			more = r.paths
+		default:
+			panic(r)
+		}
+	}()
+	return p.translate(model), nil, nil
 }
 
 const operators = `

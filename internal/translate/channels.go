@@ -47,11 +47,11 @@ func commsOf(instr ssa.Instruction) (cases []comm, blocking bool) {
 	panic(fmt.Sprintf("translate: %T does not communicate", instr))
 }
 
-func (k comm) String() string {
+func (p *Package) describeComm(k comm) string {
 	if k.send {
-		return "send " + describeValue(k.ch)
+		return "send " + p.describeValue(k.ch)
 	}
-	return "receive from " + describeValue(k.ch)
+	return "receive from " + p.describeValue(k.ch)
 }
 
 func chanElem(ch ssa.Value) types.Type { return ch.Type().Underlying().(*types.Chan).Elem() }

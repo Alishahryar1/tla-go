@@ -16,16 +16,31 @@ import (
 // but only if nothing connects it to the variables in use; see relevance.
 func (c *compiler) initFrames() []string {
 	pkgs := []*ssa.Package{c.pkg.ssa}
+	if len(c.pkg.followed) > 0 {
+		order := c.pkg.imports().initOrder()
+		slices.Reverse(order)
+		for _, path := range order {
+			if pkg := c.pkg.followed[path]; pkg != nil {
+				pkgs = append(pkgs, pkg)
+			}
+		}
+	}
 	for _, path := range shimmed {
 		if shim := c.pkg.shims[path]; shim != nil {
 			pkgs = append(pkgs, shim)
 		}
 	}
 	var frames []string
+	var inits []*ssa.Function
 	for _, pkg := range pkgs {
-		init := pkg.Func("init")
-		rel := c.newRelevance(pkg, init)
+		inits = append(inits, pkg.Func("init"))
+	}
+	rel := c.newRelevance(inits)
+	for _, init := range inits {
 		c.inits[init] = rel
+	}
+	for i, pkg := range pkgs {
+		init := inits[i]
 		for _, m := range pkg.Members {
 			if g, ok := m.(*ssa.Global); ok && rel.has(g) {
 				c.global(g, g.Pos())
@@ -52,10 +67,13 @@ func (c *compiler) zeroMemory() string {
 	return tuple(cells)
 }
 
-// relevance divides the code of the package initializer, and all that it uses,
+// relevance divides the code of the package initializers, and all that it uses,
 // into groups that cannot affect each other. Two things are in one group if
 // one uses the other in any way, so a group that has none of the variables in
 // use cannot change them, not even through pointers, closures or callbacks.
+//
+// Functions count only if the initializers can run them. Others may well use
+// the same variables, but do nothing to them yet.
 //
 // It is a union-find structure whose nodes are ssa.Values, ssa.Instructions
 // and the marks below.
@@ -75,7 +93,8 @@ type outside struct{}
 // arguments and result, and may run functions among their arguments.
 var isolated = []string{"New", "OnceFunc", "do"}
 
-func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance {
+func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
+	prog := c.pkg.ssa.Prog
 	rel := &relevance{parent: map[any]any{}, used: slices.Clone(c.uses.globals)}
 	var calls, external []ssa.Instruction
 	type reference struct {
@@ -84,24 +103,20 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 	}
 	var references []reference
 
-	visited := map[*ssa.Function]bool{init: true}
-	queue := []*ssa.Function{init}
 	ours := func(fn *ssa.Function) bool { return len(fn.Blocks) > 0 }
-	visit := func(fn *ssa.Function) {
-		if ours(fn) && !visited[fn] {
-			visited[fn] = true
-			queue = append(queue, fn)
+	visited := map[*ssa.Function]bool{}
+	var visit func(fn *ssa.Function) // adds the code of a function that may run
+	visit = func(fn *ssa.Function) {
+		if visited[fn] {
+			return
 		}
-	}
-	for len(queue) > 0 {
-		fn := queue[0]
-		queue = queue[1:]
+		visited[fn] = true
 		for _, b := range fn.Blocks {
 			for _, instr := range b.Instrs {
 				if _, ok := instr.(*ssa.DebugRef); ok {
 					continue
 				}
-				if fn != init { // a function runs as a whole
+				if !slices.Contains(inits, fn) { // a function runs as a whole
 					rel.join(code{fn}, instr)
 				}
 				var callee *ssa.Function
@@ -126,18 +141,16 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 					case *ssa.Function:
 						if v = c.pkg.function(v); v != callee && ours(v) {
 							references = append(references, reference{instr, v})
-							visit(v)
 						}
 					default:
 						rel.join(instr, v)
 					}
 				}
 				if m, ok := instr.(*ssa.MakeInterface); ok {
-					methods := pkg.Prog.MethodSets.MethodSet(m.X.Type())
+					methods := prog.MethodSets.MethodSet(m.X.Type())
 					for i := range methods.Len() {
-						if v := pkg.Prog.MethodValue(methods.At(i)); v != nil && ours(v) {
+						if v := prog.MethodValue(methods.At(i)); v != nil && ours(v) {
 							references = append(references, reference{instr, v})
-							visit(v)
 						}
 					}
 				}
@@ -154,6 +167,10 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 		}
 	}
 
+	for _, init := range inits {
+		visit(init)
+	}
+
 	// A reference matters once anything in its group makes a call, and a call
 	// to another package may run whatever that package was given before.
 	for changed := true; changed; {
@@ -165,7 +182,8 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 		given := map[any]bool{}
 		for _, ref := range references {
 			if calling[rel.find(ref.from)] {
-				changed = rel.join(ref.from, code{ref.fn}) || changed
+				changed = rel.join(ref.from, code{ref.fn}) || !visited[ref.fn] || changed
+				visit(ref.fn)
 				given[rel.find(ref.from)] = true
 			}
 		}
@@ -214,23 +232,8 @@ func (c *compiler) skips(r *run, n any) bool {
 	return rel != nil && !rel.has(n)
 }
 
-// try runs f and returns the UnsupportedError it fails with, if any.
-func try(f func()) (err *UnsupportedError) {
-	defer func() {
-		switch r := recover().(type) {
-		case nil:
-		case *UnsupportedError:
-			err = r
-		default:
-			panic(r)
-		}
-	}()
-	f()
-	return nil
-}
-
-// showVars returns a function that shows the package variables in a memory
-// that TLC reported.
+// showVars returns a function that shows the package variables, except those of
+// the standard library, in a memory that TLC reported.
 func (c *compiler) showVars() func(mem []any) map[string]string {
 	type variable struct {
 		name string
@@ -241,8 +244,9 @@ func (c *compiler) showVars() func(mem []any) map[string]string {
 	addr := 1
 	for _, g := range c.uses.globals {
 		t := elem(g.Type())
-		if g.Pkg == c.pkg.ssa {
-			vars = append(vars, variable{g.Name(), addr, t})
+		path := g.Pkg.Pkg.Path()
+		if g.Pkg == c.pkg.ssa || c.pkg.followed[path] != nil && !c.pkg.graph.standard(path) {
+			vars = append(vars, variable{c.pkg.qualified(g.Pkg, g.Name()), addr, t})
 		}
 		addr += size(t)
 	}

@@ -46,6 +46,9 @@ func TestInitialization(t *testing.T) {
 		{"table of functions", skipped, "var hooks = map[string]func(){\"a\": bump}\nfunc bump() { x++ }"},
 		{"loop over a map", skipped, "var sum int\nvar sizes = map[string]int{\"a\": 1, \"b\": 2}\nfunc init() { for _, n := range sizes { sum += n } }"},
 		{"unused OnceFunc", skipped, "var up = strings.ToUpper(\"a\")\nvar set = sync.OnceFunc(func() { x = 5 })\nvar other = sync.OnceFunc(func() { up = strings.ToLower(up) })"},
+		{"function that never runs", skipped, "type str struct{}\nfunc (str) String() string { x++; return up }\nvar up = strings.ToUpper(\"a\")\nvar s fmt.Stringer = str{}"},
+		{"by a function from a function", modelled, "func pick() func() { return set }\nfunc set() { x = 5 }\nvar hook = pick()\nfunc init() { hook() }"},
+		{"by a function given to another", modelled, "func run(f func()) { f() }\nfunc init() { run(func() { run(func() { x = 5 }) }) }"},
 		{"loop over other data", skipped, "var sum int\nfunc init() { for i := range 3 { sum += i } }"},
 	}
 	for _, tt := range tests {
