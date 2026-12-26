@@ -1,7 +1,6 @@
 package check
 
 import (
-	"errors"
 	"testing"
 
 	"github.com/Alishahryar1/tla-go/internal/shard"
@@ -105,10 +104,9 @@ func even() bool { return x%4 != -1 }`, Invariant, "write x"},
 	}
 }
 
+// The smallest integer that TLC has is the only one without an opposite there.
 func TestDivisionOutOfRange(t *testing.T) {
 	shard.Parallel(t)
-	src := "package p\nvar x = -2147483647\n//tla:model\nfunc model() { x--; x /= -1 }\n"
-	if _, err := Check(t.Context(), writeModule(t, src, nil), Options{Jar: tlcJar(t)}); !errors.Is(err, ErrRange) {
-		t.Fatalf("err = %v, want ErrRange", err)
-	}
+	src := "package p\nvar x = -2147483647\n//tla:model\nfunc model() { x--; x /= -1; if x == 2147483648 { panic(\"right\") } }\n"
+	expect(t, checkOne(t, writeModule(t, src, nil)), Panic, "right")
 }

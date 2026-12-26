@@ -331,6 +331,27 @@ func model() { x = 1 }`, "", ""},
 
 // A panic that nothing can recover is reported where it happens, before the
 // deferred calls run.
+// Variables that never change are constants to the translator, but the Go
+// compiler does not check them.
+func TestPanicsWithKnownValues(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct{ body, want string }{
+		"division":       {"z := 0; x = 7 / z", "integer divide by zero"},
+		"remainder":      {"var z int; x = x % z", "integer divide by zero"},
+		"duration":       {"var d time.Duration; x = int(time.Second / d)", "integer divide by zero"},
+		"index":          {"i := 3; var a [3]int; a[i] = 1; x = a[0]", "index out of range"},
+		"negative index": {"i := -1; var a [3]int; x = a[i]", "index out of range"},
+		"index of value": {"i := 3; x = three()[i]", "index out of range"},
+		"channel size":   {"n := -1; c := make(chan int, n); close(c)", "makechan: size out of range"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shard.Parallel(t)
+			src := "package p\n\nimport \"time\"\n\nvar _ time.Duration\nvar x int\n\nfunc three() [3]int { return [3]int{} }\n\n//tla:model\nfunc model() { " + tt.body + " }\n"
+			expect(t, checkOne(t, writePackage(t, src)), Panic, tt.want)
+		})
+	}
+}
+
 func TestPanicWithoutRecover(t *testing.T) {
 	shard.Parallel(t)
 	src := `package p

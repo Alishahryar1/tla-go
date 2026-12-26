@@ -138,7 +138,7 @@ func (c *compiler) useMap(r *run, instr ssa.Instruction, pick string) (text, acc
 	m := arg(call.Call.Args[0])
 	switch builtinMapOp(&call.Call) {
 	case MapLen:
-		return c.bind(r, r.top(), call, fmt.Sprintf("Cardinality(Entries(%s, %s))", r.mem, m)), mapAccess(m, false)
+		return c.bind(r, r.top(), call, c.fromInt(fmt.Sprintf("Cardinality(Entries(%s, %s))", r.mem, m))), mapAccess(m, false)
 	case MapDelete:
 		return r.setMem(fmt.Sprintf("DeleteEntry(%s, %s, %s)", r.mem, m, arg(call.Call.Args[1]))), mapAccess(m, true)
 	default: // MapClear

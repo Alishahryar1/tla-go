@@ -27,14 +27,21 @@ type Spec struct {
 	Points      map[string]Point                  // by the pc of a stack frame
 	Invariants  map[string]string                 // Go names of invariants by TLA+ name
 	Vars        func(mem []any) map[string]string // shows the package variables
+	Wide        bool                              // whether integers can have 64 bits
 	Begin       string                            // goroutine 1's first pc until the packages are initialized
 }
 
-// Translate translates model and the invariants of p to TLA+.
-func (p *Package) Translate(model *ssa.Function) (*Spec, error) {
+// Translate translates model and the invariants of p to TLA+. If wide, integers
+// can have 64 bits. Otherwise TLC fails if one gets too large for it, unless
+// the model needs such integers in any case.
+func (p *Package) Translate(model *ssa.Function, wide bool) (*Spec, error) {
 	for {
 		// Loading more packages replaces all functions, also the model.
-		spec, more, err := p.attempt(p.ssa.Func(model.Name()))
+		spec, more, err := p.attempt(p.ssa.Func(model.Name()), wide)
+		if err == errTooLarge {
+			wide = true
+			continue
+		}
 		if err != nil || more == nil {
 			return spec, err
 		}
@@ -47,7 +54,7 @@ func (p *Package) Translate(model *ssa.Function) (*Spec, error) {
 }
 
 // attempt translates model, or returns what other packages that needs.
-func (p *Package) attempt(model *ssa.Function) (spec *Spec, more []string, err error) {
+func (p *Package) attempt(model *ssa.Function, wide bool) (spec *Spec, more []string, err error) {
 	defer func() {
 		switch r := recover().(type) {
 		case nil:
@@ -58,10 +65,13 @@ func (p *Package) attempt(model *ssa.Function) (spec *Spec, more []string, err e
 		case *needed:
 			more = r.paths
 		default:
-			panic(r)
+			if r != errTooLarge {
+				panic(r)
+			}
+			err = errTooLarge
 		}
 	}()
-	return p.translate(model), nil, nil
+	return p.translate(model, wide), nil, nil
 }
 
 const operators = `
@@ -77,8 +87,8 @@ Store(m, addr, val) ==
 
 `
 
-func (p *Package) translate(model *ssa.Function) *Spec {
-	uses := &usage{boxed: map[int]bool{}}
+func (p *Package) translate(model *ssa.Function, wide bool) *Spec {
+	uses := &usage{boxed: map[int]bool{}, wide: wide}
 	for {
 		before := uses.size()
 		if spec := p.translateWith(model, uses); uses.size() == before {
@@ -116,7 +126,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 			steps = append(steps, c.step(next))
 		}
 	}
-	spec := &Spec{Points: map[string]Point{}, Invariants: map[string]string{}, Begin: first.pc}
+	spec := &Spec{Wide: uses.wide, Points: map[string]Point{}, Invariants: map[string]string{}, Begin: first.pc}
 	var invariants strings.Builder
 	config := fmt.Sprintf("INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n", NoPanic, NoBadUnlock, NoDataRace)
 	for i, inv := range p.Invariants {
@@ -142,7 +152,11 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* leaves it out of what makes two states different.\n")
 	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
-	b.WriteString(intOperators + durationOperators + clockOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator() + c.recoverRules())
+	ints := narrowOperators
+	if uses.wide {
+		ints = wideOperators
+	}
+	b.WriteString(intOperators + durationOperators + ints + clockOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator() + c.recoverRules())
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s

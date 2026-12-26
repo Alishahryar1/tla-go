@@ -58,7 +58,7 @@ func chanElem(ch ssa.Value) types.Type { return ch.Type().Underlying().(*types.C
 
 // commResult returns the value of instr after case k went ahead, or after none
 // did if k is -1. val and ok are what was received.
-func commResult(instr ssa.Instruction, k int, val, ok string) string {
+func (c *compiler) commResult(instr ssa.Instruction, k int, val, ok string) string {
 	switch in := instr.(type) {
 	case *ssa.UnOp:
 		if in.CommaOk {
@@ -66,7 +66,7 @@ func commResult(instr ssa.Instruction, k int, val, ok string) string {
 		}
 		return val
 	case *ssa.Select:
-		vals := []string{fmt.Sprintf("(%d)", k), ok}
+		vals := []string{c.fromInt(fmt.Sprintf("(%d)", k)), ok}
 		for i, s := range in.States {
 			switch {
 			case s.Dir == types.SendOnly:
@@ -114,7 +114,7 @@ func (c *compiler) communicate(s *step, r *run, b *ssa.BasicBlock, i int) {
 		cell := "mem[" + ch + "]"
 		if cs.send {
 			idle = append(idle, "~CanSend("+ch+")")
-			val, sent := c.operand(r, cs.val, c.pos(instr)), commResult(instr, k, "0", "FALSE")
+			val, sent := c.operand(r, cs.val, c.pos(instr)), c.commResult(instr, k, "0", "FALSE")
 			add(k, c.crash(r, b, i, nil, "send on closed channel"), ch+" # 0", cell+".closed")
 			add(k, next(sent, fmt.Sprintf("[mem EXCEPT ![%s].buf = Append(@, %s)]", ch, val)),
 				ch+" # 0", "~"+cell+".closed", fmt.Sprintf("Len(%s.buf) < %s.cap", cell, cell))
@@ -123,18 +123,18 @@ func (c *compiler) communicate(s *step, r *run, b *ssa.BasicBlock, i int) {
 			continue
 		}
 		idle = append(idle, "~CanReceive("+ch+")")
-		add(k, next(commResult(instr, k, "Head("+cell+".buf)", "TRUE"), fmt.Sprintf("[mem EXCEPT ![%s].buf = Tail(@)]", ch)),
+		add(k, next(c.commResult(instr, k, "Head("+cell+".buf)", "TRUE"), fmt.Sprintf("[mem EXCEPT ![%s].buf = Tail(@)]", ch)),
 			ch+" # 0", "Len("+cell+".buf) > 0")
-		add(k, next(commResult(instr, k, zeroValue(chanElem(cs.ch)), "FALSE"), "mem"),
+		add(k, next(c.commResult(instr, k, zeroValue(chanElem(cs.ch)), "FALSE"), "mem"),
 			ch+" # 0", "Len("+cell+".buf) = 0", cell+".closed")
 		recv.offers = append(recv.offers, fmt.Sprintf("[chan |-> %s, case |-> %d, waits |-> %s]",
 			ch, k, strings.ToUpper(fmt.Sprint(blocking))))
 		after := c.point(pointKey{kind: resume, block: b, index: i})
 		recv.taken = append(recv.taken, fmt.Sprintf("f.pc = %q /\\ k = %d -> %s",
-			s.pc, k, c.record(after, f, commResult(instr, k, "val", "TRUE"))))
+			s.pc, k, c.record(after, f, c.commResult(instr, k, "val", "TRUE"))))
 	}
 	if !blocking {
-		add(-1, next(commResult(instr, -1, "0", "FALSE"), "mem"), idle...)
+		add(-1, next(c.commResult(instr, -1, "0", "FALSE"), "mem"), idle...)
 	}
 	if len(recv.offers) > 0 {
 		c.receivers = append(c.receivers, recv)
@@ -152,7 +152,7 @@ func (c *compiler) makeChan(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeChan) 
 	c.checkType(in.Type().Underlying().(*types.Chan).Elem(), c.pos(in))
 	n := c.count(r, in.Size, c.pos(in))
 	var check string
-	if _, ok := in.Size.(*ssa.Const); !ok {
+	if !isBetween(in.Size, 0, maxTLCInt) {
 		check = fmt.Sprintf("IF %s < 0\nTHEN %s\nELSE ", n, c.crash(r, b, i, nil, "makechan: size out of range"))
 	}
 	text := c.bind(r, r.top(), in, fmt.Sprintf("Len(%s) + 1", r.mem))
@@ -225,7 +225,9 @@ func formatChan(cell map[string]any, t types.Type) string {
 	}
 	var vals []string
 	for _, v := range cell["buf"].([]any) {
-		if isInt(t) || isBool(t) {
+		if isInt(t) {
+			vals = append(vals, formatInt(v, t))
+		} else if isBool(t) {
 			vals = append(vals, fmt.Sprint(v))
 		} else {
 			vals = append(vals, "_")

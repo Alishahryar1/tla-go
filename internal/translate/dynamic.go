@@ -35,6 +35,7 @@ type usage struct {
 
 	recovers bool // whether a deferred call can stop a panic
 	exits    bool // whether a goroutine can call runtime.Goexit
+	wide     bool // whether integers are wide
 }
 
 func (u *usage) size() int {
@@ -231,7 +232,7 @@ func (u *usage) textOf(v string, basic bool) string {
 		case isString(t):
 			text = v + "[2]"
 		case basic && isNumber(t) && !isDuration(t):
-			text = "ToString(" + v + "[2])"
+			text = u.text(v+"[2]", t)
 		case basic && isBool(t):
 			text = fmt.Sprintf(`IF %s[2] THEN "true" ELSE "false"`, v)
 		}

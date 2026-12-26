@@ -13,6 +13,7 @@ import (
 
 // maxTLCInt is the largest integer TLC can represent. TLC stops with an error
 // when a result is out of range, so a larger Go value is never wrong silently.
+// Then the model is translated again, with wide integers.
 const maxTLCInt = 1<<31 - 1
 
 func isBool(t types.Type) bool {
@@ -79,14 +80,28 @@ func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
 		}
 		return d
 	}
+	if c.wide(k.Type()) {
+		return wideLiteral(k.Value)
+	}
 	n, exact := constant.Int64Val(constant.ToInt(k.Value))
 	if !exact || n > maxTLCInt || n < -maxTLCInt {
-		c.unsupported(pos, "the constant %s: integers are limited to ±%d", k.Value, maxTLCInt)
+		panic(errTooLarge)
 	}
 	if n < 0 {
 		return fmt.Sprintf("(%d)", n)
 	}
 	return fmt.Sprint(n)
+}
+
+// isBetween reports whether v is known to be an integer from low to high. Not
+// all such values are constants in Go, so its compiler may not have checked it.
+func isBetween(v ssa.Value, low, high int64) bool {
+	k, ok := v.(*ssa.Const)
+	if !ok || k.Value == nil {
+		return false
+	}
+	n, exact := constant.Int64Val(constant.ToInt(k.Value))
+	return exact && low <= n && n <= high
 }
 
 // quote returns s as a TLA+ string. TLA+ strings hold only ASCII text, so other
@@ -177,6 +192,11 @@ func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	}
 	if !isNumber(t) && in.Op != token.EQL && in.Op != token.NEQ {
 		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
+	}
+	if c.wide(t) {
+		if text, ok := wideOp(in.Op, t, x, y); ok {
+			return text
+		}
 	}
 	if op, ok := comparison[in.Op]; ok {
 		return fmt.Sprintf("(%s %s %s)", x, op, y)

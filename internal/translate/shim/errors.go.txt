@@ -102,6 +102,9 @@ func formatS(v any) string {
 func basicText(v any) string
 func stringText(v any) string
 
+// utoa returns the text of n.
+func utoa(n uint64) string
+
 // itoa returns n in decimal. The translator knows it.
 func itoa(n int) string
 

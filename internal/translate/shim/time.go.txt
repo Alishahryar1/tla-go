@@ -12,7 +12,7 @@ import "time"
 type timer struct {
 	C       <-chan time.Time
 	made    bool // by one of the functions here
-	state   int
+	state   int8
 	c       chan time.Time // C, or nil if the timer runs a function
 	f       func()
 	waiting bool // whether a goroutine waits to run f
@@ -63,6 +63,10 @@ func elapse(d time.Duration)
 // nextTick returns when a ticker ticks next that was due by now.
 func nextTick(due, every time.Duration) time.Duration
 
+// counts notes that the program has times as numbers of this many nanoseconds,
+// so that its integers can be such times too.
+func counts(unit int64)
+
 // fill puts the time in the buffer of c, which has room for one value, in place
 // of what is there.
 func fill(c chan time.Time)
@@ -96,7 +100,7 @@ func atomicFire(t *timer) {
 
 // atomicSet changes the state of t, which takes d. It reports whether t was
 // still going to do something, and whether t needs a new goroutine.
-func atomicSet(t *timer, state int, d time.Duration) (active, start bool) {
+func atomicSet(t *timer, state int8, d time.Duration) (active, start bool) {
 	active = t.state != stopped
 	t.state = state
 	if timed() {
@@ -125,7 +129,7 @@ func run(t *timer) {
 	t.f()
 }
 
-func withChannel(state int, d time.Duration) *timer {
+func withChannel(state int8, d time.Duration) *timer {
 	c := make(chan time.Time, 1)
 	t := &timer{C: c, made: true, state: state, c: c}
 	if timed() {
@@ -270,6 +274,72 @@ func Time_Sub(t, u time.Time) time.Duration {
 	}
 	return farthest(isRunning(t))
 }
+
+// These are seconds since 1970. Programs start at a fixed moment in 2023.
+const (
+	started = 1_700_000_000
+	zero    = -62_135_596_800
+)
+
+const giga = 1_000_000_000
+
+// unix returns the time since 1970 as seconds and nanoseconds.
+func unix(t time.Time) (sec, nsec int64) {
+	n := int64(offset(t))
+	sec, nsec = n/giga, n%giga
+	if nsec < 0 {
+		sec--
+		nsec += giga
+	}
+	if isRunning(t) {
+		return sec + started, nsec
+	}
+	return sec + zero, nsec
+}
+
+func Time_Unix(t time.Time) int64 {
+	counts(giga)
+	sec, _ := unix(t)
+	return sec
+}
+
+func Time_UnixMilli(t time.Time) int64 {
+	counts(1_000_000)
+	sec, nsec := unix(t)
+	return sec*1000 + nsec/1_000_000
+}
+
+func Time_UnixMicro(t time.Time) int64 {
+	counts(1000)
+	sec, nsec := unix(t)
+	return sec*1_000_000 + nsec/1000
+}
+
+func Time_UnixNano(t time.Time) int64 {
+	counts(1)
+	sec, nsec := unix(t)
+	return sec*giga + nsec
+}
+
+func Unix(sec, nsec int64) time.Time {
+	sec += nsec / giga
+	nsec %= giga
+	const most = 1<<31 - 2
+	if d := sec - started; -most < d && d < most {
+		at := time.Duration(d*giga + nsec)
+		mark(at)
+		return timeAt(true, at)
+	}
+	d := sec - zero
+	if d <= -most || d >= most {
+		d = 1 << 32 // out of range, which ends the check
+	}
+	return timeAt(false, time.Duration(d*giga+nsec))
+}
+
+func UnixMilli(msec int64) time.Time { return Unix(msec/1000, msec%1000*1_000_000) }
+
+func UnixMicro(usec int64) time.Time { return Unix(usec/1_000_000, usec%1_000_000*1000) }
 
 func Time_Local(t time.Time) time.Time { return t }
 

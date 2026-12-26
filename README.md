@@ -128,7 +128,7 @@ package could not be checked.
 | `errors`    | Everything                                                                                                                  |                                                          |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |
-| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, comparing times                 | Dates, formatting, `Unix` and time zones                 |
+| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times   | Dates, formatting and time zones                         |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -150,14 +150,17 @@ affect the model.
   length, so a check also finds what happens only when the machine is very slow.
   `time.Now` returns the same moment as before, one just after it, or one at or just
   after each deadline: a time made with `Add`, or now plus a duration in your code.
-  A limit that is worked out in another way than by multiplying, such as
-  `limit / 2`, may not be tried, so a bug that depends on it can be missed.
+  A limit that is worked out in another way than by multiplying or dividing, such as
+  `limit - 5`, may not be tried, so a bug that depends on it can be missed.
+  Programs always start at the same moment in 2023.
 - **Endless loops** can be checked if they come back to an earlier state. One that
   makes a new timer or channel each time around, such as with `time.After`, never
   does, and neither does one that keeps setting new deadlines. Then the check gives
   up after `-timeout`.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
+- **Large integers** wrap around as in Go. If one needs more than 32 bits, the
+  check starts again in a mode that is slower. Durations are limited to 68 years.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit
   machines. The compiler can choose more for slices that never leave their
   function.

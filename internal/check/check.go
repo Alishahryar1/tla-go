@@ -68,11 +68,17 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 	}
 	var results []Result
 	for _, model := range pkg.Models {
-		spec, err := pkg.Translate(model)
+		spec, err := pkg.Translate(model, false)
 		if err != nil {
 			return nil, err
 		}
 		r, err := run(ctx, model.Name(), spec, opts)
+		if errors.Is(err, ErrRange) && !spec.Wide {
+			if spec, err = pkg.Translate(model, true); err != nil {
+				return nil, err
+			}
+			r, err = run(ctx, model.Name(), spec, opts)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("checking %s: %w", model.Name(), err)
 		}
@@ -81,9 +87,9 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 	return results, nil
 }
 
-// ErrRange means that an integer left the range that TLC can represent, so the
-// check could not finish.
-var ErrRange = errors.New("an integer went outside the range that can be checked (about ±2 billion, and not below zero for unsigned types)")
+// ErrRange means that a duration left the range that a model can represent, so
+// the check could not finish. Integers have the same range as in Go.
+var ErrRange = errors.New("a time.Duration went outside the range that can be checked (about 68 years)")
 
 // ErrPanic means that an invariant would panic.
 var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
