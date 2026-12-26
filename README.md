@@ -122,7 +122,7 @@ package could not be checked.
 | Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                     | Floating-point numbers                                   |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                                           | Everything else                                          |
 | Functions   | Methods, closures, `defer`                                                                                                  | `recover`                                                |
-| Arithmetic  | `+`, `-`, `*`                                                                                                               | Division, remainder, bit operators                       |
+| Arithmetic  | `+`, `-`, `*`, `/`, `%`                                                                                                     | Bit operators                                            |
 | `errors`    | Everything                                                                                                                  |                                                          |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s` and `%t`, plus `%w` in `Errorf`                          | Everything else                                          |
 | `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                    | Deadlines and the rest                                   |

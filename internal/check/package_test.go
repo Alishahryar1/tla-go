@@ -277,8 +277,8 @@ func TestPackageErrors(t *testing.T) {
 	tests := []struct{ name, body, file, want string }{
 		{"in the standard library", `slices.Sort(xs)`, "p.go", "calling slices.Sort"},
 		{"in a call of it from another package", `b.Sorted(xs)`, "b.go", "calling slices.Sort"},
-		{"in a callback from it", `slices.IndexFunc(xs, func(n int) bool { return n/2 == 1 })`, "p.go", "the / operator"},
-		{"in another package", `b.Half(4)`, "b.go", "the / operator"},
+		{"in a callback from it", `slices.IndexFunc(xs, func(n int) bool { return n&2 == 1 })`, "p.go", "the & operator"},
+		{"in another package", `b.Low(4)`, "b.go", "the & operator"},
 		{"without a model", `b.Env()`, "b.go", "calling os.Getenv, which has no model"},
 		{"variable without a model", `_ = os.Args`, "p.go", "os.Args"},
 		{"text of a type of another package", `_ = fmt.Sprintf("%v", b.T{})`, "p.go", "fmt.Sprintf with %v for a value of type T"},
@@ -292,7 +292,7 @@ func TestPackageErrors(t *testing.T) {
 import ("os"; "slices")
 
 type T struct{ n int }
-func Half(n int) int { return n / 2 }
+func Low(n int) int { return n & 2 }
 func Env() string { return os.Getenv("A") }
 func Sorted(xs []int) []int { slices.Sort(xs); return xs }
 `}), Options{Jar: tlcJar(t)})

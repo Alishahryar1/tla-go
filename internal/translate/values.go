@@ -145,6 +145,13 @@ const intOperators = `Int8(x) == ((x + 128) % 256) - 128
 Int16(x) == ((x + 32768) % 65536) - 32768
 Uint8(x) == x % 256
 Uint16(x) == x % 65536
+\* Go rounds a quotient toward zero, and TLA+ rounds it down.
+Quo(x, y) ==
+  LET n == (IF x < 0 THEN 0 - x ELSE x) \div (IF y < 0 THEN 0 - y ELSE y)
+  IN IF (x < 0) = (y < 0) THEN n ELSE 0 - n
+Rem(x, y) ==
+  LET d == IF y < 0 THEN 0 - y ELSE y
+  IN IF x < 0 THEN 0 - ((0 - x) % d) ELSE x % d
 Unsigned(x) == IF x >= 0 THEN x ELSE Assert(FALSE, "` + RangeError + `")
 `
 
@@ -176,6 +183,12 @@ func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	}
 	if op, ok := arithmetic[in.Op]; ok {
 		return wrap(in.Type(), fmt.Sprintf("(%s %s %s)", x, op, y))
+	}
+	if in.Op == token.QUO {
+		return wrap(in.Type(), fmt.Sprintf("Quo(%s, %s)", x, y))
+	}
+	if in.Op == token.REM {
+		return fmt.Sprintf("Rem(%s, %s)", x, y)
 	}
 	c.unsupported(c.pos(in), "the %s operator", in.Op)
 	return ""

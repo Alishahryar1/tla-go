@@ -298,7 +298,7 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 func TestUnsupported(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, decls, body, want string }{
-		{"division", "", "x = x / 2", "/ operator"},
+		{"bits", "", "x = x & 2", "& operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
 		{"length of a string", `var s = "a"`, `x = len(s)`, "the builtin len"},
 		{"order of strings", `var s = "a"`, `if s < "b" { x = 1 }`, "the < operator on string"},
