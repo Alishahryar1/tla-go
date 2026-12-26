@@ -1,5 +1,5 @@
-# Fixes what CI would reject. A commit that needed a fix is stopped, so that you
-# can look at the fix and git add it.
+# Finds what CI would reject, and fixes it where it can. A commit that needed a
+# fix is stopped, so that you can look at the fix and git add it.
 repos:
   - repo: local
     hooks:
@@ -14,3 +14,9 @@ repos:
         language: system
         pass_filenames: false
         always_run: true # also when a commit only deletes files
+      - id: go-vet
+        name: go vet
+        entry: go vet ./...
+        language: system
+        pass_filenames: false
+        always_run: true

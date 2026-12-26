@@ -332,6 +332,9 @@ func TestUnsupported(t *testing.T) {
 		{"recover", "", "defer func() { recover() }(); x = 1", "builtin recover"},
 
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
+		{"copied struct with a mutex", "type s struct{ mu sync.Mutex }\nvar a = s{}", "b := a; b.mu.Lock()", "copying a sync.Mutex"},
+		{"mutex passed to a function", "func f(mu sync.Mutex) { mu.Lock() }", "f(sync.Mutex{})", "copying a sync.Mutex"},
+		{"copied mutex as a result", "type s struct{ mu sync.Mutex }\nvar a s\nfunc f() s { return a }", "b := f(); b.mu.Lock()", "copying a sync.Mutex"},
 		{"copied wait group", "var wg sync.WaitGroup", "w := wg; w.Wait()", "copying a sync.WaitGroup"},
 		{"length of a channel", "var c chan int", "x = len(c)", "the builtin len"},
 		{"channel of floats", "var c chan float64", "<-c", "values of type float64"},

@@ -56,7 +56,7 @@ func isSync(t types.Type, name string) bool {
 }
 
 func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
-	c.checkType(k.Type(), pos)
+	c.checkCopy(k, pos)
 	if k.Value == nil { // nil, or the zero value of a struct
 		return zeroValue(k.Type())
 	}

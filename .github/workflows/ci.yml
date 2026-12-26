@@ -15,9 +15,9 @@ concurrency:
 env:
   TEST_SHARDS: 4 # how many machines share the tests
 
-# The jobs go build, go test, go mod tidy and go fmt are required checks in the
-# rules of the main branch: renaming one here blocks merging until the rules are
-# changed too.
+# The jobs go build, go test, go vet, go mod tidy and go fmt are required checks
+# in the rules of the main branch: renaming one here blocks merging until the
+# rules are changed too.
 jobs:
   build:
     name: go build
@@ -80,6 +80,17 @@ jobs:
       - run: test "$RESULT" = success
         env:
           RESULT: ${{ needs.test-shard.result }}
+
+  vet:
+    name: go vet
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go vet ./...
 
   tidy:
     name: go mod tidy

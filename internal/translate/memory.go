@@ -141,6 +141,30 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	}
 }
 
+// checkCopy is checkType for a value that is about to be copied. A new value may
+// have locks in it, since nothing has used them yet; go vet makes the same
+// exceptions.
+func (c *compiler) checkCopy(v ssa.Value, pos token.Pos) {
+	if lockIn(v.Type()) == "" || !isNew(v) {
+		c.checkType(v.Type(), pos)
+	}
+}
+
+// isNew reports whether v is a zero value, a composite literal, or the result of
+// a function, which must be new as well for the function to return it.
+func isNew(v ssa.Value) bool {
+	switch v := v.(type) {
+	case *ssa.Const, *ssa.Call:
+		return true
+	case *ssa.Extract:
+		return isNew(v.Tuple)
+	case *ssa.UnOp:
+		lit, ok := v.X.(*ssa.Alloc)
+		return ok && !lit.Heap && lit.Comment == "complit"
+	}
+	return false
+}
+
 func load(mem, addr string, t types.Type) string {
 	if aggregate(t) {
 		return fmt.Sprintf("SubSeq(%s, %s, %s + %d)", mem, addr, addr, size(t)-1)
