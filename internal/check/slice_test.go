@@ -3,6 +3,8 @@ package check
 import (
 	"strings"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // slicePrograms are functions of slices and arrays whose results must be the
@@ -226,7 +228,7 @@ func model() { go add(0, 1); go add(1, 1) }`, DataRace, "arr[j]"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, header+tt.body)).Violation
 			var got Kind
 			if v != nil {
@@ -250,7 +252,7 @@ func model() { go add(0, 1); go add(1, 1) }`, DataRace, "arr[j]"},
 }
 
 func TestShowsSlices(t *testing.T) {
-	t.Parallel()
+	shard.Parallel(t)
 	v := checkOne(t, writePackage(t, `package p
 
 type item struct { n int; tags []string }
