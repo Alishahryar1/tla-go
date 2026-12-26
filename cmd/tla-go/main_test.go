@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 func TestRun(t *testing.T) {
@@ -36,7 +38,7 @@ func TestRun(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			var out strings.Builder
 			if status := run(tt.args, &out, &out); status != tt.status {
 				t.Errorf("status = %d, want %d", status, tt.status)

@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // tlcJar fails rather than skips when TLC is missing: a skipped run would look
@@ -38,7 +40,7 @@ func checkOne(t *testing.T, dir string) Result {
 }
 
 func TestWithdrawBroken(t *testing.T) {
-	t.Parallel()
+	shard.Parallel(t)
 	r := checkOne(t, "testdata/withdraw_broken")
 	v := r.Violation
 	if v == nil {
@@ -69,7 +71,7 @@ func TestWithdrawBroken(t *testing.T) {
 }
 
 func TestWithdrawFixed(t *testing.T) {
-	t.Parallel()
+	shard.Parallel(t)
 	r := checkOne(t, "testdata/withdraw_fixed")
 	if r.Violation != nil {
 		t.Fatalf("unexpected violation: %+v", r.Violation)

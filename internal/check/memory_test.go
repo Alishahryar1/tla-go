@@ -3,6 +3,8 @@ package check
 import (
 	"strings"
 	"testing"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // memoryPrograms are more functions whose results must be the same in Go and
@@ -245,7 +247,7 @@ func model() { defer totalMu.Unlock(); totalMu.Lock(); if acct.balance == 100 { 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			v := checkOne(t, writePackage(t, accountHeader+tt.body)).Violation
 			var got Kind
 			if v != nil {
@@ -272,7 +274,7 @@ func model() { defer totalMu.Unlock(); totalMu.Lock(); if acct.balance == 100 { 
 }
 
 func TestShowsStructs(t *testing.T) {
-	t.Parallel()
+	shard.Parallel(t)
 	v := checkOne(t, writePackage(t, accountHeader+`
 //tla:model
 func model() { acct.mu.Lock(); acct.balance = 7 }

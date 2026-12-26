@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/Alishahryar1/tla-go/internal/translate"
+
+	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
 // Initialization code that changes a variable of the model must be modelled or
@@ -39,7 +41,7 @@ func TestInitialization(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
+			shard.Parallel(t)
 			start := "5"
 			if tt.want == skipped {
 				start = "0"
