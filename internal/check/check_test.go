@@ -38,6 +38,7 @@ func checkOne(t *testing.T, dir string) Result {
 }
 
 func TestWithdrawBroken(t *testing.T) {
+	t.Parallel()
 	r := checkOne(t, "testdata/withdraw_broken")
 	v := r.Violation
 	if v == nil {
@@ -68,6 +69,7 @@ func TestWithdrawBroken(t *testing.T) {
 }
 
 func TestWithdrawFixed(t *testing.T) {
+	t.Parallel()
 	r := checkOne(t, "testdata/withdraw_fixed")
 	if r.Violation != nil {
 		t.Fatalf("unexpected violation: %+v", r.Violation)

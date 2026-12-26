@@ -106,6 +106,7 @@ func switches() int {
 `
 
 func TestSameResultsAsGo(t *testing.T) {
+	t.Parallel()
 	sameAsGo(t, programs, []string{"loops", "swap", "recursion", "mutual", "results", "wrap8", "wrapU8", "wrap16",
 		"negMin", "mul8", "convert", "shortCircuit", "method", "generic", "literal", "manyIfs",
 		"deepCalls", "names", "switches"})
@@ -164,6 +165,7 @@ func notDone() bool { return !done }
 }
 
 func TestReachesEveryOutcome(t *testing.T) {
+	t.Parallel()
 	// Each addition is two critical sections, so one of them can be lost.
 	const src = `package p
 
@@ -195,6 +197,7 @@ func never() bool { return !(finished == 2 && count == %d) }
 }
 
 func TestBuiltinRules(t *testing.T) {
+	t.Parallel()
 	const header = "package p\n\nimport \"sync\"\n\nvar a, b sync.Mutex\nvar x int\nvar on bool\nvar _ = &a\nvar _ = &b\n"
 	tests := []struct {
 		name, body string
@@ -262,6 +265,7 @@ func model() { go spin(); go inc(); go inc() }`, DataRace},
 
 // Code that is not understood must be an error, never a pass.
 func TestUnsupported(t *testing.T) {
+	t.Parallel()
 	tests := []struct{ name, decls, body, want string }{
 		{"division", "", "x = x / 2", "/ operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
@@ -320,6 +324,7 @@ func TestUnsupported(t *testing.T) {
 }
 
 func TestIntegersOutOfRange(t *testing.T) {
+	t.Parallel()
 	for name, src := range map[string]string{
 		"overflow": "var x = 2000000000\n//tla:model\nfunc model() { x += x }",
 		"unsigned": "var x uint\n//tla:model\nfunc model() { x-- }",
@@ -335,6 +340,7 @@ func TestIntegersOutOfRange(t *testing.T) {
 }
 
 func TestDirectiveMistakes(t *testing.T) {
+	t.Parallel()
 	for name, tt := range map[string]struct{ src, want string }{
 		"no model":        {"func f() {}", "no //tla:model"},
 		"typo":            {"//tla:modle\nfunc f() {}", "unknown directive"},

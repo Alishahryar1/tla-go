@@ -59,4 +59,14 @@ Time is not modeled: a timeout can expire at any moment, whatever its length.
 One kind of data race is missed: when two accesses are kept apart only by a
 `select` that took its `default` case because a buffer was full or empty.
 
+## Contributing
+
 To run the tests, put `tla2tools.jar` in `.tools/` and run `go test ./...`.
+
+Turn on the pre-commit hook, which checks `go fmt` and `go mod tidy`:
+
+```shell
+git config core.hooksPath .githooks
+```
+
+Changes reach `main` only through pull requests, which are squashed.
