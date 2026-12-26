@@ -355,7 +355,6 @@ func TestUnsupported(t *testing.T) {
 		{"trying an RWMutex", "var rw sync.RWMutex", "rw.TryRLock()", "RWMutex).TryRLock"},
 		{"RLocker", "var rw sync.RWMutex", "rw.RLocker().Lock()", "RWMutex).RLocker"},
 		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
-		{"large constant", "", "x = 1 << 40", "limited to"},
 
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},
 		{"copied struct with a mutex", "type s struct{ mu sync.Mutex }\nvar a = s{}", "b := a; b.mu.Lock()", "copying a sync.Mutex"},
@@ -396,11 +395,11 @@ func TestUnsupported(t *testing.T) {
 	}
 }
 
-func TestIntegersOutOfRange(t *testing.T) {
+func TestDurationsOutOfRange(t *testing.T) {
 	t.Parallel()
 	for name, src := range map[string]string{
-		"overflow": "var x = 2000000000\n//tla:model\nfunc model() { x += x }",
-		"unsigned": "var x uint\n//tla:model\nfunc model() { x-- }",
+		"durations":  "import \"time\"\nvar x = 2000000000 * time.Second\n//tla:model\nfunc model() { x += x }",
+		"conversion": "import \"time\"\nvar x int64 = 1 << 62\nvar y time.Duration\n//tla:model\nfunc model() { y = time.Duration(x) }",
 	} {
 		t.Run(name, func(t *testing.T) {
 			shard.Parallel(t)

@@ -222,12 +222,20 @@ func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, ver
 	return ""
 }
 
+// digits returns an expression for the text of the number v of type t.
+func digits(v string, t types.Type) string {
+	if isUnsigned(t) {
+		return "utoa(uint64(" + v + "))"
+	}
+	return "itoa(int(" + v + "))"
+}
+
 // format returns how the generated code formats a value v of type t: the type
 // that it needs v to have, and an expression for the text. Unlike in Go, a
 // panic in the method of an argument ends the program.
 func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string, ok bool) {
 	if verb == 'd' {
-		return g.alias(t), "itoa(int(" + v + "))", isNumber(t)
+		return g.alias(t), digits(v, t), isNumber(t)
 	}
 	if verb == 't' {
 		return g.alias(t), v, isBool(t)
@@ -243,7 +251,7 @@ func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string,
 	}
 	switch {
 	case verb == 'v' && isNumber(t):
-		return g.alias(t), "itoa(int(" + v + "))", true
+		return g.alias(t), digits(v, t), true
 	case verb == 'v' && isBool(t):
 		return g.alias(t), v, true
 	}

@@ -69,6 +69,9 @@ func zeros(t types.Type) []string {
 	case isFunc(t):
 		return []string{nilFunc}
 	}
+	if isWide(t) {
+		return []string{"Zero"}
+	}
 	return []string{"0"}
 }
 
@@ -442,7 +445,9 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		return formatDuration(cell())
 	case isMoment(t):
 		return formatTime(cell())
-	case isInt(t) || isBool(t) || isWaitGroup(t):
+	case isInt(t):
+		return formatInt(cell(), t)
+	case isBool(t) || isWaitGroup(t):
 		return fmt.Sprint(cell())
 	}
 	return "" // not supported, so there is nothing to show

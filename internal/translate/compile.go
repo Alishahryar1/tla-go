@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -291,6 +292,8 @@ func (c *compiler) operand(r *run, v ssa.Value, pos token.Pos) string {
 	case *ssa.Const:
 		if isDuration(v.Type()) {
 			c.uses.clock.mention(v)
+		} else if types.Identical(v.Type().Underlying(), types.Typ[types.Int64]) && v.Value != nil && !isShim(r.top().fn) {
+			c.uses.clock.mentionInt(v)
 		}
 		return c.literal(v, pos)
 	case *ssa.Global:
@@ -353,7 +356,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if types.IsInterface(in.X.Type()) {
 			check = c.compareCheck(r, b, i, x, y)
 		}
-		if _, isConst := in.Y.(*ssa.Const); !isConst && isNumber(in.Y.Type()) && (in.Op == token.QUO || in.Op == token.REM) {
+		if nonzero := isBetween(in.Y, 1, math.MaxInt64) || isBetween(in.Y, math.MinInt64, -1); !nonzero && isNumber(in.Y.Type()) && (in.Op == token.QUO || in.Op == token.REM) {
 			check = c.must(r, b, i, y+" # "+zeroValue(in.Y.Type()), "integer divide by zero")
 		}
 		text := check + c.bind(r, r.top(), in, c.binOp(in, x, y))
@@ -364,6 +367,8 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 			return set(in, "~"+arg(in.X))
 		case in.Op == token.SUB && isDuration(in.Type()):
 			return set(in, "NegDuration("+arg(in.X)+")")
+		case in.Op == token.SUB && c.wide(in.X.Type()):
+			return set(in, wrapWide(in.Type(), "WideNeg("+arg(in.X)+")"))
 		case in.Op == token.SUB && isInt(in.X.Type()):
 			return set(in, wrap(in.Type(), "(0 - "+arg(in.X)+")"))
 		}
@@ -372,11 +377,11 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if !isNumber(in.X.Type()) || !isNumber(in.Type()) {
 			c.unsupported(pos, "converting %s to %s", in.X.Type(), in.Type())
 		}
-		return set(in, convert(arg(in.X), in.X.Type(), in.Type()))
+		return set(in, c.convert(arg(in.X), in.X.Type(), in.Type()))
 	case *ssa.ChangeType:
 		c.checkType(in.Type(), pos)
 		if isNumber(in.Type()) {
-			return set(in, convert(arg(in.X), in.X.Type(), in.Type()))
+			return set(in, c.convert(arg(in.X), in.X.Type(), in.Type()))
 		}
 		to, from := in.Type(), in.X.Type()
 		if isPointer(to) {
@@ -469,12 +474,12 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 			return c.recovered(r, in), false
 		}
 		if n, ok := c.length(r, in); ok {
-			return set(in, n)
+			return set(in, c.fromInt(n))
 		}
 		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && len(fn.Blocks) == 0 {
 			switch fn.Name() {
-			case "itoa":
-				return set(in, "ToString("+arg(in.Call.Args[0])+")")
+			case "itoa", "utoa":
+				return set(in, c.uses.text(arg(in.Call.Args[0]), in.Call.Args[0].Type()))
 			case "basicText", "stringText":
 				return set(in, c.uses.textOf(arg(in.Call.Args[0]), fn.Name() == "basicText"))
 			case "exit":
@@ -1388,9 +1393,9 @@ func (c *compiler) step(p *point) step {
 			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s].closed = TRUE]", s.addr))
 	case Add:
 		if p.kind == deferred {
-			effect = add("Last(f.defers)[3]")
+			effect = add(c.toInt("Last(f.defers)[3]", types.Typ[types.Int]))
 		} else {
-			effect = add(c.operand(r, instr.(*ssa.Call).Call.Args[1], pos))
+			effect = add(c.count(r, instr.(*ssa.Call).Call.Args[1], pos))
 		}
 	case MapDelete: // deferred
 		s.accesses = []string{mapAccess(s.addr, true)}

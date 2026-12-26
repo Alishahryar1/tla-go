@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -106,8 +107,8 @@ func (c *compiler) must(r *run, b *ssa.BasicBlock, i int, cond, why string) stri
 }
 
 func (c *compiler) boundsCheck(r *run, b *ssa.BasicBlock, i int, index ssa.Value, n, length string) string {
-	if _, isConst := index.(*ssa.Const); isConst && !strings.Contains(length, "[") {
-		return "" // the Go compiler has checked it
+	if size, err := strconv.ParseInt(length, 10, 64); err == nil && isBetween(index, 0, size-1) { // of an array
+		return ""
 	}
 	return c.must(r, b, i, fmt.Sprintf("0 <= %s /\\ %s < %s", n, n, length), "index out of range")
 }
@@ -284,9 +285,10 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 		n := fmt.Sprintf("Min(%s[2], %s[2])", s, from)
 		add(s+"[1]", n, true)
 		add(from+"[1]", n, false)
-		text = c.bind(r, r.top(), in, n)
+		text, n = r.let("copied", n)
+		text += c.bind(r, r.top(), in, c.fromInt(n))
 		return text + r.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
-			r.mem, s, r.mem, from, r.top().env[in], k)), accesses
+			r.mem, s, r.mem, from, n, k)), accesses
 	default: // Clear
 		add(s+"[1]", s+"[2]", true)
 		return r.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", r.mem, s, s, zero)), accesses

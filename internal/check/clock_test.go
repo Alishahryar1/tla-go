@@ -222,8 +222,6 @@ func TestClockErrors(t *testing.T) {
 //tla:invariant
 func recent() bool { return time.Since(time.Time{}) > 0`, "an invariant that does more than read variables"},
 		{"the date", `x = time.Now().Year()`, "Time).Year"},
-		{"seconds since 1970", `if time.Now().Unix() > 0 { x = 1 }`, "Time).Unix"},
-		{"a fixed time", `if time.Now().After(time.Unix(5, 0)) { x = 1 }`, "time.Unix"},
 		{"a type made from it", `type stamp time.Time; s := stamp(time.Now()); _ = s; x = 1`, "converting"},
 	}
 	for _, tt := range tests {

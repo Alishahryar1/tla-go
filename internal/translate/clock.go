@@ -64,13 +64,14 @@ func isMoment(t types.Type) bool { return isTime(t, "Time") }
 type clockUse struct {
 	used    bool
 	lengths []string // the durations in the code
+	units   []int64  // of times as integers, in nanoseconds
 }
 
 func (u *clockUse) size() int {
 	if !u.used {
 		return 0
 	}
-	return 1 + len(u.lengths)
+	return 1 + len(u.lengths) + len(u.units)
 }
 
 // mention notes that the code has the duration d in it, or -d.
@@ -81,6 +82,18 @@ func (u *clockUse) mention(d *ssa.Const) {
 	text, ok := durationLiteral(d)
 	if u.used && ok && constant.Sign(d.Value) > 0 && !slices.Contains(u.lengths, text) {
 		u.lengths = append(u.lengths, text)
+	}
+}
+
+// mentionInt notes that the code has the integer n in it. If the program has
+// times as integers, it can be a duration. As a few nanoseconds are more likely
+// something else, they do not count.
+func (u *clockUse) mentionInt(n *ssa.Const) {
+	for _, unit := range u.units {
+		d := constant.BinaryOp(constant.ToInt(n.Value), token.MUL, constant.MakeInt64(unit))
+		if _, exact := constant.Int64Val(d); exact && !isBetween(ssa.NewConst(d, n.Type()), -999, 999) {
+			u.mention(ssa.NewConst(d, n.Type()))
+		}
 	}
 }
 
@@ -105,6 +118,12 @@ func (c *compiler) clockCall(r *run, in *ssa.Call, name string) (string, bool) {
 		c.onlyInSteps(r, c.pos(in))
 		clock.used = true
 		return r.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", r.mem, arg(0))) + set("pick"), true
+	case "counts":
+		n, _ := constant.Int64Val(in.Call.Args[0].(*ssa.Const).Value)
+		if !slices.Contains(clock.units, n) {
+			clock.units = append(clock.units, n)
+		}
+		return "", true
 	case "isRunning":
 		clock.used = true
 		return set(arg(0) + "[1]"), true
@@ -129,14 +148,20 @@ func (c *compiler) clockCall(r *run, in *ssa.Call, name string) (string, bool) {
 	return "", false
 }
 
-// learn notes the product d of two durations, unless it only scales one: the
-// program can compare the time that something took with it.
+// learn notes d, the product or the quotient of two durations: the program can
+// compare the time that something took with it. That is not so if a product only
+// scales a duration, or if a quotient counts how often one is in another.
 func (c *compiler) learn(r *run, in *ssa.BinOp, d string) string {
-	if !c.uses.clock.used || r.mode != stepping || in.Op != token.MUL || !isDuration(in.Type()) {
+	if !c.uses.clock.used || r.mode != stepping || in.Op != token.MUL && in.Op != token.QUO || !isDuration(in.Type()) {
 		return ""
 	}
 	for _, v := range []ssa.Value{in.X, in.Y} {
-		if k, ok := v.(*ssa.Const); ok && constant.Compare(k.Value, token.LSS, constant.MakeInt64(int64(time.Microsecond))) {
+		k, ok := v.(*ssa.Const)
+		if !ok {
+			continue
+		}
+		short := constant.Compare(k.Value, token.LSS, constant.MakeInt64(int64(time.Microsecond)))
+		if in.Op == token.MUL && short || in.Op == token.QUO && !short && v == in.Y {
 			return ""
 		}
 	}

@@ -100,27 +100,41 @@ func durationOp(op token.Token, x, y string) (string, bool) {
 }
 
 // convert translates the conversion of x between types of integers.
-func convert(x string, from, to types.Type) string {
-	switch {
-	case isDuration(from) && isDuration(to):
+func (c *compiler) convert(x string, from, to types.Type) string {
+	if isDuration(from) && isDuration(to) {
 		return x
+	}
+	if !c.uses.wide {
+		if isDuration(to) {
+			return "Duration(" + x + ")"
+		}
+		return wrap(to, c.toInt(x, from))
+	}
+	switch { // by way of a wide integer, unless both have at most 16 bits
+	case isDuration(from):
+		x = "WideNanoseconds(" + x + ")"
+	case !isWide(from) && !isWide(to) && !isDuration(to):
+		return wrap(to, x)
+	case !isWide(from):
+		x = "Wide(" + x + ")"
+	}
+	switch {
 	case isDuration(to):
-		return "Duration(" + x + ")"
+		return "WideDuration(" + x + ")"
+	case isWide(to):
+		return wrapWide(to, x)
 	}
-	return wrap(to, toInt(x, from))
-}
-
-// toInt returns x, of type t, as an integer of TLA+.
-func toInt(x string, t types.Type) string {
-	if isDuration(t) {
-		return "Nanoseconds(" + x + ")"
-	}
-	return x
+	return wrap(to, "Low("+x+")")
 }
 
 // count returns the value of v, a number of elements or an index.
 func (c *compiler) count(r *run, v ssa.Value, pos token.Pos) string {
-	return toInt(c.operand(r, v, pos), v.Type())
+	if k, ok := v.(*ssa.Const); ok && c.wide(k.Type()) {
+		if n, exact := constant.Int64Val(constant.ToInt(k.Value)); exact && n >= 0 && n <= maxTLCInt {
+			return fmt.Sprint(n)
+		}
+	}
+	return c.toInt(c.operand(r, v, pos), v.Type())
 }
 
 // hasTime reports whether values of type t have a time.Time in them. In Go, two

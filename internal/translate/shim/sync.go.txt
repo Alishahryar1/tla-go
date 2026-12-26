@@ -3,7 +3,7 @@ package sync
 
 // once is the memory of a Once: 0 at first, 1 while its function runs, and 2
 // after that.
-type once struct{ state int }
+type once struct{ state int8 }
 
 // begin waits while o's function runs, and then reports whether it still has to
 // run. The translator knows it, and end, which is for when it has run.

@@ -92,6 +92,9 @@ func (c *compiler) atomic(s *step, call *ssa.CallCommon, args []string, crashIf 
 	case AtomicCompareAndSwap:
 		return checks, fmt.Sprintf("(%s = %s)", old, args[0]), fmt.Sprintf("IF @ = %s THEN %s ELSE @", args[0], args[1])
 	}
+	if c.wide(t) {
+		return checks, wrapWide(t, fmt.Sprintf("WideAdd(%s, %s)", old, args[0])), wrapWide(t, "WideAdd(@, "+args[0]+")")
+	}
 	return checks, wrap(t, fmt.Sprintf("(%s + %s)", old, args[0])), wrap(t, "(@ + "+args[0]+")")
 }
 
@@ -99,7 +102,7 @@ func (c *compiler) atomic(s *step, call *ssa.CallCommon, args []string, crashIf 
 // from an unsigned integer by adding ^(n-1), which is too large for TLC.
 func (c *compiler) delta(r *run, v ssa.Value, pos token.Pos) string {
 	k, ok := v.(*ssa.Const)
-	if !ok || k.Value == nil {
+	if !ok || k.Value == nil || c.uses.wide {
 		return c.operand(r, v, pos)
 	}
 	var bits uint
