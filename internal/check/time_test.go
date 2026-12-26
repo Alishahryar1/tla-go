@@ -304,7 +304,6 @@ func TestTimersOfOldModules(t *testing.T) {
 func TestTimeErrors(t *testing.T) {
 	t.Parallel()
 	tests := []struct{ name, body, want string }{
-		{"clock", `_ = time.Now()`, "calling time.Now, which has no model"},
 		{"comparing times", `t := time.NewTimer(1); a := <-t.C; if a == (time.Time{}) { x = 1 }`, "comparing values of type time.Time"},
 		{"comparing structs with times", `a := struct{ at time.Time }{<-time.After(1)}; b := a; if a == b { x = 1 }`, "comparing values of type"},
 		{"times in interfaces", `var i any = <-time.After(1); if i == nil { x = 1 }`, "a time.Time in an interface"},

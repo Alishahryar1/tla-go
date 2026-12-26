@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -30,7 +29,7 @@ import (
 // types of package sync are opaque: their fields are not for us to look at.
 func structOf(t types.Type) (*types.Struct, bool) {
 	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() != nil {
-		if path := n.Obj().Pkg().Path(); path == "sync" || path == "sync/atomic" {
+		if path := n.Obj().Pkg().Path(); path == "sync" || path == "sync/atomic" || isMoment(t) {
 			return nil, false
 		}
 	}
@@ -63,6 +62,8 @@ func zeros(t types.Type) []string {
 		return []string{`""`}
 	case isDuration(t):
 		return []string{"<<0, 0>>"}
+	case isMoment(t):
+		return []string{zeroTime}
 	case types.IsInterface(t):
 		return []string{nilInterface}
 	case isFunc(t):
@@ -142,7 +143,7 @@ func (c *compiler) checkType(t types.Type, pos token.Pos) {
 	switch {
 	case lockIn(t) != "":
 		c.unsupported(pos, "copying a %s", lockIn(t))
-	case !isNumber(t) && !isBool(t) && !isString(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !isMap(t) && !aggregate(t):
+	case !isNumber(t) && !isBool(t) && !isString(t) && !isMoment(t) && !isPointer(t) && !isChan(t) && !isFunc(t) && !types.IsInterface(t) && !isSlice(t) && !isMap(t) && !aggregate(t):
 		c.unsupported(pos, "values of type %s", t)
 	}
 }
@@ -438,8 +439,9 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 	case isString(t):
 		return strconv.Quote(unquote(cell().(string)))
 	case isDuration(t):
-		d := cell().([]any)
-		return time.Duration(d[0].(float64)*second + d[1].(float64)).String()
+		return formatDuration(cell())
+	case isMoment(t):
+		return formatTime(cell())
 	case isInt(t) || isBool(t) || isWaitGroup(t):
 		return fmt.Sprint(cell())
 	}

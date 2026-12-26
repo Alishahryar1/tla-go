@@ -31,9 +31,12 @@ type usage struct {
 	types   []types.Type // by number, less one
 	boxed   map[int]bool // the numbers of types that are put in interfaces
 	funcs   []*ssa.Function
+	clock   clockUse
 }
 
-func (u *usage) size() int { return len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) }
+func (u *usage) size() int {
+	return len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
+}
 
 func (u *usage) typeNumber(t types.Type) int {
 	if n, ok := u.numbers.At(t).(int); ok {
@@ -157,7 +160,7 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 		callee = c.operand(r, common.Value, pos)
 	}
 	for _, a := range c.arguments(common, pos) {
-		if k, ok := a.(*ssa.Const); ok && fn != nil && isShim(fn) {
+		if k, ok := a.(*ssa.Const); ok && fn != nil && isShim(fn) && fn.Name() != "Time_Add" {
 			a = nearestDuration(k)
 		}
 		c.checkType(a.Type(), pos)
