@@ -27,6 +27,7 @@ type Package struct {
 	Invariants []*ssa.Function
 
 	shims map[string]*ssa.Package // by the path of the package they replace
+	calls map[token.Pos]generated // functions for single calls
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -67,7 +68,7 @@ func Load(dir string) (*Package, error) {
 	for path, imported := range pkgs[0].Imports {
 		imports[path] = imported.Types
 	}
-	if err := p.addShims(imports); err != nil {
+	if err := p.addShims(imports, newGenerator(pkgs[0])); err != nil {
 		return nil, err
 	}
 	prog.Build()

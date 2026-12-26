@@ -148,6 +148,9 @@ func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	if isSlice(t) { // one of them is nil
 		x, y = x+"[1]", y+"[1]"
 	}
+	if isString(t) && in.Op == token.ADD {
+		return fmt.Sprintf("(%s \\o %s)", x, y)
+	}
 	if !isInt(t) && in.Op != token.EQL && in.Op != token.NEQ {
 		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
 	}

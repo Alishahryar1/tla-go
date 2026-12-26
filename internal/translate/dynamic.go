@@ -130,14 +130,15 @@ func hasCallee(call *ssa.CallCommon) bool {
 // arguments.
 func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, args []string) {
 	common, pos := call.Common(), c.pos(call)
-	fn := common.StaticCallee()
+	fn, why := c.pkg.callee(common)
+	if why != "" {
+		c.unsupported(pos, "%s", why)
+	}
 	if b, ok := common.Value.(*ssa.Builtin); ok {
 		c.unsupported(pos, "the builtin %s", b.Name())
 	}
-	if fn != nil {
-		if fn = c.pkg.function(fn); len(fn.Blocks) == 0 {
-			c.unsupported(pos, "calling %s, which is outside the package", fn)
-		}
+	if fn != nil && len(fn.Blocks) == 0 {
+		c.unsupported(pos, "calling %s, which is outside the package", fn)
 	}
 	if common.IsInvoke() && common.Method.Pkg() != nil && common.Method.Pkg().Path() == "context" && common.Method.Name() == "Deadline" {
 		c.unsupported(pos, "the Deadline of a context")
@@ -145,7 +146,7 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 	if hasCallee(common) {
 		callee = c.operand(r, common.Value, pos)
 	}
-	for _, a := range common.Args {
+	for _, a := range c.arguments(common, pos) {
 		if k, ok := a.(*ssa.Const); ok && fn != nil && isShim(fn) {
 			a = duration(k)
 		}
@@ -158,8 +159,8 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 // perform runs call in new frames, given what evaluate returned. The call is at
 // instruction i of b, or deferred at site.
 func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, call *ssa.CallCommon, callee string, args []string) string {
-	if fn := call.StaticCallee(); fn != nil {
-		return c.enter(r, c.pkg.function(fn), callee, args)
+	if fn, _ := c.pkg.callee(call); fn != nil {
+		return c.enter(r, fn, callee, args)
 	}
 	type target struct {
 		number int

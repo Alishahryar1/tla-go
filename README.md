@@ -47,12 +47,13 @@ has returned. "ok" covers only the scenario you wrote.
 
 **Early stage.** It supports integers, booleans, structs, pointers, slices,
 arrays, functions, closures, methods, interfaces, `defer`, goroutines, channels,
-`select`, `sync.Mutex`, `sync.WaitGroup`, and the main parts of `errors` (`New`,
-`Is`, `Unwrap`) and `context` (`WithCancel`, `WithTimeout`, `WithValue`). Strings
-can only be stored and compared. It does not yet support other `sync` types,
-maps, `recover`, division, `fmt.Errorf`, `errors.As`, or calls to other packages.
-Code that is not supported is an error, never ignored, unless it only initializes
-variables that cannot affect the model.
+`select`, `sync.Mutex`, `sync.WaitGroup`, `errors`, and the main parts of
+`context` (`WithCancel`, `WithTimeout`, `WithValue`). Strings can only be stored,
+joined and compared. `fmt.Errorf` works with a constant format and the verbs `%v`,
+`%d`, `%s`, `%t` and `%w`. It does not yet support other `sync` types, maps,
+`recover`, division, or calls to other packages. Code that is not supported is an
+error, never ignored, unless it only initializes variables that cannot affect the
+model.
 
 An invariant may call functions and use loops, for example to check every element
 of a slice, but it cannot change anything except its own variables.

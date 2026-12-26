@@ -292,7 +292,7 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 // The compiler turns append(s, x, y) into append(s, tmp[:]...), where tmp is a
 // new array that holds x and y. An array in memory that nobody reads again only
 // makes more states, so the model takes the values themselves and leaves out
-// all instructions that deal with the array.
+// all instructions that deal with the array. The same goes for fmt.Errorf.
 
 // spreadOf returns x and y if v is such a tmp[:].
 func spreadOf(v ssa.Value) []ssa.Value {
@@ -305,7 +305,7 @@ func spreadOf(v ssa.Value) []ssa.Value {
 		return nil
 	}
 	for _, use := range *s.Referrers() {
-		if call, ok := use.(*ssa.Call); !ok || bulkOp(&call.Call) != Append || call.Call.Args[0] == v {
+		if call, ok := use.(*ssa.Call); !ok || bulkOp(&call.Call) != Append && !isErrorf(&call.Call) || call.Call.Args[0] == v {
 			return nil
 		}
 	}

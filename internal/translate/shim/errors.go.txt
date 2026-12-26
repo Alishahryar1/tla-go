@@ -1,4 +1,6 @@
-// Package errors stands in for the standard package in models.
+// Package errors stands in for the standard package in models. It also has the
+// errors that fmt.Errorf makes. The functions for calls of As, AsType and Errorf
+// are generated, see calls.go.
 package errors
 
 type errorString struct{ text string }
@@ -6,6 +8,62 @@ type errorString struct{ text string }
 func (e *errorString) Error() string { return e.text }
 
 func New(text string) error { return &errorString{text} }
+
+var ErrUnsupported = New("unsupported operation")
+
+type wrapError struct {
+	text string
+	err  error
+}
+
+func (e *wrapError) Error() string { return e.text }
+func (e *wrapError) Unwrap() error { return e.err }
+
+type wrapErrors struct {
+	text string
+	errs []error
+}
+
+func (e *wrapErrors) Error() string   { return e.text }
+func (e *wrapErrors) Unwrap() []error { return e.errs }
+
+type joinError struct{ errs []error }
+
+func (e *joinError) Error() string {
+	text := e.errs[0].Error()
+	for _, err := range e.errs[1:] {
+		text += "\n" + err.Error()
+	}
+	return text
+}
+
+func (e *joinError) Unwrap() []error { return e.errs }
+
+func Join(errs ...error) error {
+	if errs = notNil(errs); len(errs) == 0 {
+		return nil
+	}
+	return &joinError{errs}
+}
+
+func notNil(errs []error) []error {
+	n := 0
+	for _, err := range errs {
+		if err != nil {
+			n++
+		}
+	}
+	out := make([]error, 0, n)
+	for _, err := range errs {
+		if err != nil {
+			out = append(out, err)
+		}
+	}
+	return out
+}
+
+// itoa returns n in decimal. The translator knows it.
+func itoa(n int) string
 
 func Unwrap(err error) error {
 	if u, ok := err.(interface{ Unwrap() error }); ok {
@@ -18,6 +76,10 @@ func Is(err, target error) bool {
 	if err == nil || target == nil {
 		return err == target
 	}
+	return is(err, target)
+}
+
+func is(err, target error) bool {
 	for {
 		if err == target {
 			return true
@@ -32,9 +94,76 @@ func Is(err, target error) bool {
 				return false
 			}
 		case interface{ Unwrap() []error }:
-			panic("tla-go does not support errors.Is with Unwrap() []error")
+			for _, err := range x.Unwrap() {
+				if is(err, target) {
+					return true
+				}
+			}
+			return false
 		default:
 			return false
 		}
 	}
+}
+
+func as[T any](err error, target *T) bool {
+	if err == nil {
+		return false
+	}
+	if target == nil {
+		panic("errors: target must be a non-nil pointer")
+	}
+	for {
+		if v, ok := any(err).(T); ok {
+			*target = v
+			return true
+		}
+		if x, ok := err.(interface{ As(any) bool }); ok && x.As(target) {
+			return true
+		}
+		switch x := err.(type) {
+		case interface{ Unwrap() error }:
+			err = x.Unwrap()
+			if err == nil {
+				return false
+			}
+		case interface{ Unwrap() []error }:
+			for _, err := range x.Unwrap() {
+				if as(err, target) {
+					return true
+				}
+			}
+			return false
+		default:
+			return false
+		}
+	}
+}
+
+func asType[E error](err error) (e E, ok bool) {
+	for err != nil {
+		if e, ok := err.(E); ok {
+			return e, true
+		}
+		if x, ok := err.(interface{ As(any) bool }); ok {
+			target := new(E)
+			if x.As(target) {
+				return *target, true
+			}
+		}
+		switch x := err.(type) {
+		case interface{ Unwrap() error }:
+			err = x.Unwrap()
+		case interface{ Unwrap() []error }:
+			for _, err := range x.Unwrap() {
+				if e, ok := asType[E](err); ok {
+					return e, true
+				}
+			}
+			return
+		default:
+			return
+		}
+	}
+	return
 }
