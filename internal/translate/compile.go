@@ -371,6 +371,9 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if n, ok := c.length(r, in); ok {
 			return set(in, n)
 		}
+		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && fn.Name() == "itoa" {
+			return set(in, "ToString("+arg(in.Call.Args[0])+")")
+		}
 		callee, args := c.evaluate(r, in)
 		r.top().block, r.top().index = b, i
 		return c.perform(r, b, i, nil, &in.Call, callee, args), true
@@ -438,7 +441,9 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 	a := c.operand(r, addr, pos)
 	text := c.nilCheck(r, b, i, nil, addr, a)
 	// The replacements of standard packages take care of their own variables.
-	hidden := private(addr) || r.fresh[a] || isShim(b.Parent())
+	// But errors.As also writes to the variable that it was given.
+	_, given := addr.(*ssa.Parameter)
+	hidden := private(addr) || r.fresh[a] || isShim(b.Parent()) && !given
 	if g, ok := addr.(*ssa.Global); ok && op == Read && c.pkg.variable(g) != g {
 		hidden = true
 	}
@@ -866,6 +871,9 @@ func (c *compiler) point(key pointKey) *point {
 		p.Pos = token.Position{}
 		if key.kind != crash {
 			p.Text = ""
+		}
+		if p.Op == Write {
+			p.Text = "write the target of errors.As"
 		}
 		if p.Op == Atomic {
 			p.Text = shimText[instr.(*ssa.Call).Call.StaticCallee().Name()]

@@ -103,10 +103,8 @@ func (c *compiler) newRelevance(pkg *ssa.Package, init *ssa.Function) *relevance
 				var callee *ssa.Function
 				if call, ok := instr.(ssa.CallInstruction); ok {
 					calls = append(calls, instr)
-					if callee = call.Common().StaticCallee(); callee != nil {
-						callee = c.pkg.function(callee)
-					}
-					if callee != nil && isShim(callee) && callee.Name() == "New" {
+					callee, _ = c.pkg.callee(call.Common())
+					if callee != nil && isShim(callee) && (callee.Name() == "New" || callee.Name() == "itoa") {
 						// It affects nothing but its result, so the errors of a
 						// package do not depend on each other.
 					} else if callee != nil && ours(callee) {

@@ -23,12 +23,13 @@ var shimmed = []string{"errors", "context"}
 
 const shimPath = "tla-go/"
 
-// addShims adds the replacements of the packages that p imports.
-func (p *Package) addShims(imports map[string]*types.Package) error {
-	p.shims = map[string]*ssa.Package{}
+// addShims adds the replacements of the packages that p imports, and the
+// functions of g.
+func (p *Package) addShims(imports map[string]*types.Package, g *generator) error {
+	p.shims, p.calls = map[string]*ssa.Package{}, g.calls
 	for _, path := range shimmed {
 		original := imports[path]
-		if original == nil {
+		if original == nil && !(path == "errors" && imports["fmt"] != nil) { // for fmt.Errorf
 			continue
 		}
 		name := "shim/" + path + ".go.txt"
@@ -40,29 +41,39 @@ func (p *Package) addShims(imports map[string]*types.Package) error {
 		if err != nil {
 			return err
 		}
+		files := []*ast.File{file}
+		if path == "errors" {
+			file, err := parser.ParseFile(p.fset, "shim/calls.go", g.source(), parser.SkipObjectResolution)
+			if err != nil {
+				return err
+			}
+			files = append(files, file)
+		}
 		info := &types.Info{
 			Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
 			Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{},
 			Scopes: map[ast.Node]*types.Scope{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
 			Instances: map[*ast.Ident]types.Instance{}, FileVersions: map[*ast.File]string{},
 		}
-		conf := types.Config{Importer: importer{original}}
-		pkg, err := conf.Check(shimPath+path, p.fset, []*ast.File{file}, info)
+		conf := types.Config{Importer: importer{original, g.types}}
+		pkg, err := conf.Check(shimPath+path, p.fset, files, info)
 		if err != nil {
 			return fmt.Errorf("the model of package %s does not fit this version of Go: %w", path, err)
 		}
-		p.shims[path] = p.ssa.Prog.CreatePackage(pkg, []*ast.File{file}, info, false)
+		p.shims[path] = p.ssa.Prog.CreatePackage(pkg, files, info, false)
 	}
 	return nil
 }
 
 // importer finds the packages that a replacement imports: the original, whose
-// types it uses, and time. The program may not import time itself, and then it
+// types it uses, the types at generated calls, and time. The program may not import time itself, and then it
 // is not loaded, so its types come from the signatures of package context.
-type importer struct{ original *types.Package }
+type importer struct{ original, user *types.Package }
 
 func (im importer) Import(path string) (*types.Package, error) {
 	switch path {
+	case userTypes:
+		return im.user, nil
 	case im.original.Path():
 		return im.original, nil
 	case "time":
@@ -85,6 +96,9 @@ func (im importer) Import(path string) (*types.Package, error) {
 }
 
 func isShim(fn *ssa.Function) bool {
+	if fn.Origin() != nil { // an instance of a generic function
+		fn = fn.Origin()
+	}
 	return fn.Pkg != nil && strings.HasPrefix(fn.Pkg.Pkg.Path(), shimPath)
 }
 

@@ -147,7 +147,7 @@ func notDone() bool { return !done }
 // imports that programs needs.
 func runInGo(t *testing.T, programs string, names []string) (imports string, results []string) {
 	t.Helper()
-	for _, pkg := range []string{"context", "errors", "strings", "sync", "time"} {
+	for _, pkg := range []string{"context", "errors", "fmt", "strings", "sync", "time"} {
 		if strings.Contains(programs, pkg+".") {
 			imports += fmt.Sprintf("import %q\n\n", pkg)
 		}
@@ -275,10 +275,24 @@ func TestUnsupported(t *testing.T) {
 	tests := []struct{ name, decls, body, want string }{
 		{"division", "", "x = x / 2", "/ operator"},
 		{"shift", "", "x = x << 2", "<< operator"},
-		{"joined strings", `var s = "a"`, `s += "b"`, "the + operator on string"},
 		{"length of a string", `var s = "a"`, `x = len(s)`, "the builtin len"},
-		{"formatted error", `func fail(err error) error { return fmt.Errorf("a: %w", err) }`, `_ = fail(nil)`, "fmt.Errorf, which is outside"},
-		{"errors.As", `type e struct{}; func (*e) Error() string { return "" }`, `var t *e; if errors.As(&e{}, &t) { x = 1 }`, "errors.As, which is outside"},
+		{"order of strings", `var s = "a"`, `if s < "b" { x = 1 }`, "the < operator on string"},
+		{"quoted text in an error", "", `_ = fmt.Errorf("%q", "a")`, "fmt.Errorf with %q in the format"},
+		{"flag in a format", "", `_ = fmt.Errorf("%+v", x)`, "fmt.Errorf with %+ in the format"},
+		{"unfinished format", "", `_ = fmt.Errorf("a%")`, "fmt.Errorf with % at the end"},
+		{"verb that does not fit", "", `_ = fmt.Errorf("%d", "a")`, "fmt.Errorf with %d for a value of type string"},
+		{"struct in an error", "type s struct{ n int }", `_ = fmt.Errorf("%v", s{1})`, "fmt.Errorf with %v for a value of type"},
+		{"error that formats itself", "type e struct{}; func (e) Error() string { return \"\" }; func (e) Format(fmt.State, rune) {}", `_ = fmt.Errorf("%v", e{})`, "fmt.Errorf with %v for a value of type e"},
+		{"text of another package", "var c runtime.Error", `_ = fmt.Errorf("%v", runtime.PanicNilError{})`, "fmt.Errorf with %v for a value of type"},
+		{"missing argument", "", `_ = fmt.Errorf("%d %d", x)`, "arguments that do not match"},
+		{"extra argument", "", `_ = fmt.Errorf("a", x)`, "arguments that do not match"},
+		{"format in a variable", `var f = "a"`, `_ = fmt.Errorf(f)`, "a format that is not constant"},
+		{"arguments in a slice", "var args []any", `_ = fmt.Errorf("%v", args...)`, "arguments in a slice"},
+		{"type parameter in an error", "func f[T int](v T) error { return fmt.Errorf(\"%v\", v) }", `_ = f(1)`, "a type parameter"},
+		{"other function of fmt", "", `_ = fmt.Sprint(x)`, "fmt.Sprint, which is outside"},
+		{"errors.As as a value", "", `f := errors.As; f(nil, nil)`, "errors.As, which is outside"},
+		{"target that is not an error", "", `errors.As(errors.New("a"), &x)`, "errors.As with a target of type *int"},
+		{"target of unknown type", "var target any", `errors.As(errors.New("a"), target)`, "errors.As with a target of type any"},
 		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
 		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "context.Cause, which is outside"},
 		{"function of another package as a value", "var f = runtime.Gosched", "f()", "using runtime.Gosched"},
