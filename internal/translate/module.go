@@ -154,9 +154,9 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
 	ints := narrowOperators
 	if uses.wide {
-		ints = wideOperators
+		ints = wideOperators + wideBitOperators
 	}
-	b.WriteString(intOperators + durationOperators + ints + clockOperators + operators + sliceOperators + channelOperators + mapOperators + uses.unhashableOperator() + c.recoverRules())
+	b.WriteString(intOperators + durationOperators + bitOperators + ints + clockOperators + operators + sliceOperators + channelOperators + mapOperators + poolOperators + uses.unhashableOperator() + c.recoverRules())
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s

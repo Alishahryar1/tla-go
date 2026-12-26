@@ -11,6 +11,14 @@ import (
 // channelPrograms return the same result in Go however their goroutines are
 // scheduled, so the model must reach that result on every path.
 const channelPrograms = `
+func capacities() int {
+	var none chan int
+	c := make(chan int, 5)
+	c <- 1
+	close(c)
+	n := 3
+	return cap(none)*1000 + cap(c)*100 + cap(make(chan bool))*10 + cap(make(chan string, n))
+}
 type job struct { n int; reply chan<- int }
 
 func buffered() int {
@@ -204,7 +212,7 @@ func pingPong() int {
 
 func TestChannelsSameAsGo(t *testing.T) {
 	t.Parallel()
-	sameAsGo(t, channelPrograms, []string{"buffered", "closed", "rangeChan", "handoff", "signalByClose", "pipeline",
+	sameAsGo(t, channelPrograms, []string{"capacities", "buffered", "closed", "rangeChan", "handoff", "signalByClose", "pipeline",
 		"requestReply", "waitGroup", "waitGroupGo", "selectDefault", "selectNil", "selectBoth", "selectSend", "chanOfChan",
 		"structs", "sizes", "workerPool", "deferred", "methodValues", "selectLoop", "selectMeetsSelect", "fields", "pingPong"})
 }

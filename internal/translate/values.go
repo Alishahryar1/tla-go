@@ -52,6 +52,7 @@ func isFunc(t types.Type) bool {
 func isMutex(t types.Type) bool     { return isSync(t, "Mutex") }
 func isRWMutex(t types.Type) bool   { return isSync(t, "RWMutex") }
 func isOnce(t types.Type) bool      { return isSync(t, "Once") }
+func isPool(t types.Type) bool      { return isSync(t, "Pool") }
 func isWaitGroup(t types.Type) bool { return isSync(t, "WaitGroup") }
 
 func isSync(t types.Type, name string) bool {
@@ -181,6 +182,9 @@ func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
 	c.checkType(t, c.pos(in))
 	if isSlice(t) { // one of them is nil
 		x, y = x+"[1]", y+"[1]"
+	}
+	if text, ok := c.bitOp(in.Op, t, x, y); isNumber(t) && ok {
+		return text
 	}
 	if isDuration(t) {
 		if text, ok := durationOp(in.Op, x, y); ok {

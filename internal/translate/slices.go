@@ -217,6 +217,11 @@ func (c *compiler) length(r *run, in *ssa.Call) (string, bool) {
 	case *types.Pointer:
 		a, _ := arrayOf(t.Elem())
 		return fmt.Sprint(a.Len()), true
+	case *types.Chan:
+		if b.Name() == "cap" { // which never changes
+			ch := c.operand(r, x, c.pos(in))
+			return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE %s[%s].cap)", ch, r.mem, ch), true
+		}
 	}
 	return "", false
 }

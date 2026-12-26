@@ -62,8 +62,12 @@ const (
 	AtomicSwap
 	AtomicCompareAndSwap
 	AtomicAdd
+	AtomicAnd
+	AtomicOr
 	OnceBegin
 	OnceEnd
+	PoolTake
+	PoolGive
 	Append
 	Copy
 	Clear
@@ -79,7 +83,7 @@ const (
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
 	WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
-	AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap", AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to",
+	AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap", AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to", AtomicAnd: "clear bits of", AtomicOr: "set bits of",
 	Append: "append to", Copy: "copy to", Clear: "clear",
 	MapGet: "read", MapSet: "write", MapLen: "read", MapDelete: "delete", MapClear: "clear", MapNext: "range over"}
 
@@ -93,7 +97,7 @@ type Point struct {
 	Idle bool // a timer that has not fired: a goroutine that is not one in Go
 
 	cases []string                        // of a select
-	key   func(mem []any, key any) string // shows a key of the map in a loop
+	key   func(mem []any, key any) string // shows a key of the map in a loop, or an item of a pool
 	val   func(mem []any, val any) string // shows the value of a panic
 	clock bool                            // whether it reads the clock
 }
@@ -108,7 +112,8 @@ func (p Point) Next(frame map[string]any, mem []any) string {
 
 // Did returns what a step from p did, given which way it went and memory after
 // it. For a select, that is the case it took, or -1 for the default case. For a
-// loop over a map, it is what came next, and for a look at the clock, the moment.
+// loop over a map, it is what came next, for Get of a pool, the item, and for a
+// look at the clock, the moment.
 func (p Point) Did(which any, mem []any) string {
 	if p.clock {
 		return p.Text + ": " + formatTime([]any{true, which})
@@ -119,6 +124,11 @@ func (p Point) Did(which any, mem []any) string {
 			return "select: " + p.cases[n]
 		}
 		return "select: default"
+	case PoolTake:
+		if item := which.([]any)[0]; item.([]any)[0] != 0.0 {
+			return p.Text + ": " + p.key(mem, item)
+		}
+		return p.Text + ": empty"
 	case MapNext:
 		if pick := which.([]any); pick[0] == true {
 			return p.Text + ": " + p.key(mem, pick[1])
@@ -359,12 +369,20 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if nonzero := isBetween(in.Y, 1, math.MaxInt64) || isBetween(in.Y, math.MinInt64, -1); !nonzero && isNumber(in.Y.Type()) && (in.Op == token.QUO || in.Op == token.REM) {
 			check = c.must(r, b, i, y+" # "+zeroValue(in.Y.Type()), "integer divide by zero")
 		}
+		if isShift(in.Op) {
+			y = c.count(r, in.Y, pos)
+			if !isUnsigned(in.Y.Type()) && !isBetween(in.Y, 0, math.MaxInt64) {
+				check = c.must(r, b, i, y+" >= 0", "negative shift amount")
+			}
+		}
 		text := check + c.bind(r, r.top(), in, c.binOp(in, x, y))
 		return text + c.learn(r, in, r.top().env[in]), false
 	case *ssa.UnOp:
 		switch {
 		case in.Op == token.NOT:
 			return set(in, "~"+arg(in.X))
+		case in.Op == token.XOR:
+			return set(in, c.bitNot(in.Type(), arg(in.X)))
 		case in.Op == token.SUB && isDuration(in.Type()):
 			return set(in, "NegDuration("+arg(in.X)+")")
 		case in.Op == token.SUB && c.wide(in.X.Type()):
@@ -408,7 +426,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.FieldAddr:
 		x := arg(in.X)
 		check := c.nilCheck(r, b, i, nil, in.X, x)
-		off := offset(elem(in.X.Type()).Underlying().(*types.Struct), in.Field)
+		off := offset(poolStruct(elem(in.X.Type())), in.Field)
 		text, _ := set(in, fmt.Sprintf("%s + %d", x, off))
 		if r.fresh[x] {
 			r.fresh[r.top().env[in]] = true
@@ -1089,8 +1107,9 @@ func (c *compiler) point(key pointKey) *point {
 		if p.Op == Write {
 			p.Text = "write the target of errors.As"
 		}
-		if p.Op == Atomic || p.Op == OnceBegin || p.Op == OnceEnd {
+		if slices.Contains([]Op{Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive}, p.Op) {
 			name := instr.(ssa.CallInstruction).Common().StaticCallee().Name()
+			p.key = c.uses.formatItem // for PoolTake
 			p.Text, p.Idle, p.clock = shimText[name], name == "atomicFire", strings.HasPrefix(name, "atomicReadClock")
 		}
 	}
@@ -1165,6 +1184,8 @@ var syncMethods = map[string]Op{
 	"(*sync.WaitGroup).Go":    SpawnDone,
 	shimPath + "sync.begin":   OnceBegin,
 	shimPath + "sync.end":     OnceEnd,
+	shimPath + "sync.take":    PoolTake,
+	shimPath + "sync.give":    PoolGive,
 }
 
 func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
@@ -1352,7 +1373,7 @@ func (c *compiler) step(p *point) step {
 	case ReadUnlock:
 		s.guard = fmt.Sprintf("mem[%s] \\notin {-1, 0}", s.addr)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ > 0 THEN @ - 1 ELSE @ + 1]", s.addr))
-	case AtomicLoad, AtomicStore, AtomicSwap, AtomicCompareAndSwap, AtomicAdd:
+	case AtomicLoad, AtomicStore, AtomicSwap, AtomicCompareAndSwap, AtomicAdd, AtomicAnd, AtomicOr:
 		var call *ssa.CallCommon
 		var args []string
 		if p.kind == deferred {
@@ -1384,6 +1405,13 @@ func (c *compiler) step(p *point) step {
 			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ = 0 THEN 1 ELSE @]", s.addr))
 	case OnceEnd:
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = 2]", s.addr))
+	case PoolTake:
+		s.picks = fmt.Sprintf("Takeable(mem[%s])", s.addr)
+		effect = c.bind(r, f, instr.(*ssa.Call), "pick[1]") +
+			r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = @ \\ {pick}]", s.addr))
+	case PoolGive:
+		x := c.operand(r, instr.(*ssa.Call).Call.Args[1], pos)
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = WithItem(@, %s)]", s.addr, x))
 	case Spawn:
 		call := instr.(*ssa.Go)
 		callee, args := c.evaluate(r, call)

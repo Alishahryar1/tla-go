@@ -1,6 +1,8 @@
 // Package sync stands in for parts of the standard package in models.
 package sync
 
+import "sync"
+
 // once is the memory of a Once: 0 at first, 1 while its function runs, and 2
 // after that.
 type once struct{ state int8 }
@@ -51,5 +53,23 @@ func OnceFuncOrPanic(f func()) func() {
 		if !valid {
 			panic(p)
 		}
+	}
+}
+
+// take takes any item out of p, or none and returns nil. The translator knows it,
+// and give, which puts x into p.
+func take(p *sync.Pool) any
+func give(p *sync.Pool, x any)
+
+func Pool_Get(p *sync.Pool) any {
+	if x := take(p); x != nil || p.New == nil {
+		return x
+	}
+	return p.New()
+}
+
+func Pool_Put(p *sync.Pool, x any) {
+	if x != nil {
+		give(p, x)
 	}
 }
