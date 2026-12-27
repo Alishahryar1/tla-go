@@ -46,6 +46,7 @@ func readClock(lasting bool) time.Duration
 // the zero time.
 func isRunning(t time.Time) bool
 func offset(t time.Time) time.Duration
+func nanosecond(t time.Time) int
 func timeAt(running bool, d time.Duration) time.Time
 
 // farthest returns the longest duration, or the longest negative one.
@@ -314,6 +315,8 @@ func Time_UnixMicro(t time.Time) int64 {
 	sec, nsec := unix(t)
 	return sec*1_000_000 + nsec/1000
 }
+
+func Time_Nanosecond(t time.Time) int { return nanosecond(t) }
 
 func Time_UnixNano(t time.Time) int64 {
 	counts(1)

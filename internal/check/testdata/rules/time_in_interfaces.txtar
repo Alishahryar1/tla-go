@@ -1,0 +1,127 @@
+Interfaces that hold a time.Time, for example for a log. In Go, == can tell two times apart
+that are the same moment, so the check stops if a program compares such interfaces.
+-- header --
+package p
+
+import ("errors"; "fmt"; "log"; "sync"; "time")
+
+var _, _, _ = fmt.Sprint, log.Print, errors.New
+var mu sync.Mutex
+var x int
+type entry struct { name string; at time.Time }
+type late struct { at time.Time }
+func (late) Error() string { return "late" }
+-- in a log --
+//want ok
+//tla:model
+func model() { now := time.Now(); log.Println("now", now); log.Printf("%v %s", now, now.Add(time.Second)) }
+-- behind another interface --
+//want ok
+type logger interface { Info(msg string, args ...any) }
+type terminal struct{}
+func (terminal) Info(msg string, args ...any) { log.Println(append([]any{msg}, args...)...) }
+//tla:model
+func model() { var l logger = terminal{}; l.Info("wake", "now", time.Now()) }
+-- back out of it --
+//want ok
+//tla:model
+func model() {
+	start := time.Now()
+	var v any = start.Add(time.Second)
+	time.Sleep(time.Second)
+	if time.Now().Before(v.(time.Time)) { panic("too early") }
+}
+-- it differs --
+//want panic: later
+//tla:model
+func model() {
+	var v any = time.Now()
+	time.Sleep(time.Second)
+	if at, ok := v.(time.Time); ok && time.Since(at) >= time.Second { panic("later") }
+}
+-- compared with other types --
+//want ok
+//tla:model
+func model() { var v any = time.Now(); if v == nil || v == any(1) { panic("equal") } }
+-- compared with a time --
+//want unsupported: comparing interfaces that hold a time.Time
+//tla:model
+func model() { now := time.Now(); var v, w any = now, now; if v == w { x = 1 } }
+-- compared in a struct --
+//want unsupported: comparing interfaces that hold a time.Time
+type box struct { v any }
+//tla:model
+func model() { a, b := box{time.Now()}, box{time.Now()}; if a == b { x = 1 } }
+-- a struct in an interface --
+//want unsupported: comparing interfaces that hold a time.Time
+//tla:model
+func model() { e := entry{"a", time.Now()}; var v, w any = e, e; if v == w { x = 1 } }
+-- an error with a time --
+//want ok
+var errOther = errors.New("other")
+//tla:model
+func model() { var err error = late{time.Now()}; if errors.Is(err, errOther) { panic("other") }; _ = err.Error() }
+-- a key of a map --
+//want unsupported: a map key that holds a time.Time
+var m = map[any]int{}
+//tla:model
+func model() { m["a"] = 1; m[time.Now()] = 2 }
+-- a value in a sync.Map --
+//want ok
+var m sync.Map
+//tla:model
+func model() {
+	m.Store("a", time.Now())
+	v, _ := m.Load("a")
+	if time.Since(v.(time.Time)) < 0 { panic("in the future") }
+}
+-- text of it --
+//want unsupported: String, which has no model
+//tla:model
+func model() { var v any = time.Now(); if fmt.Sprintf("%v", v) == "" { x = 1 } }
+-- a server that logs --
+//want ok
+var last any
+//tla:model
+func model() { for { last = time.Now(); log.Println("tick", last); time.Sleep(time.Second) } }
+-- a server that finds a mistake --
+//want invariant
+var last any = time.Time{}
+//tla:model
+func model() {
+	for {
+		now := time.Now()
+		if at := last.(time.Time); !at.IsZero() && now.Sub(at) >= 3*time.Second { x = 1 }
+		last = now
+		time.Sleep(3*time.Second)
+	}
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- nanoseconds --
+//want ok
+//tla:model
+func model() {
+	now := time.Now()
+	next := now.Add(time.Second - time.Duration(now.Nanosecond())*time.Nanosecond)
+	if next.Nanosecond() != 0 { panic("not rounded") }
+	if now.Nanosecond() < 0 || now.Nanosecond() > 999999999 { panic("out of range") }
+}
+-- a server that rounds --
+//want ok
+//tla:model
+func model() {
+	for {
+		now := time.Now()
+		next := now.Add(time.Second - time.Duration(now.Nanosecond())*time.Nanosecond)
+		time.Sleep(next.Sub(now))
+		if time.Now().Before(next) { panic("too early") }
+	}
+}
+-- nanoseconds change --
+//want panic: phase
+//tla:model
+func model() {
+	first := time.Now().Nanosecond()
+	for { time.Sleep(300*time.Millisecond); if time.Now().Nanosecond() == first+900000000 { panic("phase") } }
+}

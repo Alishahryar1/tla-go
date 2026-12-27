@@ -148,7 +148,7 @@ var target any
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); errors.As(errors.New("a"), target) }
 -- function of another package as a value --
-//want unsupported: using runtime.GC
+//want unsupported: calling runtime.GC
 var f = runtime.GC
 
 //tla:model

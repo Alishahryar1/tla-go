@@ -324,12 +324,15 @@ func (c *compiler) endLoops(cur *run, here spot) string {
 func (c *compiler) hashCheck(cur *run, here spot, typ types.Type, key string) string {
 	c.noTime(typ, c.pos(here.instr))
 
+	why := c.unsupportedError(c.pos(here.instr), "a map key that holds a time.Time")
+	check := c.refuseIf(c.uses.withTime(typ, key), why)
+
 	conds := c.uses.unhashable(typ, key)
 	if len(conds) == 0 {
-		return ""
+		return check
 	}
 
-	return c.crashIf(cur, here, strings.Join(conds, " \\/ "), "hash of unhashable type")
+	return check + c.crashIf(cur, here, strings.Join(conds, " \\/ "), "hash of unhashable type")
 }
 
 // unhashable returns when the value expr of type typ, which can be compared, has no
@@ -337,34 +340,47 @@ func (c *compiler) hashCheck(cur *run, here spot, typ types.Type, key string) st
 func (u *usage) unhashable(typ types.Type, expr string) []string {
 	var conds []string
 
+	for _, part := range partsOf(typ, expr) {
+		switch {
+		case isFloat(part.typ):
+			conds = append(conds, u.float("IsOddKey(%s)", part.expr))
+		case types.IsInterface(part.typ) && (len(u.uncomparable()) > 0 || u.boxesFloats()):
+			conds = append(conds, "Unhashable("+part.expr+")")
+		}
+	}
+
+	return conds
+}
+
+// part is a value in another one that does not consist of others itself.
+type part struct {
+	typ  types.Type
+	expr string
+}
+
+// partsOf returns the parts of the value expr of type typ, which can be the value itself.
+func partsOf(typ types.Type, expr string) []part {
+	var parts []part
+
 	if structure, ok := structOf(typ); ok {
 		for i := range structure.NumFields() {
 			field := structure.Field(i).Type()
-			val := inside(expr, strconv.Itoa(offset(structure, i)+1), field)
-			conds = append(conds, u.unhashable(field, val)...)
+			parts = append(parts, partsOf(field, inside(expr, strconv.Itoa(offset(structure, i)+1), field))...)
 		}
 
-		return conds
+		return parts
 	}
 
 	if array, ok := arrayOf(typ); ok {
 		for i := range int(array.Len()) {
 			val := inside(expr, strconv.Itoa(i*size(array.Elem())+1), array.Elem())
-			conds = append(conds, u.unhashable(array.Elem(), val)...)
+			parts = append(parts, partsOf(array.Elem(), val)...)
 		}
 
-		return conds
+		return parts
 	}
 
-	if isFloat(typ) {
-		return []string{u.float("IsOddKey(%s)", expr)}
-	}
-
-	if types.IsInterface(typ) && (len(u.uncomparable()) > 0 || u.boxesFloats()) {
-		return []string{"Unhashable(" + expr + ")"}
-	}
-
-	return nil
+	return []part{{typ, expr}}
 }
 
 // unhashableOperator defines when an interface value has no hash.

@@ -22,6 +22,8 @@ import (
 //   - and for what is left, only its rank among those of the other times, as the
 //     program cannot tell more by comparing times and adding durations.
 //
+// If the program looks at the nanoseconds of a time, those are not left out either.
+//
 // A gap in between times that is longer than all those durations together counts
 // as just longer, unless the program adds to old times or a ticker is as late as
 // that. The states themselves keep the real times.
@@ -112,7 +114,8 @@ Ages(times, now, grid, limit) ==
       rests == TLCEval({split[d][2] : d \in times} \ {<<0, 0>>})
       steps == TLCEval({split[d][1] : d \in times} \cup {0})
   IN TLCEval([d \in times |->
-       <<Nearer(split[d][1], steps, limit), Cardinality({r \in rests : ~Longer(r, split[d][2])})>>])
+       <<Nearer(split[d][1], steps, limit),
+         IF Phase THEN d[2] ELSE Cardinality({r \in rests : ~Longer(r, split[d][2])})>>])
 
 FrameTimes(f) ==
   IF f.pc \notin DOMAIN FrameKinds THEN {}
@@ -135,7 +138,8 @@ AgedView ==
       exact == Exact \/ \E i \in DOMAIN clock.kinds : isLate(i)
       ages == Ages(near, clock.now, grid, IF exact THEN 1000000000 ELSE Steps(reach, grid) + 1)
       aged == [seen |-> clock.seen, marks |-> {AgeOf(d, ages) : d \in clock.marks}, lengths |-> clock.lengths,
-               kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)}]
+               kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)},
+               phase |-> IF Phase THEN clock.now[2] ELSE 0]
       agedCell(i, v) == IF i = Clock THEN aged
                         ELSE IF i \in DOMAIN clock.kinds THEN Aged(clock.kinds[i], v, ages) ELSE v
       \* Whether all this can be calculated, and a step is much longer than the 1ns
@@ -260,7 +264,7 @@ func (u *clockUse) cellKind(typ types.Type) int {
 	switch {
 	case isMoment(typ):
 		return u.kind("time")
-	case len(u.units) == 0: // only integers that are times can be in the others
+	case len(u.units) == 0 && !u.boxed: // nothing else can have times in it
 		return 0
 	case isPoolItems(typ):
 		return u.kind("pool", u.kind("any"))
@@ -268,11 +272,16 @@ func (u *clockUse) cellKind(typ types.Type) int {
 		return u.kind("map", u.kind("any"), u.kind("any"))
 	case types.IsInterface(typ):
 		return u.kind("any")
-	case isInt(typ) && isWide(typ):
+	case u.canStamp(typ):
 		return u.kind("integer")
 	default:
 		return 0
 	}
+}
+
+// canStamp reports whether values of type typ can be integers that stand for times.
+func (u *clockUse) canStamp(typ types.Type) bool {
+	return len(u.units) > 0 && isInt(typ) && isWide(typ)
 }
 
 // valueKind returns the kind of a value of type typ in a local variable.
@@ -716,8 +725,8 @@ func (c *compiler) ageRules() string {
 
 	return fmt.Sprintf("KindTable == %s\nFrameKinds ==\n  %s\nCallKinds == %s\nAnyKinds == %s\n",
 		tuple(use.kinds), frameKinds, numbers(c.callKinds), numbers(anys)) +
-		fmt.Sprintf("Grid == %s\nReach == %d\nExact == %s\nPeriodic == %d\n",
-			durationText(use.grid()), use.reach(), boolean(use.exact), periodic) +
+		fmt.Sprintf("Grid == %s\nReach == %d\nExact == %s\nPhase == %s\nPeriodic == %d\n",
+			durationText(use.grid()), use.reach(), boolean(use.exact), boolean(use.phase), periodic) +
 		c.stampOperators() + ageOperators + "View == AgedView\n\n"
 }
 

@@ -76,6 +76,8 @@ type clockUse struct {
 	exact    bool // whether it can tell how far apart two times are, however far
 
 	deadlines bool // whether contexts keep their deadlines
+	boxed     bool // whether interfaces can hold times
+	phase     bool // whether the program looks at the nanoseconds of times
 }
 
 func (u *clockUse) size() int {
@@ -84,7 +86,7 @@ func (u *clockUse) size() int {
 	}
 
 	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
-	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines} {
+	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase} {
 		if is {
 			num++
 		}
@@ -156,32 +158,18 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 	arg := func(i int) string { return c.operand(cur, call.Call.Args[i], c.pos(call)) }
 
 	switch name {
-	case "timed":
-		cur.top().env[call] = boolean(c.uses.clock.used)
-
-		return "", true
-	case "hasDeadlines":
-		cur.top().env[call] = boolean(c.uses.clock.deadlines)
+	case "timed", "hasDeadlines":
+		cur.top().env[call] = boolean(c.uses.clock.used && (name == "timed" || c.uses.clock.deadlines))
 
 		return "", true
 	case "needDeadlines", "counts":
 		c.uses.clock.use(call, name)
 
 		return "", true
-	case "readClock":
-		c.onlyInSteps(cur, c.pos(call))
-
-		c.uses.clock.used = true
-
-		return cur.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", cur.mem, arg(0))) + c.bind(cur, call, "pick"), true
-	case "mark":
-		if cur.mode != stepping {
-			return "", true
-		}
-
-		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, arg(0))), true
-	case "elapse":
-		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, arg(0))), true
+	case "readClock", "nanosecond":
+		return c.readTime(cur, call, name, arg(0)), true
+	case "mark", "elapse":
+		return changeClock(cur, name, arg(0)), true
 	}
 
 	if name == "isRunning" {
@@ -193,6 +181,33 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 	}
 
 	return c.randomCall(cur, call, name)
+}
+
+// readTime reads the clock, or the nanoseconds of the time arg.
+func (c *compiler) readTime(cur *run, call *ssa.Call, name, arg string) string {
+	c.uses.clock.used = true
+
+	if name == "nanosecond" {
+		c.uses.clock.phase = true
+
+		return c.bind(cur, call, c.fromInt(arg+"[2][2]"))
+	}
+
+	c.onlyInSteps(cur, c.pos(call))
+
+	return cur.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", cur.mem, arg)) + c.bind(cur, call, "pick")
+}
+
+// changeClock marks a deadline, or moves the clock to one.
+func changeClock(cur *run, name, to string) string {
+	switch {
+	case name == "elapse":
+		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, to))
+	case cur.mode == stepping:
+		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, to))
+	default:
+		return ""
+	}
 }
 
 // use notes what a call that does nothing else says about the program.

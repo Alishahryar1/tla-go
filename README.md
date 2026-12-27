@@ -116,24 +116,24 @@ package could not be checked.
 
 ## What it supports
 
-| Area        | Supported                                                                                                                 | Not yet                          |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| Concurrency | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                  |                                  |
-| Types       | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                           | Complex numbers                  |
-| Strings     | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                              |                                  |
-| Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
-| `runtime`   | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`       | Everything else                  |
-| Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |
-| `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                              | `Builder.Cap`                    |
-| `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
-| `math`      | Everything, as in `math/bits`                                                                                             |                                  |
-| `math/rand` | Everything, as in `math/rand/v2`                                                                                          |                                  |
-| `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
-| `errors`    | Everything                                                                                                                |                                  |
-| `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`   | Everything else                  |
-| `log`       | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                          | `Fatal`, other writers           |
-| `context`   | Everything                                                                                                                |                                  |
-| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `In`, comparing times | Dates and formatting             |
+| Area        | Supported                                                                                                                               | Not yet                 |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
+| Concurrency | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                                |                         |
+| Types       | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                         | Complex numbers         |
+| Strings     | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                            |                         |
+| Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                            |                         |
+| `runtime`   | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                     | Everything else         |
+| Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                          |                         |
+| `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                                            | `Builder.Cap`           |
+| `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                      | `CaseRanges`            |
+| `math`      | Everything, as in `math/bits`                                                                                                           |                         |
+| `math/rand` | Everything, as in `math/rand/v2`                                                                                                        |                         |
+| `bytes`     | Everything, including `Buffer` and `Reader`                                                                                             |                         |
+| `errors`    | Everything                                                                                                                              |                         |
+| `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                 | Everything else         |
+| `log`       | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                        | `Fatal`, other writers  |
+| `context`   | Everything                                                                                                                              |                         |
+| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, comparing times | Dates, formatting, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as

@@ -13,10 +13,6 @@ func model() { t := time.NewTimer(1); a := <-t.C; if a == (time.Time{}) { x = 1 
 //want error: comparing values of type
 //tla:model
 func model() { a := struct{ at time.Time }{<-time.After(1)}; b := a; if a == b { x = 1 } }
--- times in interfaces --
-//want error: a time.Time in an interface
-//tla:model
-func model() { var i any = <-time.After(1); if i == nil { x = 1 } }
 -- times as keys --
 //want error: comparing values of type time.Time
 //tla:model

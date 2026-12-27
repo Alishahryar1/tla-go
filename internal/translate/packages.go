@@ -149,7 +149,7 @@ func (p *Package) imports() graph {
 type loadError struct{ error }
 
 // needsBody makes sure that function can be translated.
-func (c *compiler) needsBody(function *ssa.Function, pos token.Pos, doing string) {
+func (c *compiler) needsBody(function *ssa.Function, pos token.Pos) {
 	if len(function.Blocks) > 0 {
 		return
 	}
@@ -163,7 +163,7 @@ func (c *compiler) needsBody(function *ssa.Function, pos token.Pos, doing string
 		name = strings.ReplaceAll(strings.TrimPrefix(name, shimPath), "_", ".")
 	}
 
-	c.unsupportedf(pos, "%s %s, which has no model", doing, name)
+	c.unsupportedf(pos, "calling %s, which has no model", name)
 }
 
 // inLibrary reports whether pos is in the standard library. Reports show such

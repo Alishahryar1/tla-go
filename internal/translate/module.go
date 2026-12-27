@@ -262,7 +262,8 @@ func (m *module) text() string {
 	for _, part := range [...]string{
 		intOperators, durationOperators, bitOperators, ints, m.c.uses.floatRules(), clockOperators, operators,
 		sliceOperators, m.c.uses.textRules(), m.c.uses.runeOperators(), trackOperators,
-		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.recoverRules(), ages,
+		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.uses.timeOperator(),
+		m.c.recoverRules(), ages,
 	} {
 		out.WriteString(part)
 	}
