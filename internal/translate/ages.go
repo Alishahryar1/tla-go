@@ -66,6 +66,8 @@ TimesIn(kind, v) ==
       [] k[1] = "any" -> IF v[1] = 0 THEN {} ELSE TimesIn(AnyKinds[v[1]], v[2])
       [] k[1] = "map" -> (UNION {TimesIn(k[2], e[1]) \cup TimesIn(k[3], e[2]) : e \in v.entries})
                          \cup (UNION {UNION {TimesIn(k[2], x) : x \in l[2] \cup l[3]} : l \in v.loops})
+                         \cup (UNION {UNION {TimesIn(k[2], e[1]) \cup TimesIn(k[3], e[2]) : e \in l[4]} :
+                                      l \in {l \in v.loops : Len(l) = 4}})
       [] k[1] = "chan" -> UNION {TimesIn(k[2], v.buf[i]) : i \in DOMAIN v.buf}
       [] k[1] = "calls" -> UNION {TimesIn(CallKinds[v[i][1]], v[i]) : i \in DOMAIN v}
       [] OTHER -> UNION {TimesIn(k[i + 1], v[i]) : i \in DOMAIN v}
@@ -83,8 +85,10 @@ Aged(kind, v, ages) ==
       [] k[1] = "any" -> IF v[1] = 0 THEN v ELSE <<v[1], Aged(AnyKinds[v[1]], v[2], ages)>>
       [] k[1] = "map" ->
            LET keys(s) == {Aged(k[2], x, ages) : x \in s}
-           IN [entries |-> {<<Aged(k[2], e[1], ages), Aged(k[3], e[2], ages)>> : e \in v.entries},
-               loops |-> {<<l[1], keys(l[2]), keys(l[3])>> : l \in v.loops}]
+               all(s) == {<<Aged(k[2], e[1], ages), Aged(k[3], e[2], ages)>> : e \in s}
+           IN [entries |-> all(v.entries),
+               loops |-> {IF Len(l) = 4 THEN <<l[1], keys(l[2]), keys(l[3]), all(l[4])>>
+                          ELSE <<l[1], keys(l[2]), keys(l[3])>> : l \in v.loops}]
       [] k[1] = "chan" -> [v EXCEPT !.buf = [i \in DOMAIN @ |-> Aged(k[2], @[i], ages)]]
       [] k[1] = "calls" -> [i \in DOMAIN v |-> Aged(CallKinds[v[i][1]], v[i], ages)]
       [] OTHER -> [i \in DOMAIN v |-> Aged(k[i + 1], v[i], ages)]
@@ -240,6 +244,8 @@ func (u *clockUse) cellKinds(t types.Type) []int {
 		return []int{u.kind("time")}
 	case len(u.units) > 0 && isPoolItems(t):
 		return []int{u.kind("pool", u.kind("any"))}
+	case len(u.units) > 0 && isSyncMap(t):
+		return []int{u.kind("map", u.kind("any"), u.kind("any"))}
 	case len(u.units) > 0 && types.IsInterface(t):
 		return []int{u.kind("any")}
 	case len(u.units) > 0 && isNumber(t) && !isDuration(t) && isWide(t):

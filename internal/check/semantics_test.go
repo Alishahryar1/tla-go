@@ -142,23 +142,31 @@ func moduleSameAsGo(t *testing.T, programs string, names []string, others map[st
 	for i, name := range names {
 		t.Run(name, func(t *testing.T) {
 			shard.Parallel(t)
-			// The second invariant must break: that shows the model got to the end.
-			src := "package p\n\n" + imports + "var hits, result int\nvar done bool\n" + programs + `
+			// The first model explores every path and so finds any other result. A
+			// check ends at the first violation, so it takes a second model to
+			// show that the function can finish at all.
+			src := "package p\n\n" + imports + "var hits, result int\nvar done, finished bool\n" + programs + `
 //tla:model
 func model() { result = ` + name + `(); done = true }
+
+//tla:model
+func finishes() { ` + name + `(); finished = true }
 
 //tla:invariant
 func sameAsGo() bool { return !done || result == ` + want[i] + ` }
 
 //tla:invariant
-func notDone() bool { return !done }
+func notFinished() bool { return !finished }
 `
-			v := checkOne(t, writeModule(t, src, others)).Violation
-			if v == nil {
-				t.Fatal("the model never finished")
+			results, err := Check(t.Context(), writeModule(t, src, others), Options{Jar: tlcJar(t)})
+			if err != nil {
+				t.Fatal(err)
 			}
-			if v.Rule != "notDone" {
+			if v := results[0].Violation; v != nil {
 				t.Fatalf("got %s %s with %v, but Go returns %s", v.Kind, v.Rule, v.Steps[len(v.Steps)-1].Vars, want[i])
+			}
+			if v := results[1].Violation; v == nil || v.Rule != "notFinished" {
+				t.Fatalf("the model does not finish: %+v", v)
 			}
 		})
 	}
@@ -348,8 +356,9 @@ func TestUnsupported(t *testing.T) {
 		{"copied Once", "var o sync.Once", "m := o; m.Do(nil)", "copying a sync.Once"},
 		{"changing an atomic in an invariant", "var n atomic.Int32\n//tla:invariant\nfunc inv() bool { return n.Add(1) > 0 }", "", "an invariant that does more than read variables"},
 		{"OnceValue of a type parameter", "func f[T int](v T) T { return sync.OnceValue(func() T { return v })() }", "x = f(1)", "sync.OnceValue with a type that may depend on a type parameter"},
-		{"Cond", "var c = sync.NewCond(&mu)", "c.Signal()", "which has no model"},
-		{"sync.Map", "var m sync.Map", "m.Store(1, 2)", "Map).Store, which has no model"},
+		{"copied Cond", "var c = sync.NewCond(&mu)", "d := *c; d.Signal()", "copying a sync.Cond"},
+		{"copied sync.Map", "var m sync.Map", "n := m; n.Store(1, 2)", "copying a sync.Map"},
+		{"storing in a sync.Map in an invariant", "var m sync.Map\n//tla:invariant\nfunc inv() bool { m.Store(1, 2); return true }", "", "an invariant that does more than read variables"},
 		{"copied RWMutex", "var rw sync.RWMutex", "m := rw; m.Lock()", "copying a sync.RWMutex"},
 
 		{"copied mutex", "", "m := mu; m.Lock()", "copying a sync.Mutex"},

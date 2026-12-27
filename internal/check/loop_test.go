@@ -125,6 +125,7 @@ func TestTimesAreRemembered(t *testing.T) {
 		{"local Unix time", "", "at := uint64(time.Now().UnixMilli())", "uint64(time.Now().UnixMilli())-at == 5000"},
 		{"atomic Unix time", "var at atomic.Int64", "at.Store(time.Now().Unix())", "time.Now().Unix()-at.Load() == 5"},
 		{"Unix time in an interface", "var at any", "at = time.Now().Unix()", "time.Now().Unix()-at.(int64) == 5"},
+		{"Unix time in a sync.Map", "var at sync.Map", "at.Store(1, time.Now().Unix())", "func() bool { v, ok := at.Load(1); return ok && time.Now().Unix()-v.(int64) == 5 }()"},
 		{"Unix time in a pool", "var at sync.Pool", "at.Put(time.Now().Unix())", "func() bool { v, ok := at.Get().(int64); return ok && time.Now().Unix()-v == 5 }()"},
 		{"Unix time in a context", "type key struct{}", "at := context.WithValue(context.Background(), key{}, time.Now().Unix())", "time.Now().Unix()-at.Value(key{}).(int64) == 5"},
 		{"Unix time as a key", "", "at := map[int64]bool{time.Now().Unix(): true}", "at[time.Now().Unix()-5]"},

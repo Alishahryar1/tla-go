@@ -22,6 +22,11 @@ import (
 // differ for longer than it matters.
 //
 // The value of a range over a map is <<map, number>>.
+//
+// The cell of a sync.Map is like that of a map, so a pointer to it is a map too,
+// one of type items in the replacement of package sync. Its loops visit no key
+// twice, not even one that was deleted and added again. They have a fourth part,
+// the entries that Clear removed: Go goes on to visit those.
 
 const mapOperators = `NewMap == [entries |-> {}, loops |-> {}]
 Entries(m, map) == IF map = 0 THEN {} ELSE m[map].entries
@@ -38,6 +43,24 @@ DeleteEntry(m, map, key) ==
 ClearMap(m, map) ==
   IF map = 0 THEN m
   ELSE [m EXCEPT ![map] = [entries |-> {}, loops |-> {<<l[1], {}, {}>> : l \in @.loops}]]
+\* The same for a sync.Map.
+DeleteItem(m, map, key) ==
+  [m EXCEPT ![map] = [entries |-> {e \in @.entries : e[1] # key},
+                      loops |-> {[l EXCEPT ![2] = @ \ {key}] : l \in @.loops}]]
+Unseen(entries, l) == {e \in entries : e[1] \notin l[3]}
+ClearItems(m, map) ==
+  [m EXCEPT ![map] = [entries |-> {},
+                      loops |-> {[l EXCEPT ![2] = {}, ![4] = @ \cup Unseen(m[map].entries, l)] : l \in @.loops}]]
+StartRange(m, loop) ==
+  [m EXCEPT ![loop[1]].loops = @ \cup {<<loop[2], {e[1] : e \in m[loop[1]].entries}, {}, {}>>}]
+ItemPicks(m, loop) ==
+  LET l == CHOOSE l \in m[loop[1]].loops : l[1] = loop[2]
+  IN {<<TRUE, e[1], e[2]>> : e \in Unseen(m[loop[1]].entries \cup l[4], l)}
+     \cup (IF l[2] = {} THEN {<<FALSE, 0, 0>>} ELSE {})
+ItemPicked(m, loop, pick) ==
+  IF ~pick[1] THEN m
+  ELSE [m EXCEPT ![loop[1]].loops =
+         {IF l[1] = loop[2] THEN <<l[1], l[2] \ {pick[2]}, l[3] \cup {pick[2]}, {e \in l[4] : e[1] # pick[2]}>> ELSE l : l \in @}]
 NewLoop(m, map) ==
   IF map = 0 THEN <<0, 0>>
   ELSE LET used == {l[1] : l \in m[map].loops}
@@ -67,6 +90,12 @@ func isMap(t types.Type) bool {
 	return ok
 }
 
+// isItems reports whether t is the type of a sync.Map that is used as a map.
+func isItems(t types.Type) bool {
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == shimPath+"sync" && n.Obj().Name() == "items"
+}
+
 // builtinMapOp returns the operation that a call of a builtin is on a map.
 func builtinMapOp(call *ssa.CallCommon) Op {
 	if b, ok := call.Value.(*ssa.Builtin); ok && len(call.Args) > 0 && isMap(call.Args[0].Type()) {
@@ -86,7 +115,7 @@ func (c *compiler) execMap(r *run, b *ssa.BasicBlock, i int, op Op, args []ssa.V
 		}
 		// The rest of the invariant must hold whatever comes next.
 		pick := r.newName("pick")
-		all := fmt.Sprintf("\\A %s \\in Picks(%s, %s) :\n", pick, r.mem, c.operand(r, instr.(*ssa.Next).Iter, pos))
+		all := fmt.Sprintf("\\A %s \\in %s :\n", pick, c.picks(r, instr.(*ssa.Next)))
 		text, _ := c.useMap(r, instr, pick)
 		return all + text, false
 	}
@@ -97,6 +126,9 @@ func (c *compiler) execMap(r *run, b *ssa.BasicBlock, i int, op Op, args []ssa.V
 	}
 	m := c.operand(r, args[0], pos)
 	private := private(args[0]) || r.fresh[m]
+	if !private && op != MapGet && op != MapLen {
+		c.onlyInSteps(r, pos)
+	}
 	var checks string
 	if op == MapSet && !r.fresh[m] {
 		checks = fmt.Sprintf("IF %s = 0\nTHEN %s\nELSE ", m, c.crash(r, b, i, nil, "assignment to entry in nil map"))
@@ -104,11 +136,10 @@ func (c *compiler) execMap(r *run, b *ssa.BasicBlock, i int, op Op, args []ssa.V
 	if len(args) > 1 {
 		checks += c.hashCheck(r, b, i, nil, t.Key(), c.operand(r, args[1], pos))
 	}
-	if private || r.mode != stepping && (op == MapGet || op == MapLen) {
+	if private || r.mode != stepping || r.atomic > 0 {
 		text, _ := c.useMap(r, instr, "")
 		return checks + text, false
 	}
-	c.onlyInSteps(r, pos)
 	return checks + c.stop(r, shared, b, i, nil), true
 }
 
@@ -123,32 +154,40 @@ func (c *compiler) useMap(r *run, instr ssa.Instruction, pick string) (text, acc
 		if !in.CommaOk {
 			val += "[1]"
 		}
-		return c.bind(r, r.top(), in, val), mapAccess(m, false)
+		return c.bind(r, r.top(), in, val), mapAccess(m, false, false)
 	case *ssa.MapUpdate:
 		m := arg(in.Map)
-		return r.setMem(fmt.Sprintf("SetEntry(%s, %s, %s, %s)", r.mem, m, arg(in.Key), arg(in.Value))), mapAccess(m, true)
+		return r.setMem(fmt.Sprintf("SetEntry(%s, %s, %s, %s)", r.mem, m, arg(in.Key), arg(in.Value))), mapAccess(m, true, false)
 	case *ssa.Next:
 		loop := arg(in.Iter)
 		r.top().env[in] = pick
-		text = r.setMem(fmt.Sprintf("Picked(%s, %s, %s)", r.mem, loop, pick))
+		picked := "Picked"
+		if isItems(in.Iter.(*ssa.Range).X.Type()) {
+			picked = "ItemPicked"
+		}
+		text = r.setMem(fmt.Sprintf("%s(%s, %s, %s)", picked, r.mem, loop, pick))
 		b := in.Block()
-		return text + c.endLoops(r, b, slices.Index(b.Instrs, ssa.Instruction(in))+1), mapAccess(loop+"[1]", false)
+		return text + c.endLoops(r, b, slices.Index(b.Instrs, ssa.Instruction(in))+1), mapAccess(loop+"[1]", false, isItems(in.Iter.(*ssa.Range).X.Type()))
 	}
 	call := instr.(*ssa.Call)
-	m := arg(call.Call.Args[0])
+	m, remove, clear := arg(call.Call.Args[0]), "DeleteEntry", "ClearMap"
+	if isItems(call.Call.Args[0].Type()) {
+		remove, clear = "DeleteItem", "ClearItems"
+	}
 	switch builtinMapOp(&call.Call) {
 	case MapLen:
-		return c.bind(r, r.top(), call, c.fromInt(fmt.Sprintf("Cardinality(Entries(%s, %s))", r.mem, m))), mapAccess(m, false)
+		return c.bind(r, r.top(), call, c.fromInt(fmt.Sprintf("Cardinality(Entries(%s, %s))", r.mem, m))), mapAccess(m, false, false)
 	case MapDelete:
-		return r.setMem(fmt.Sprintf("DeleteEntry(%s, %s, %s)", r.mem, m, arg(call.Call.Args[1]))), mapAccess(m, true)
+		return r.setMem(fmt.Sprintf("%s(%s, %s, %s)", remove, r.mem, m, arg(call.Call.Args[1]))), mapAccess(m, true, false)
 	default: // MapClear
-		return r.setMem(fmt.Sprintf("ClearMap(%s, %s)", r.mem, m)), mapAccess(m, true)
+		return r.setMem(fmt.Sprintf("%s(%s, %s)", clear, r.mem, m)), mapAccess(m, true, false)
 	}
 }
 
-// mapAccess returns the access to memory of a use of m, which can be nil.
-func mapAccess(m string, write bool) string {
-	return access(m, fmt.Sprintf("IF %s = 0 THEN 0 ELSE 1", m), write, false)
+// mapAccess returns the access to memory of a use of m, which can be nil. All
+// uses of a sync.Map but loops are in atomic functions, whose accesses step adds.
+func mapAccess(m string, write, atomic bool) string {
+	return access(m, fmt.Sprintf("IF %s = 0 THEN 0 ELSE 1", m), write, atomic)
 }
 
 // startLoop translates the start of a range over a map. The first key that the
@@ -162,7 +201,20 @@ func (c *compiler) startLoop(r *run, in *ssa.Range) string {
 	}
 	c.checkType(t.Key(), pos)
 	text := c.bind(r, r.top(), in, fmt.Sprintf("NewLoop(%s, %s)", r.mem, c.operand(r, in.X, pos)))
-	return text + r.setMem(fmt.Sprintf("StartLoop(%s, %s)", r.mem, r.top().env[in]))
+	start := "StartLoop"
+	if isItems(in.X.Type()) {
+		start = "StartRange"
+	}
+	return text + r.setMem(fmt.Sprintf("%s(%s, %s)", start, r.mem, r.top().env[in]))
+}
+
+// picks returns all that can come next in a loop.
+func (c *compiler) picks(r *run, in *ssa.Next) string {
+	picks := "Picks"
+	if isItems(in.Iter.(*ssa.Range).X.Type()) {
+		picks = "ItemPicks"
+	}
+	return fmt.Sprintf("%s(%s, %s)", picks, r.mem, c.operand(r, in.Iter, c.pos(in)))
 }
 
 // endLoops removes the loops over maps that are not needed any more once the

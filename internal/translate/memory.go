@@ -28,8 +28,8 @@ import (
 // structOf returns t as a struct whose fields have cells of their own. The
 // types of package sync are opaque: their fields are not for us to look at.
 func structOf(t types.Type) (*types.Struct, bool) {
-	if isPool(t) {
-		return poolStruct(t), true
+	if isPool(t) || isCond(t) {
+		return fieldsOf(t), true
 	}
 	if n, ok := types.Unalias(t).(*types.Named); ok && n.Obj().Pkg() != nil {
 		if path := n.Obj().Pkg().Path(); path == "sync" || path == "sync/atomic" || isMoment(t) {
@@ -59,6 +59,10 @@ func zeros(t types.Type) []string {
 	switch {
 	case isPoolItems(t):
 		return []string{"{}"}
+	case isCondWaiters(t):
+		return []string{"<<>>"}
+	case isSyncMap(t):
+		return []string{"NewMap"}
 	case isSlice(t):
 		return []string{nilSlice}
 	case isBool(t) || isMutex(t):
@@ -118,7 +122,7 @@ func offset(st *types.Struct, field int) int {
 
 // lockIn returns the type in t, if any, that must not be copied.
 func lockIn(t types.Type) string {
-	if isTime(t, "Timer") || isTime(t, "Ticker") || isPool(t) {
+	if isTime(t, "Timer") || isTime(t, "Ticker") || isPool(t) || isCond(t) || isSyncMap(t) {
 		return types.TypeString(t, nil)
 	}
 	if st, ok := structOf(t); ok {
@@ -395,6 +399,10 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		if isPool(t) {
 			return u.formatPool(mem, cells[0].([]any))
 		}
+		if isCond(t) {
+			l := st.Field(1)
+			return fmt.Sprintf("{L:%s waiting:%d}", u.format(mem, cells[offset(st, 1):], l.Type(), depth), len(cells[0].([]any)))
+		}
 		var fields []string
 		for i := range st.NumFields() {
 			f := st.Field(i)
@@ -426,6 +434,9 @@ func (u *usage) format(mem, cells []any, t types.Type, depth int) string {
 		}
 	case isOnce(t):
 		return []string{"unused", "running", "done"}[int(cell().(float64))]
+	case isSyncMap(t):
+		value := types.NewInterfaceType(nil, nil)
+		return u.formatMap(mem, cell().(map[string]any)["entries"].([]any), types.NewMap(value, value), depth)
 	case atomicElem(t) != nil:
 		return u.format(mem, cells, atomicElem(t), depth)
 	case isChan(t):
