@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +94,9 @@ func (c command) arguments(meta string) []string {
 		"-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir=" + meta,
 		// The second one is for Java 18 and later. Before that, the first sets both.
 		"-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
+		// TLC prints each state of a trace, even though the trace is read from a file.
+		// If it has to break the lines, that takes quadratic time.
+		"-Dtlc2.value.Values.width=" + strconv.Itoa(math.MaxInt32),
 		"-cp", c.jar, "tlc2.TLC",
 		"-workers", strconv.Itoa(c.workers), "-metadir", meta, "-noGenerateSpecTE",
 		"-dumpTrace", "json", filepath.Join(meta, traceFile),

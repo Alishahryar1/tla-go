@@ -195,3 +195,13 @@ func model() {
 		if *<-done != i { panic("lost a value") }
 	}
 }
+-- panic with large variables --
+package p
+
+//tla:model
+func model() {
+	from, to := make([]byte, 700000), make([]byte, 1<<20)
+	from[1] = 5
+	to[0] = from[1]
+	if to[0] == 5 { panic("copied") }
+}

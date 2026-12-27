@@ -85,6 +85,17 @@ func TestLargeMemory(t *testing.T) {
 	}
 }
 
+// A report takes no longer than the check, however much memory the program has.
+func TestReportsWithLargeMemory(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := checkReport(t, "panic with large variables").Violation
+	if violation == nil || !strings.Contains(fmt.Sprint(violation), "copied") {
+		t.Errorf("found %v, want the panic", violation)
+	}
+}
+
 // A step that changes memory often needs no deeper stack for it.
 func TestLongStep(t *testing.T) {
 	shard.Select(t)
