@@ -2,7 +2,8 @@ name: CI
 
 # A pull request is tested as it will be on main, since it has to be up to date, so
 # there is nothing new to test after merging it. Each night, the tests run with the
-# newest TLC.
+# newest TLC, and also with the oldest Go that go.mod allows. tla-go reads the source
+# of the standard library, so another Go can change what it does.
 on:
   pull_request:
   schedule:
@@ -17,6 +18,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
+  GO_VERSION: 1.27.5 # for the tests, as in packages.yml; other jobs use the oldest
   TEST_SHARDS: 8 # how many machines share the tests
 
 # The jobs go build, go test, golangci-lint, go mod tidy and go fmt are required
@@ -39,27 +41,39 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      list: ${{ steps.list.outputs.list }}
+      go: ${{ steps.list.outputs.go }}
+      shard: ${{ steps.list.outputs.shard }}
     steps:
-      - id: list # [1,2,3,4] for 4
-        run: echo "list=$(seq "$TEST_SHARDS" | jq -sc .)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: list # such as go=["1.27.5","1.26.0"] and shard=["1/2","2/2"]
+        run: |
+          versions=("$GO_VERSION")
+          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+            versions+=("$(awk '$1 == "go" { print $2 }' go.mod)")
+          fi
+          list() { jq -Rnc '[inputs]'; }
+          {
+            echo "go=$(printf '%s\n' "${versions[@]}" | list)"
+            echo "shard=$(seq -f "%g/$TEST_SHARDS" "$TEST_SHARDS" | list)"
+          } >> "$GITHUB_OUTPUT"
 
   test-shard:
-    name: go test shard ${{ matrix.shard }}/${{ strategy.job-total }}
+    name: go test shard ${{ matrix.shard }}, Go ${{ matrix.go }}
     needs: shards
     strategy:
       fail-fast: false
       matrix:
-        shard: ${{ fromJSON(needs.shards.outputs.list) }}
+        go: ${{ fromJSON(needs.shards.outputs.go) }}
+        shard: ${{ fromJSON(needs.shards.outputs.shard) }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      TEST_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+      TEST_SHARD: ${{ matrix.shard }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.go }}
       - uses: ./.github/actions/tlc
       - run: go test ./...
 

@@ -24,7 +24,7 @@ func twoLiterals() int { n := 0; up, down := func() { n += 3 }, func() { n-- }; 
 func recursiveSum() int { n := 0; each(b, func(v int) bool { n = n*10 + v; return v != 2 }); return n }
 func each(s []int, f func(int) bool) { for _, v := range s { if !f(v) { return } } }
 func appends() int { var s []int; s = append(s, 1, 2); s = append(s, 3); return len(s)*100 + s[0]*10 + s[2] }
-func appendsInLoop() int { var s []int; for _, v := range b { if v > 1 { s = append(s, v) } }; n := 0; for _, v := range s { n = n*10 + v }; return n + cap(s) }
+func appendsInLoop() int { var s []int; for _, v := range b { if v > 1 { s = append(s, v) } }; n := 0; for _, v := range s { n = n*10 + v }; return n*10 + len(s) }
 func appendsShared() int { s := append(b, 7); s[0] = 9; return b[0]*100 + s[0]*10 + s[4] }
 func appendsWithRoom() int { s := append(roomy[:2:2], 4); return len(s)*10 + s[2] + len(roomy) }
 func appendsNothing() int { return len(append(roomy, empty...)) }
