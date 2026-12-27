@@ -60,6 +60,7 @@ const (
 	MapClear
 	MapNext
 	ChanLen
+	ReadText
 	Crash
 )
 
@@ -75,7 +76,7 @@ func (o Op) verb() string {
 		AtomicOr: "set bits of",
 		Append:   "append to", Copy: "copy to", Clear: "clear",
 		MapGet: verbRead, MapSet: "write", MapLen: verbRead, MapDelete: "delete", MapClear: "clear",
-		MapNext: "range over", ChanLen: verbRead, Crash: "",
+		MapNext: "range over", ChanLen: verbRead, ReadText: verbRead, Crash: "",
 	}[o]
 }
 
@@ -87,7 +88,7 @@ func (o Op) isOneOf(ops ...Op) bool {
 
 func (p *Package) describeOp(oper Op, args []ssa.Value) string {
 	switch {
-	case oper.isOneOf(Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext):
+	case oper.isOneOf(Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext, ReadText):
 		return oper.verb() + " " + p.describeValue(args[0])
 	case oper.isOneOf(MapGet, MapSet, MapDelete):
 		return oper.verb() + " " + p.describeValue(args[0]) + "[" + p.describeIndex(args[1]) + "]"
@@ -103,13 +104,7 @@ func (p *Package) describeOp(oper Op, args []ssa.Value) string {
 func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 	switch inst := instr.(type) {
 	case *ssa.UnOp:
-		if inst.Op == token.MUL {
-			return Read, []ssa.Value{inst.X}
-		}
-
-		if inst.Op == token.ARROW {
-			return Receive, []ssa.Value{inst.X}
-		}
+		return sharedUnOp(inst)
 	case *ssa.Store:
 		return Write, []ssa.Value{inst.Addr}
 	case *ssa.Send:
@@ -118,11 +113,27 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 		return Select, nil
 	case *ssa.Go:
 		return Spawn, nil
+	case *ssa.Convert:
+		if isTextOfSlice(inst) {
+			return ReadText, []ssa.Value{inst.X}
+		}
 	case *ssa.Call:
 		return sharedCall(&inst.Call)
 	}
 
 	return sharedMapOp(instr)
+}
+
+func sharedUnOp(inst *ssa.UnOp) (Op, []ssa.Value) {
+	if inst.Op == token.MUL {
+		return Read, []ssa.Value{inst.X}
+	}
+
+	if inst.Op == token.ARROW {
+		return Receive, []ssa.Value{inst.X}
+	}
+
+	return None, nil
 }
 
 func sharedMapOp(instr ssa.Instruction) (Op, []ssa.Value) {

@@ -37,6 +37,7 @@ type usage struct {
 	recovers bool // whether a deferred call can stop a panic
 	exits    bool // whether a goroutine can call runtime.Goexit
 	wide     bool // whether integers are wide
+	texts    bool // whether the module needs textOperators
 }
 
 func (u *usage) size() int {

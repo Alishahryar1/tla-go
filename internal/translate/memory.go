@@ -289,6 +289,8 @@ func sources(val ssa.Value) ([]ssa.Value, bool) {
 	switch node := val.(type) {
 	case *ssa.Alloc, *ssa.MakeSlice, *ssa.MakeMap:
 		return nil, true
+	case *ssa.Convert:
+		return nil, isString(node.X.Type()) && isSlice(node.Type())
 	case *ssa.FieldAddr:
 		return []ssa.Value{node.X}, true
 	case *ssa.IndexAddr:
@@ -311,6 +313,8 @@ func (o owned) leaks(val ssa.Value, use ssa.Instruction) bool {
 	switch use := use.(type) {
 	case *ssa.DebugRef, *ssa.UnOp, *ssa.BinOp, *ssa.Return, *ssa.Lookup, *ssa.Range:
 		return false
+	case *ssa.Convert:
+		return !isTextOfSlice(use)
 	case *ssa.MapUpdate:
 		return use.Key == val || use.Value == val
 	case *ssa.Store:

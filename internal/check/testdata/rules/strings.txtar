@@ -1,0 +1,54 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var x int
+-- bytes read while they change --
+//want data race
+var b = []byte("ab")
+//tla:model
+func model() { go func() { b[0] = 'x' }(); if string(b) == "" { x = 1 } }
+-- bytes that others only read --
+//want ok
+var b = []byte("ab")
+//tla:model
+func model() { go func() { _ = string(b) }(); if string(b) != "ab" { panic("changed") } }
+-- appending text to shared bytes --
+//want data race
+var b = make([]byte, 0, 8)
+//tla:model
+func model() { go func() { _ = append(b, "x"...) }(); _ = append(b, "yz"...) }
+-- copying text to shared bytes --
+//want data race
+var b = make([]byte, 2)
+//tla:model
+func model() { go func() { copy(b, "x") }(); copy(b, "yz") }
+-- runes read while they change --
+//want data race
+var r = []rune("ab")
+//tla:model
+func model() { go func() { r[0] = 'x' }(); if string(r) == "" { x = 1 } }
+-- text is a copy of the bytes --
+//want ok
+var b = []byte("ab")
+//tla:model
+func model() { mu.Lock(); s := string(b); mu.Unlock(); go func() { mu.Lock(); b[0] = 'x'; mu.Unlock() }(); mu.Lock(); if s != "ab" { panic(s) }; mu.Unlock() }
+-- index out of range --
+//want panic
+var s = "abc"
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 3; _ = s[x] }
+-- slice out of range --
+//want panic
+var s = "abc"
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 4; s = s[:x] }
+-- text in an invariant --
+//want invariant
+var s = "a"
+//tla:model
+func model() { mu.Lock(); s += "é"; mu.Unlock(); mu.Lock(); s += "b"; mu.Unlock() }
+//tla:invariant
+func short() bool { n := 0; for range s { n++ }; return n < 3 }

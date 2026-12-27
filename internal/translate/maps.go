@@ -251,18 +251,17 @@ func mapAccess(dict string, write, atomic bool) string {
 	return access(dict, fmt.Sprintf("IF %s = 0 THEN 0 ELSE 1", dict), write, atomic)
 }
 
-// startLoop translates the start of a range over a map. The first key that the
-// loop asks for is a step of its own. Nothing orders another goroutine between
-// the two, so if one changes the map there, that is a data race.
+// startLoop translates the start of a range over a string or a map. The first key of
+// a map that the loop asks for is a step of its own. Nothing orders another goroutine
+// between the two, so if one changes the map there, that is a data race.
 func (c *compiler) startLoop(cur *run, inst *ssa.Range) string {
-	pos := c.pos(inst)
-
-	typ, ok := inst.X.Type().Underlying().(*types.Map)
-	if !ok {
-		c.unsupportedf(pos, "a loop over a string")
+	if overText(inst) {
+		return c.bind(cur, inst, "0")
 	}
 
-	c.checkType(typ.Key(), pos)
+	pos := c.pos(inst)
+	c.checkType(mapType(inst.X.Type()).Key(), pos)
+
 	text := c.bind(cur, inst, fmt.Sprintf("NewLoop(%s, %s)", cur.mem, c.operand(cur, inst.X, pos)))
 
 	start := "StartLoop"
@@ -291,7 +290,7 @@ func (c *compiler) endLoops(cur *run, here spot) string {
 	var loops []ssa.Value
 
 	for val := range frame.env {
-		if _, ok := val.(*ssa.Range); ok {
+		if loop, ok := val.(*ssa.Range); ok && !overText(loop) {
 			loops = append(loops, val)
 		}
 	}

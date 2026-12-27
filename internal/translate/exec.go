@@ -72,6 +72,8 @@ func (c *compiler) execLocal(cur *run, here spot) string {
 		return c.execConversion(cur, here)
 	case *ssa.Range:
 		return c.startLoop(cur, inst)
+	case *ssa.Next:
+		return c.nextRune(cur, inst)
 	}
 
 	if text, ok := c.execMemory(cur, here); ok {
@@ -194,26 +196,41 @@ func (c *compiler) execConversion(cur *run, here spot) string {
 	result, _ := here.instr.(ssa.Value)
 	val, target := *here.instr.Operands(nil)[0], result.Type()
 
-	_, sameValue := result.(*ssa.ChangeType)
-	if sameValue {
+	if change, ok := result.(*ssa.ChangeType); ok {
 		c.checkType(target, pos)
+
+		if !isNumber(target) {
+			return c.changeType(cur, change)
+		}
 	}
 
 	if isNumber(val.Type()) && isNumber(target) {
 		return c.bind(cur, result, c.convert(c.operand(cur, val, pos), val.Type(), target))
 	}
 
-	from, dest := val.Type(), target
-	if sameValue && isPointer(dest) {
+	text, ok := c.convertText(cur, as[ssa.Convert](here.instr))
+	if !ok {
+		c.unsupportedf(pos, conversionText, val.Type(), target)
+	}
+
+	return text
+}
+
+const conversionText = "converting %s to %s"
+
+// changeType translates a conversion that keeps the value, which is not a number.
+func (c *compiler) changeType(cur *run, inst *ssa.ChangeType) string {
+	from, dest := inst.X.Type(), inst.Type()
+	if isPointer(dest) {
 		from, dest = elem(from), elem(dest)
 	}
 
 	// Times and durations have forms of their own.
-	if !sameValue || isMoment(dest) != isMoment(from) || isPointer(target) && isDuration(dest) != isDuration(from) {
-		c.unsupportedf(pos, "converting %s to %s", val.Type(), target)
+	if isMoment(dest) != isMoment(from) || isPointer(inst.Type()) && isDuration(dest) != isDuration(from) {
+		c.unsupportedf(c.pos(inst), conversionText, inst.X.Type(), inst.Type())
 	}
 
-	return c.bind(cur, result, c.operand(cur, val, pos))
+	return c.bind(cur, inst, c.operand(cur, inst.X, c.pos(inst)))
 }
 
 // allocate gives val the address after the end of memory.
@@ -418,7 +435,7 @@ func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (s
 		return c.runAtomic(cur, here), true
 	case oper.isOneOf(Spawn, Close, Send, Receive, Select, ChanLen):
 		return c.execComm(cur, here, oper)
-	case oper.isOneOf(Append, Copy, Clear):
+	case oper.isOneOf(Append, Copy, Clear, ReadText):
 		return c.execBulk(cur, here, args)
 	case oper.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext):
 		return c.execMap(cur, here, oper, args)
@@ -464,14 +481,14 @@ func (c *compiler) execComm(cur *run, here spot, oper Op) (string, bool) {
 func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool) {
 	pos := c.pos(here.instr)
 	shares := func(arg ssa.Value) bool {
-		return spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
+		return !isString(arg.Type()) && spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
 	}
 
 	if cur.mode == stepping && !isShim(here.block.Parent()) && slices.ContainsFunc(args, shares) {
 		return c.stop(cur, shared, here), true
 	}
 
-	text, _ := c.bulk(cur, as[ssa.Call](here.instr))
+	text, _ := c.bulk(cur, here.instr)
 
 	return text, false
 }

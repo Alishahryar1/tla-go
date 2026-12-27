@@ -14,18 +14,6 @@ var pool sync.Pool
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); p := pool; p.Get() }
--- length of a string --
-//want unsupported: the builtin len
-var s = "a"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); x = len(s) }
--- order of strings --
-//want unsupported: the < operator on string
-var s = "a"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); if s < "b" { x = 1 } }
 -- quoted text in an error --
 //want unsupported: fmt.Errorf with %q in the format
 
@@ -203,30 +191,6 @@ var m map[int]int
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); defer clear(m) }
--- range over a string --
-//want unsupported: a loop over a string
-var s = "abc"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); for range s { x++ } }
--- indexing a string --
-//want unsupported: on string
-var s = "abc"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); x = int(s[x]) }
--- bytes of a string --
-//want unsupported: converting string to []byte
-var s = "abc"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); x = len([]byte(s)) }
--- append of a string --
-//want unsupported: string
-var b []byte
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); b = append(b, "ab"...) }
 -- deferred copy --
 //want unsupported: deferring copy
 var b []int
@@ -366,12 +330,6 @@ var wg sync.WaitGroup
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); w := wg; w.Wait() }
--- largest string --
-//want unsupported: the builtin max with string
-var s = "a"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); s = max(s, "b") }
 -- channel of floats --
 //want unsupported: values of type float64
 var c chan float64
