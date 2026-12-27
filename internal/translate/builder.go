@@ -26,20 +26,43 @@ func builderFields(structure *types.Struct) *types.Struct {
 // keepsNothing reports whether function forgets the pointers and slices that it is
 // given when it returns.
 func keepsNothing(function *ssa.Function) bool {
-	if function == nil || function.Pkg == nil || strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath) != pathStrings {
+	if function == nil || function.Pkg == nil {
 		return false
 	}
 
-	recv := function.Signature.Recv()
+	if recv := function.Signature.Recv(); recv != nil {
+		return isTextPointer(recv.Type())
+	}
 
-	return function.Name() == "Join" || strings.HasPrefix(function.Name(), "Builder_") ||
-		recv != nil && isPointer(recv.Type()) && isBuilder(elem(recv.Type()))
+	switch strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath) {
+	case pathStrings:
+		return function.Name() == "Join" || strings.HasPrefix(function.Name(), "Builder_")
+	case pathBytes:
+		return !returnsMemory(function) || copiesBytes(function.Name())
+	default:
+		return false
+	}
 }
 
-// refersToText reports whether typ is that of memory which functions of package
-// strings use.
+// isTextPointer reports whether typ is that of a pointer to a Builder or Buffer.
+func isTextPointer(typ types.Type) bool {
+	return isPointer(typ) && (isBuilder(elem(typ)) || isBuffer(elem(typ)))
+}
+
+func isBuffer(typ types.Type) bool { return isNamed(typ, pathBytes, "Buffer") }
+
+// copiesBytes reports whether the function of package bytes with this name returns
+// new slices, rather than parts of those that it is given.
+func copiesBytes(name string) bool {
+	return slices.Contains([]string{
+		"Clone", "Join", "Repeat", "Replace", "ReplaceAll", "Runes", "Title", "ToLower", "ToTitle", "ToUpper", "ToValidUTF8",
+	}, name)
+}
+
+// refersToText reports whether typ is that of memory which functions of packages
+// strings and bytes use.
 func refersToText(typ types.Type) bool {
-	return isSlice(typ) || isPointer(typ) && isBuilder(elem(typ))
+	return isSlice(typ) || isTextPointer(typ)
 }
 
 // atomicText returns the call at a spot if it is one of an atomic function in the

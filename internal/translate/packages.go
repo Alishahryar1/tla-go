@@ -52,7 +52,7 @@ func (g graph) hasModel(path string) bool {
 	switch {
 	case pkg == nil || slices.Contains(shimmed(), path) && !slices.Contains(shimmedInPart(), path):
 		return false
-	case !g.standard(path) || path == "slices" || path == "maps" || path == pathStrings:
+	case !g.standard(path) || path == "slices" || path == "maps" || path == pathStrings || path == pathBytes:
 		return true
 	}
 

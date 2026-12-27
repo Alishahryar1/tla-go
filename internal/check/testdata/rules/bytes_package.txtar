@@ -1,0 +1,82 @@
+-- header --
+package p
+
+import (
+	"bytes"
+	"sync"
+)
+
+var mu sync.Mutex
+var x int
+var p = []byte("a,b")
+var b bytes.Buffer
+-- writes to a shared buffer --
+//want data race
+//tla:model
+func model() { go func() { b.WriteString("x") }(); b.WriteString("y") }
+-- a read of a shared buffer --
+//want data race
+//tla:model
+func model() { go func() { b.WriteByte('x') }(); x = b.Len() }
+-- a buffer with a lock --
+//want ok
+//tla:model
+func model() {
+	add := func() { mu.Lock(); defer mu.Unlock(); b.WriteString("x"); if b.Len() > 2 { panic(b.String()) } }
+	go add()
+	add()
+}
+-- the bytes of a buffer after its lock is free --
+//want data race
+//tla:model
+func model() {
+	b.WriteString("x")
+	go func() { mu.Lock(); defer mu.Unlock(); b.Reset(); b.WriteString("y") }()
+	mu.Lock()
+	text := b.Bytes()
+	mu.Unlock()
+	if bytes.Equal(text, p[:1]) { panic("equal") }
+}
+-- a search while the bytes change --
+//want data race
+//tla:model
+func model() { go func() { p[0] = 'x' }(); x = bytes.Index(p, []byte(",")) }
+-- slices of different lengths compared while they change --
+//want ok
+//tla:model
+func model() { go func() { p[0] = 'x' }(); if bytes.Equal(p, p[:1]) { panic("equal") } }
+-- a prefix read while the rest changes --
+//want ok
+//tla:model
+func model() { go func() { p[2] = 'x' }(); if !bytes.HasPrefix(p, []byte("a,")) { panic("no prefix") } }
+-- a part of a split slice changes --
+//want data race
+//tla:model
+func model() { parts := bytes.Split(p, []byte(",")); go func() { parts[1][0] = 'x' }(); if p[2] == 'y' { panic("y") } }
+-- parts of a split slice in goroutines --
+//want ok
+//tla:model
+func model() {
+	var wg sync.WaitGroup
+	for _, part := range bytes.Split(p, []byte(",")) { wg.Add(1); go func() { defer wg.Done(); part[0]++ }() }
+	wg.Wait()
+	if !bytes.Equal(p, []byte("b,c")) { panic(string(p)) }
+}
+-- slices joined while one changes --
+//want data race
+//tla:model
+func model() { go func() { p[0] = 'x' }(); _ = bytes.Join([][]byte{p, p}, nil) }
+-- a copy in uppercase belongs to its maker --
+//want ok
+//tla:model
+func model() { up := bytes.ToUpper(p); go func() { up[0] = 'x' }(); if p[0] != 'a' { panic("changed") } }
+-- a negative count --
+//want panic
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = -1; _ = bytes.Repeat(p, x) }
+-- a buffer in an invariant --
+//want invariant
+//tla:model
+func model() { mu.Lock(); b.WriteString("x"); mu.Unlock(); mu.Lock(); b.WriteString("y"); mu.Unlock() }
+//tla:invariant
+func short() bool { return !bytes.Contains(b.Bytes(), []byte("xy")) }

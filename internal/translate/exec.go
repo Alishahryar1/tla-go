@@ -500,7 +500,7 @@ func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool
 		return !isString(arg.Type()) && spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
 	}
 
-	if cur.mode == stepping && !isShim(here.block.Parent()) && slices.ContainsFunc(args, shares) {
+	if cur.mode == stepping && !usesOwnMemory(here.block.Parent()) && slices.ContainsFunc(args, shares) {
 		return c.stop(cur, shared, here), true
 	}
 
@@ -546,14 +546,14 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 // hidden reports whether no other goroutine can notice a read or write of what is
 // at addr, with value expr.
 //
-// The replacements of standard packages take care of their own variables. But
+// Most replacements of standard packages take care of their own variables. But
 // errors.As also writes to the variable that it was given.
 func (c *compiler) hidden(cur *run, here spot, addr ssa.Value, expr string) bool {
 	if private(addr) || cur.fresh[expr] {
 		return true
 	}
 
-	if _, given := addr.(*ssa.Parameter); isShim(here.block.Parent()) && !given {
+	if _, given := addr.(*ssa.Parameter); usesOwnMemory(here.block.Parent()) && !given {
 		return true
 	}
 
