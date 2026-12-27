@@ -31,17 +31,28 @@ type Spec struct {
 	Vars        func(mem Memory) map[string]string // shows the package variables
 	Wide        bool                               // whether integers can have 64 bits
 	Begin       string                             // goroutine 1's first pc until the packages are initialized
+	stops       []UnsupportedError                 // the code that TLC may stop at
+	functions   map[string]string                  // the functions that points are in, by pc
 }
 
-// Translate translates model and the invariants of p to TLA+. If wide, integers
-// can have 64 bits. Otherwise TLC fails if one gets too large for it, unless
-// the model needs such integers in any case.
-func (p *Package) Translate(model *ssa.Function, wide bool) (*Spec, error) {
+// Options say how to translate.
+type Options struct {
+	// Wide is whether integers can have 64 bits. Otherwise TLC fails if one gets too large
+	// for it, unless the model needs such integers in any case.
+	Wide bool
+	// Steps is how many steps to translate from the start, the nearest first, and from each
+	// function in Around. TLC fails if it gets to another one, see FarError.
+	Steps  int
+	Around []string
+}
+
+// Translate translates model and the invariants of p to TLA+.
+func (p *Package) Translate(model *ssa.Function, opts Options) (*Spec, error) {
 	for {
 		// Loading more packages replaces all functions, also the model.
-		result := p.attempt(p.ssa.Func(model.Name()), wide)
+		result := p.attempt(p.ssa.Func(model.Name()), opts)
 		if errors.Is(result.err, errTooLarge) {
-			wide = true
+			opts.Wide = true
 
 			continue
 		}
@@ -61,13 +72,13 @@ func (p *Package) Translate(model *ssa.Function, wide bool) (*Spec, error) {
 }
 
 // attempt translates model.
-func (p *Package) attempt(model *ssa.Function, wide bool) *attempt {
+func (p *Package) attempt(model *ssa.Function, opts Options) *attempt {
 	result := new(attempt)
 
 	func() {
 		defer func() { result.stopped(recover()) }()
 
-		result.spec = p.translate(model, wide)
+		result.spec = p.translate(model, opts)
 	}()
 
 	return result
@@ -120,11 +131,11 @@ Extend(m, g, cells) ==
 
 `
 
-func (p *Package) translate(model *ssa.Function, wide bool) *Spec {
-	uses := newUsage(wide)
+func (p *Package) translate(model *ssa.Function, opts Options) *Spec {
+	uses := newUsage(opts.Wide)
 	for {
 		before := uses.size()
-		if spec := p.translateWith(model, uses); uses.size() == before {
+		if spec := p.translateWith(model, uses, opts); uses.size() == before {
 			return spec
 		}
 	}
@@ -142,7 +153,7 @@ type module struct {
 	config     strings.Builder
 }
 
-func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
+func (p *Package) translateWith(model *ssa.Function, uses *usage, opts Options) *Spec {
 	comp := newCompiler(p, uses)
 
 	mod := new(module)
@@ -150,7 +161,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	mod.first = comp.point(startOf(model.Blocks[0]).key(begin))
 	mod.start = append([]string{fmt.Sprintf("[pc |-> %q]", mod.first.pc)}, comp.initFrames()...)
 
-	mod.addSteps()
+	mod.addSteps(opts)
 
 	names := mod.addInvariants(p.Invariants)
 
@@ -171,22 +182,9 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 		Vars:       vars,
 		Wide:       uses.wide,
 		Begin:      mod.first.pc,
-	}
-}
 
-// addSteps translates the steps from all points that can be reached.
-func (m *module) addSteps() {
-	for len(m.c.queue) > 0 {
-		next := m.c.queue[0]
-		m.c.queue = m.c.queue[1:]
-
-		switch next.kind {
-		case crash:
-			m.crashes = append(m.crashes, strconv.Quote(next.pc))
-		case exit: // only for reports
-		case shared, local, begin, resume, deferred, finish, unwind:
-			m.steps = append(m.steps, m.c.step(next))
-		}
+		stops:     comp.stops,
+		functions: comp.functions(),
 	}
 }
 
@@ -307,7 +305,8 @@ func (m *module) writeNext(out *strings.Builder) {
 	fmt.Fprintf(out, "  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n",
 		strings.Join(idle, ", "))
 	out.WriteString("  /\\ UNCHANGED vars\n\n")
-	out.WriteString("Next ==\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
+	m.c.writeStops(out)
+	out.WriteString("Next == NoStop /\\\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
 
 	if len(m.steps) == 0 {
 		out.WriteString("       /\\ FALSE\n")

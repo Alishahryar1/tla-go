@@ -80,6 +80,6 @@ func hello(w io.Writer) (int, error) { return io.WriteString(w, "hello") }
 //tla:model
 func model() { for _, w := range []io.Writer{os.Stdout, os.Stderr} { if n, err := hello(w); n != 5 || err != nil { panic("wrong") } } }
 -- the end of the program --
-//want unsupported: os.Exit
+//want unsupported: calling log.Fatal
 //tla:model
 func model() { log.Fatal("a") }

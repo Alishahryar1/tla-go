@@ -50,6 +50,10 @@ type compiler struct {
 	entries   []entry
 	recovers  bool // whether a goroutine can unwind and the program goes on
 	exits     bool // whether it can do so because of runtime.Goexit
+
+	refused []refusal          // the steps that are not translated
+	far     []*point           // whose steps are not translated, at least not yet
+	stops   []UnsupportedError // where steps end, see refuse
 }
 
 func newCompiler(pkg *Package, uses *usage) *compiler {
@@ -71,6 +75,10 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
 		exits:     uses.exits,
+
+		refused: nil,
+		far:     nil,
+		stops:   nil,
 	}
 }
 
@@ -314,8 +322,17 @@ func (c *compiler) walk(cur *run, here spot) string {
 			}
 		}
 
-		text, done := c.exec(cur, here)
-		out.WriteString(text)
+		var done bool
+
+		out.WriteString(c.unlessUnsupported(cur, func() string {
+			done = true // unless exec returns
+
+			var text string
+
+			text, done = c.exec(cur, here)
+
+			return text
+		}))
 
 		if done {
 			return out.String()
@@ -333,6 +350,10 @@ func (c *compiler) onlyInSteps(cur *run, pos token.Pos) {
 
 // jump follows edge number succ out of block.
 func (c *compiler) jump(cur *run, block *ssa.BasicBlock, succ int) string {
+	return c.unlessUnsupported(cur, func() string { return c.jumpTo(cur, block, succ) })
+}
+
+func (c *compiler) jumpTo(cur *run, block *ssa.BasicBlock, succ int) string {
 	target := block.Succs[succ]
 	text := c.endLoops(cur, spotAt(target, firstNonPhi(target)))
 	vals := c.phiValues(cur, block, succ)

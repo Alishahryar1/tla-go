@@ -138,11 +138,13 @@ func (c *compiler) runLast(cur *run, here spot) string {
 	out.WriteString(text)
 
 	sites := deferSites(here.block.Parent())
-	for i, site := range sites {
+	for index, site := range sites {
 		number := c.siteNumber(site)
 
-		body := c.runDeferred(cur.clone(), here.deferring(site), call)
-		if i < len(sites)-1 {
+		branch := cur.clone()
+		body := c.unlessUnsupported(branch, func() string { return c.runDeferred(branch, here.deferring(site), call) })
+
+		if index < len(sites)-1 {
 			body = fmt.Sprintf("IF %s[1] = %d\nTHEN %s\nELSE ", call, number, indent(body))
 		}
 

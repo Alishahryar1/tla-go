@@ -239,6 +239,7 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 	}
 
 	if function, _ := c.pkg.callee(call); function != nil {
+		c.needsBody(function, pos, "calling")
 		c.entered(function, pos)
 
 		return c.enter(cur, function, callee, args)
@@ -249,12 +250,16 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 		args = append([]string{callee + "[2]"}, args...)
 	}
 
-	for _, target := range targets {
-		c.needsBody(target.fn, pos, "calling")
-		c.entered(target.fn, pos)
+	enter := func(cur *run, function *ssa.Function) string {
+		return c.unlessUnsupported(cur, func() string {
+			c.needsBody(function, pos, "calling")
+			c.entered(function, pos)
+
+			return c.enter(cur, function, callee, args)
+		})
 	}
 
-	choose := func(cur *run) string { return c.choose(cur, here, targets, callee, args) }
+	choose := func(cur *run) string { return c.choose(cur, here, targets, callee, enter) }
 	if len(targets) <= 1 { // nothing follows if there is none
 		return choose(cur)
 	}
@@ -262,8 +267,10 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 	return c.separate(cur, call, call.Signature(), choose)
 }
 
-// choose runs the one of targets that callee stands for.
-func (c *compiler) choose(cur *run, here spot, targets []target, callee string, args []string) string {
+// choose runs the one of targets that callee stands for, with enter.
+func (c *compiler) choose(
+	cur *run, here spot, targets []target, callee string, enter func(*run, *ssa.Function) string,
+) string {
 	crash := c.crash(cur, here, nilPointer)
 	if len(targets) == 0 {
 		return crash
@@ -278,7 +285,7 @@ func (c *compiler) choose(cur *run, here spot, targets []target, callee string, 
 			branch.branches++
 		}
 
-		body := c.enter(branch, target.fn, callee, args)
+		body := enter(branch, target.fn)
 		if num < len(targets)-1 { // no other value is possible, so the last needs no test
 			body = fmt.Sprintf("IF %s[1] = %d\nTHEN %s\nELSE ", callee, target.number, indent(body))
 		}

@@ -141,8 +141,9 @@ module, its dependencies, and packages of the standard library such as
 `unsafe` or `reflect`, such as `os`, are not supported, except for what the table
 lists.
 
-Unsupported code is allowed only where it initializes variables that cannot
-affect the model.
+Unsupported code matters only if the program can get to it. Then the check fails
+with an error that names the line, so a model never passes because something was
+left out. In invariants, unsupported code is always an error.
 
 ## Good to know
 
