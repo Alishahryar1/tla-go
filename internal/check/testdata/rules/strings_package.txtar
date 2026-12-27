@@ -1,0 +1,73 @@
+-- header --
+package p
+
+import (
+	"strings"
+	"sync"
+)
+
+var mu sync.Mutex
+var x int
+var b strings.Builder
+-- writes to a shared builder --
+//want data race
+//tla:model
+func model() { go func() { b.WriteString("x") }(); b.WriteString("y") }
+-- a read of a shared builder --
+//want data race
+//tla:model
+func model() { go func() { b.WriteByte('x') }(); x = b.Len() }
+-- a reset of a shared builder --
+//want data race
+//tla:model
+func model() { go func() { b.Reset() }(); _ = b.String() }
+-- a builder that a goroutine was given --
+//want data race
+func add(b *strings.Builder) { b.WriteString("x") }
+//tla:model
+func model() { var own strings.Builder; go add(&own); own.WriteByte('y') }
+-- a builder that others only read --
+//want ok
+//tla:model
+func model() { b.WriteString("ab"); go func() { _ = b.String() }(); if b.String() != "ab" { panic("changed") } }
+-- a builder with a lock --
+//want ok
+//tla:model
+func model() {
+	add := func() { mu.Lock(); defer mu.Unlock(); b.WriteString("x"); if b.Len() > 2 { panic(b.String()) } }
+	go add()
+	add()
+}
+-- a builder is written in either order --
+//want invariant
+//tla:model
+func model() { go func() { mu.Lock(); b.WriteString("x"); mu.Unlock() }(); mu.Lock(); b.WriteString("y"); mu.Unlock() }
+//tla:invariant
+func ordered() bool { mu := b.String(); return mu != "xy" }
+-- bytes written to a builder while they change --
+//want data race
+var p = []byte("ab")
+//tla:model
+func model() { go func() { p[0] = 'x' }(); var own strings.Builder; own.Write(p) }
+-- strings joined while they change --
+//want data race
+var p = []string{"a", "b"}
+//tla:model
+func model() { go func() { p[0] = "x" }(); _ = strings.Join(p, ",") }
+-- a copied builder --
+//want panic
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); b.WriteString("x"); c := b; c.WriteString("y") }
+-- a negative count --
+//want panic
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = -1; _ = strings.Repeat("a", x) }
+-- a nil builder --
+//want panic
+var none *strings.Builder
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); none.WriteString("x") }
+-- the capacity of a builder --
+//want unsupported: calling strings.Builder.Cap, which has no model
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = b.Cap() }

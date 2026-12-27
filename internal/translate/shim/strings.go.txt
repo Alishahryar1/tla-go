@@ -1,0 +1,465 @@
+// Package strings stands in for parts of the standard package in models. The other
+// parts, such as those that call a function, are translated from their source.
+package strings
+
+const (
+	runeError = 0xFFFD
+	utfMax    = 4
+)
+
+// The translator knows these: the rune at s[i:] and its length in bytes, the string
+// of one byte, and what package unicode says about a rune.
+func runeAt(s string, i int) (rune, int)
+func byteText(b byte) string
+func toUpper(r rune) rune
+func toLower(r rune) rune
+func toTitle(r rune) rune
+func simpleFold(r rune) rune
+func isLetter(r rune) bool
+func isDigit(r rune) bool
+
+// builder is the memory of a Builder: its own address once it is used, and its text.
+type builder struct {
+	self *builder
+	text string
+}
+
+func check(b *builder) {
+	if b.self == nil {
+		b.self = b
+	} else if b.self != b {
+		panic("strings: illegal use of non-zero Builder copied by value")
+	}
+}
+
+func atomicAppend(b *builder, s string) {
+	check(b)
+	b.text += s
+}
+
+func atomicAppendBytes(b *builder, p []byte) {
+	check(b)
+	b.text += string(p)
+}
+
+func atomicGrow(b *builder, n int) {
+	check(b)
+	if n < 0 {
+		panic("strings.Builder.Grow: negative count")
+	}
+}
+
+func atomicReset(b *builder) {
+	b.self = nil
+	b.text = ""
+}
+
+func atomicText(b *builder) string { return b.text }
+
+func Builder_WriteString(b *builder, s string) (int, error) {
+	atomicAppend(b, s)
+	return len(s), nil
+}
+
+func Builder_WriteByte(b *builder, c byte) error {
+	atomicAppend(b, byteText(c))
+	return nil
+}
+
+func Builder_WriteRune(b *builder, r rune) (int, error) {
+	s := string(r)
+	atomicAppend(b, s)
+	return len(s), nil
+}
+
+func Builder_Write(b *builder, p []byte) (int, error) {
+	atomicAppendBytes(b, p)
+	return len(p), nil
+}
+
+func Builder_String(b *builder) string { return atomicText(b) }
+func Builder_Len(b *builder) int       { return len(atomicText(b)) }
+func Builder_Grow(b *builder, n int)   { atomicGrow(b, n) }
+func Builder_Reset(b *builder)         { atomicReset(b) }
+
+// Builder_Cap has no model: the capacity depends on the version of Go.
+func Builder_Cap(b *builder) int
+
+func atomicJoin(elems []string, sep string) string {
+	s := ""
+	for i, elem := range elems {
+		if i > 0 {
+			s += sep
+		}
+		s += elem
+	}
+	return s
+}
+
+func Join(elems []string, sep string) string { return atomicJoin(elems, sep) }
+
+func Clone(s string) string { return s }
+
+func Compare(a, b string) int {
+	if a == b {
+		return 0
+	}
+	if a < b {
+		return -1
+	}
+	return 1
+}
+
+func HasPrefix(s, prefix string) bool { return len(s) >= len(prefix) && s[:len(prefix)] == prefix }
+
+func HasSuffix(s, suffix string) bool {
+	return len(s) >= len(suffix) && s[len(s)-len(suffix):] == suffix
+}
+
+func Index(s, substr string) int {
+	n := len(substr)
+	for i := 0; i+n <= len(s); i++ {
+		if s[i:i+n] == substr {
+			return i
+		}
+	}
+	return -1
+}
+
+func LastIndex(s, substr string) int {
+	n := len(substr)
+	for i := len(s) - n; i >= 0; i-- {
+		if s[i:i+n] == substr {
+			return i
+		}
+	}
+	return -1
+}
+
+func IndexByte(s string, c byte) int     { return Index(s, byteText(c)) }
+func LastIndexByte(s string, c byte) int { return LastIndex(s, byteText(c)) }
+
+func IndexRune(s string, r rune) int {
+	if r == runeError { // which bytes that are not UTF-8 also are
+		for i, other := range s {
+			if other == r {
+				return i
+			}
+		}
+		return -1
+	}
+	if r < 0 || r > 0x10FFFF || 0xD800 <= r && r <= 0xDFFF {
+		return -1
+	}
+	return Index(s, string(r))
+}
+
+func IndexAny(s, chars string) int {
+	for i, r := range s {
+		if IndexRune(chars, r) >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+func LastIndexAny(s, chars string) int {
+	for i := len(s); i > 0; {
+		r, size := lastRune(s[:i])
+		i -= size
+		if IndexRune(chars, r) >= 0 {
+			return i
+		}
+	}
+	return -1
+}
+
+// lastRune returns the last rune of s, which is not empty, and its length in bytes.
+func lastRune(s string) (rune, int) {
+	for n := 1; n <= utfMax && n <= len(s); n++ {
+		if r, size := runeAt(s, len(s)-n); size == n && (r != runeError || n > 1) {
+			return r, n
+		}
+	}
+	return runeError, 1
+}
+
+func Contains(s, substr string) bool     { return Index(s, substr) >= 0 }
+func ContainsAny(s, chars string) bool   { return IndexAny(s, chars) >= 0 }
+func ContainsRune(s string, r rune) bool { return IndexRune(s, r) >= 0 }
+
+func Count(s, substr string) int {
+	if substr == "" {
+		n := 1
+		for range s {
+			n++
+		}
+		return n
+	}
+	n := 0
+	for i := 0; i+len(substr) <= len(s); {
+		if s[i:i+len(substr)] == substr {
+			n++
+			i += len(substr)
+		} else {
+			i++
+		}
+	}
+	return n
+}
+
+func Cut(s, sep string) (before, after string, found bool) {
+	if i := Index(s, sep); i >= 0 {
+		return s[:i], s[i+len(sep):], true
+	}
+	return s, "", false
+}
+
+func CutPrefix(s, prefix string) (after string, found bool) {
+	if !HasPrefix(s, prefix) {
+		return s, false
+	}
+	return s[len(prefix):], true
+}
+
+func CutSuffix(s, suffix string) (before string, found bool) {
+	if !HasSuffix(s, suffix) {
+		return s, false
+	}
+	return s[:len(s)-len(suffix)], true
+}
+
+func TrimPrefix(s, prefix string) string {
+	s, _ = CutPrefix(s, prefix)
+	return s
+}
+
+func TrimSuffix(s, suffix string) string {
+	s, _ = CutSuffix(s, suffix)
+	return s
+}
+
+func TrimLeft(s, cutset string) string {
+	for i, r := range s {
+		if IndexRune(cutset, r) < 0 {
+			return s[i:]
+		}
+	}
+	return ""
+}
+
+func TrimRight(s, cutset string) string {
+	for len(s) > 0 {
+		r, size := lastRune(s)
+		if IndexRune(cutset, r) < 0 {
+			break
+		}
+		s = s[:len(s)-size]
+	}
+	return s
+}
+
+func Trim(s, cutset string) string { return TrimRight(TrimLeft(s, cutset), cutset) }
+
+// spaces has all runes that unicode.IsSpace reports.
+const spaces = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+
+func TrimSpace(s string) string { return Trim(s, spaces) }
+
+func Fields(s string) []string {
+	n, inField := 0, false
+	for _, r := range s {
+		space := IndexRune(spaces, r) >= 0
+		if !space && !inField {
+			n++
+		}
+		inField = !space
+	}
+	fields := make([]string, n)
+	n, inField = 0, false
+	start := 0
+	for i, r := range s {
+		space := IndexRune(spaces, r) >= 0
+		if !space && !inField {
+			start = i
+		}
+		if space && inField {
+			fields[n] = s[start:i]
+			n++
+		}
+		inField = !space
+	}
+	if inField {
+		fields[n] = s[start:]
+	}
+	return fields
+}
+
+// split cuts s after each sep, and keeps save bytes of it. It returns at most n
+// parts if n is not negative.
+func split(s, sep string, save, n int) []string {
+	if n == 0 {
+		return nil
+	}
+	most := Count(s, sep) + 1
+	if sep == "" { // cuts after each rune
+		most -= 2
+	}
+	if n < 0 || sep == "" && n > most {
+		n = most
+	}
+	if n > len(s)+1 {
+		n = len(s) + 1
+	}
+	parts := make([]string, n)
+	if n > most {
+		parts = parts[:most]
+	}
+	last := len(parts) - 1
+	for i := 0; i < last; i++ {
+		var end, next int
+		if sep == "" {
+			_, next = runeAt(s, 0)
+			end = next
+		} else {
+			end = Index(s, sep)
+			next = end + len(sep)
+			end += save
+		}
+		parts[i] = s[:end]
+		s = s[next:]
+	}
+	if last >= 0 {
+		parts[last] = s
+	}
+	return parts
+}
+
+func Split(s, sep string) []string              { return split(s, sep, 0, -1) }
+func SplitN(s, sep string, n int) []string      { return split(s, sep, 0, n) }
+func SplitAfter(s, sep string) []string         { return split(s, sep, len(sep), -1) }
+func SplitAfterN(s, sep string, n int) []string { return split(s, sep, len(sep), n) }
+
+func Replace(s, old, new string, n int) string {
+	if old == new || n == 0 {
+		return s
+	}
+	if m := Count(s, old); n < 0 || m < n {
+		n = m
+	}
+	out, start := "", 0
+	for i := 0; i < n; i++ {
+		end := start
+		if old != "" {
+			end += Index(s[start:], old)
+		} else if i > 0 {
+			_, size := runeAt(s, start)
+			end += size
+		}
+		out += s[start:end] + new
+		start = end + len(old)
+	}
+	return out + s[start:]
+}
+
+func ReplaceAll(s, old, new string) string { return Replace(s, old, new, -1) }
+
+func Map(mapping func(rune) rune, s string) string {
+	out := ""
+	for _, r := range s {
+		if r = mapping(r); r >= 0 {
+			out += string(r)
+		}
+	}
+	return out
+}
+
+func Repeat(s string, count int) string {
+	if count < 0 {
+		panic("strings: negative Repeat count")
+	}
+	return repeat(s, count)
+}
+
+func repeat(s string, count int) string {
+	out := ""
+	for i := 0; i < count; i++ {
+		out += s
+	}
+	return out
+}
+
+func ToUpper(s string) string {
+	out := ""
+	for _, r := range s {
+		out += string(toUpper(r))
+	}
+	return out
+}
+
+func ToLower(s string) string {
+	out := ""
+	for _, r := range s {
+		out += string(toLower(r))
+	}
+	return out
+}
+
+func ToTitle(s string) string {
+	out := ""
+	for _, r := range s {
+		out += string(toTitle(r))
+	}
+	return out
+}
+
+func Title(s string) string {
+	out, starts := "", true
+	for _, r := range s {
+		if starts {
+			r = toTitle(r)
+		}
+		out += string(r)
+		if r < 0x80 {
+			starts = !('0' <= r && r <= '9' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || r == '_')
+		} else {
+			starts = !isLetter(r) && !isDigit(r) && IndexRune(spaces, r) >= 0
+		}
+	}
+	return out
+}
+
+func ToValidUTF8(s, replacement string) string {
+	out, invalid := "", false
+	for i, r := range s {
+		if _, size := runeAt(s, i); r == runeError && size == 1 {
+			if !invalid {
+				out += replacement
+			}
+			invalid = true
+		} else {
+			out += string(r)
+			invalid = false
+		}
+	}
+	return out
+}
+
+func EqualFold(s, t string) bool {
+	i := 0
+	for _, r := range s {
+		if i >= len(t) {
+			return false
+		}
+		other, size := runeAt(t, i)
+		i += size
+		same := r == other
+		for folded := simpleFold(r); !same && folded != r; folded = simpleFold(folded) {
+			same = folded == other
+		}
+		if !same {
+			return false
+		}
+	}
+	return i == len(t)
+}

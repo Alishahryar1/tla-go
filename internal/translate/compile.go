@@ -43,6 +43,9 @@ type compiler struct {
 	callKinds []int // of the pending calls, by the number of their defer statement
 	receivers []receiver
 	live      map[*ssa.Function]liveness
+	pure      map[*ssa.Function]bool                    // the answers of isPure
+	choosing  map[any]bool                              // the calls that loop over a map, by the keys of separate
+	choices   int                                       // how many loops over maps there are in invariants so far
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
 	recovers  bool // whether a goroutine can unwind and the program goes on
@@ -61,6 +64,9 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		callKinds: nil,
 		receivers: nil,
 		live:      map[*ssa.Function]liveness{},
+		pure:      map[*ssa.Function]bool{},
+		choosing:  map[any]bool{},
+		choices:   0,
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
@@ -117,6 +123,7 @@ type frame struct {
 	defers  string // the pending deferred calls, last one last; empty if fn has none
 	visited map[*ssa.BasicBlock]bool
 	loops   map[*ssa.BasicBlock]string // the operators of the loops being translated
+	joins   map[*ssa.BasicBlock]*join  // and of the code after branches
 	panic   string                     // the panic, while unwinding from one, and empty otherwise
 	at      spot                       // the call being made, for all but the top frame
 }
@@ -128,6 +135,7 @@ func newFrame(function *ssa.Function) *frame {
 		defers:  "",
 		visited: map[*ssa.BasicBlock]bool{},
 		loops:   map[*ssa.BasicBlock]string{},
+		joins:   map[*ssa.BasicBlock]*join{},
 		panic:   "",
 		at:      spot{nil, 0, nil, nil},
 	}
@@ -144,9 +152,10 @@ type mode int
 const (
 	stepping  mode = iota // a step of a goroutine
 	invariant             // an invariant, which must be a single expression
+	whole                 // a call that must be one too, see runsWhole
 )
 
-func (m mode) String() string { return [...]string{"a step", "an invariant"}[m] }
+func (m mode) String() string { return [...]string{"a step", "an invariant", "a call in one step"}[m] }
 
 // run is the state of the current step along one path through the code.
 type run struct {
@@ -158,12 +167,14 @@ type run struct {
 	defined  map[string]bool
 	fresh    map[string]bool // addresses that only this step knows
 	atomic   int             // if not 0, all frames from this one on run in this step
+	outer    int             // how many frames there are around these, see apart
+	pairs    bool            // whether the result is <<value, memory>>
 }
 
 func newRun(purpose mode, base string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0,
+		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false,
 	}
 }
 
@@ -183,7 +194,8 @@ func (r *run) clone() *run {
 
 	for i, old := range r.frames {
 		entered := *old
-		entered.env, entered.visited, entered.loops = maps.Clone(old.env), maps.Clone(old.visited), maps.Clone(old.loops)
+		entered.env, entered.visited = maps.Clone(old.env), maps.Clone(old.visited)
+		entered.loops, entered.joins = maps.Clone(old.loops), maps.Clone(old.joins)
 		copied.frames[i] = &entered
 	}
 
@@ -302,11 +314,18 @@ func (c *compiler) jump(cur *run, block *ssa.BasicBlock, succ int) string {
 	text := c.endLoops(cur, spotAt(target, firstNonPhi(target)))
 	vals := c.phiValues(cur, block, succ)
 
-	if cur.mode != stepping && slices.ContainsFunc(target.Preds, target.Dominates) {
-		return text + c.loop(cur, target, vals)
+	frame := cur.top()
+	if meeting := frame.joins[target]; meeting != nil && frame.loops[target] == "" {
+		if meeting.defined {
+			c.unsupportedf(c.pos(spotAt(target, len(vals)).instr), "a goto into a loop in %s", cur.mode)
+		}
+
+		meeting.arrivals = append(meeting.arrivals, vals)
+
+		return text + apply(meeting.name, stateAt(cur, target, vals))
 	}
 
-	return text + c.follow(cur, target, vals)
+	return text + c.arrive(cur, target, vals)
 }
 
 // phiValues returns the values of the phis after edge number succ out of block. All
@@ -357,56 +376,20 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 	return c.walk(cur, start)
 }
 
-// loop translates a jump to the start of a loop, where a step cannot be split.
-// The loop is a recursive operator of all that can differ between iterations:
-// the phis, with values vals, and memory. What follows the loop is part of it.
-func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string {
-	frame := cur.top()
-	args := slices.DeleteFunc(slices.Clone(vals), func(v string) bool { return v == "" })
-	texts := textLoops(frame, target)
-
-	for _, inner := range texts {
-		args = append(args, frame.env[inner])
-	}
-
-	args = append(args, cur.mem)
-
-	name := frame.loops[target]
-	if name != "" { // the next iteration
-		return fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
-	}
-
-	name = cur.newName("loop")
-	frame.loops[target], frame.visited[target] = name, true
-
-	params := make([]string, 0, len(args))
-
-	for i, val := range vals {
-		if val != "" {
-			phi := as[ssa.Phi](target.Instrs[i])
-			frame.env[phi] = cur.newName(c.name(phi))
-			params = append(params, frame.env[phi])
-		}
-	}
-
-	for _, inner := range texts {
-		frame.env[inner] = cur.newName(c.name(inner))
-		params = append(params, frame.env[inner])
-	}
-
-	cur.mem = cur.newName("mem1")
-	params = append(params, cur.mem)
-
-	const margin = 6
-
-	return fmt.Sprintf("LET RECURSIVE %s(%s)\n    %s(%s) ==\n      %s\nIN %s(%s)",
-		name, strings.Repeat("_, ", len(params)-1)+"_", name, strings.Join(params, ", "),
-		indentBy(margin, c.walk(cur, spotAt(target, len(vals)))), name, strings.Join(args, ", "))
-}
-
 // enter starts running function in a new frame.
 func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args []string) string {
 	function = c.variant(function)
+	enter := func(cur *run) string { return c.enterHere(cur, function, closure, args) }
+
+	if len(function.Blocks) == 1 {
+		return enter(cur)
+	}
+
+	return c.separate(cur, function, function.Signature, enter)
+}
+
+// enterHere enters function as a part of the expression so far.
+func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, args []string) string {
 	start := startOf(function.Blocks[0])
 
 	frame := cur.push(function)
@@ -419,7 +402,7 @@ func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args 
 	}
 
 	if cur.mode != stepping {
-		if len(cur.frames) > maxDepth {
+		if cur.outer+len(cur.frames) > maxDepth {
 			c.unsupportedf(function.Pos(), "recursion in %s", cur.mode)
 		}
 	} else if cur.atomic == 0 && (len(cur.frames) > maxInlined || cur.branches > maxBranches) {
@@ -443,7 +426,9 @@ func (c *compiler) ret(cur *run, vals []string) string {
 	}
 
 	switch {
-	case cur.mode == invariant:
+	case cur.pairs:
+		return fmt.Sprintf("<<%s, %s>>", val, cur.mem)
+	case cur.mode != stepping:
 		return val
 	case len(vals) == 0 || cur.base == noFrames:
 		return cur.state(cur.base)
@@ -460,6 +445,11 @@ func (c *compiler) returnTo(cur *run, hasResult bool, val string) string {
 		cur.atomic = 0
 	}
 
+	return c.goOn(cur, hasResult, val)
+}
+
+// goOn goes on in the top frame after the call that it is at.
+func (c *compiler) goOn(cur *run, hasResult bool, val string) string {
 	frame := cur.top()
 	if frame.panic != "" { // on to its next deferred call
 		return c.stop(cur, unwind, startOf(frame.fn.Recover))

@@ -34,10 +34,11 @@ type usage struct {
 	funcs   []*ssa.Function
 	clock   clockUse
 
-	recovers bool // whether a deferred call can stop a panic
-	exits    bool // whether a goroutine can call runtime.Goexit
-	wide     bool // whether integers are wide
-	texts    bool // whether the module needs textOperators
+	recovers bool            // whether a deferred call can stop a panic
+	exits    bool            // whether a goroutine can call runtime.Goexit
+	wide     bool            // whether integers are wide
+	texts    bool            // whether the module needs textOperators
+	runes    map[string]bool // the functions of package unicode that it needs
 }
 
 func (u *usage) size() int {
@@ -200,20 +201,32 @@ func (c *compiler) evaluate(cur *run, call ssa.CallInstruction) (string, []strin
 		callee = c.operand(cur, common.Value, pos)
 	}
 
-	rounds := function != nil && isShim(function) && function.Name() != "Time_Add"
 	vals := c.arguments(common, pos)
 
 	args := make([]string, len(vals))
 	for index, val := range vals {
-		if known, ok := val.(*ssa.Const); ok && rounds {
-			val = nearestDuration(known)
-		}
-
-		c.checkType(val.Type(), pos)
-		args[index] = c.operand(cur, val, pos)
+		args[index] = c.argument(cur, function, val, pos)
 	}
 
 	return callee, args
+}
+
+// argument returns the value of an argument for function, which is nil if it is not
+// known.
+func (c *compiler) argument(cur *run, function *ssa.Function, val ssa.Value, pos token.Pos) string {
+	rounds := function != nil && isShim(function) && function.Name() != "Time_Add"
+	if known, ok := val.(*ssa.Const); ok && rounds {
+		val = nearestDuration(known)
+	}
+
+	c.checkType(val.Type(), pos)
+	arg := c.operand(cur, val, pos)
+
+	if keepsNothing(function) && refersToText(val.Type()) && private(val) {
+		cur.fresh[arg] = true // the function does not know that no other goroutine can use it
+	}
+
+	return arg
 }
 
 // perform runs the call at a spot in new frames, given what evaluate returned.
@@ -234,6 +247,21 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 		args = append([]string{callee + "[2]"}, args...)
 	}
 
+	for _, target := range targets {
+		c.needsBody(target.fn, pos, "calling")
+		c.entered(target.fn, pos)
+	}
+
+	choose := func(cur *run) string { return c.choose(cur, here, targets, callee, args) }
+	if len(targets) <= 1 { // nothing follows if there is none
+		return choose(cur)
+	}
+
+	return c.separate(cur, call, call.Signature(), choose)
+}
+
+// choose runs the one of targets that callee stands for.
+func (c *compiler) choose(cur *run, here spot, targets []target, callee string, args []string) string {
 	crash := c.crash(cur, here, nilPointer)
 	if len(targets) == 0 {
 		return crash
@@ -243,9 +271,6 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 	fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
 
 	for num, target := range targets {
-		c.needsBody(target.fn, pos, "calling")
-		c.entered(target.fn, pos)
-
 		branch := cur.clone()
 		if len(targets) > 1 {
 			branch.branches++
@@ -355,7 +380,7 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 
 func newUsage(wide bool) *usage {
 	uses := new(usage)
-	uses.boxed = map[int]bool{}
+	uses.boxed, uses.runes = map[int]bool{}, map[string]bool{}
 	uses.wide = wide
 
 	return uses

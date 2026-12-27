@@ -1,0 +1,52 @@
+// Package unicode stands in for parts of the standard package in models: its tables
+// would take thousands of cells of memory. The translator knows the functions
+// without a body.
+package unicode
+
+func toUpper(r rune) rune
+func toLower(r rune) rune
+func toTitle(r rune) rune
+func simpleFold(r rune) rune
+func isControl(r rune) bool
+func isDigit(r rune) bool
+func isGraphic(r rune) bool
+func isLetter(r rune) bool
+func isLower(r rune) bool
+func isMark(r rune) bool
+func isNumber(r rune) bool
+func isPrint(r rune) bool
+func isPunct(r rune) bool
+func isSpace(r rune) bool
+func isSymbol(r rune) bool
+func isTitle(r rune) bool
+func isUpper(r rune) bool
+
+func ToUpper(r rune) rune    { return toUpper(r) }
+func ToLower(r rune) rune    { return toLower(r) }
+func ToTitle(r rune) rune    { return toTitle(r) }
+func SimpleFold(r rune) rune { return simpleFold(r) }
+func IsControl(r rune) bool  { return isControl(r) }
+func IsDigit(r rune) bool    { return isDigit(r) }
+func IsGraphic(r rune) bool  { return isGraphic(r) }
+func IsLetter(r rune) bool   { return isLetter(r) }
+func IsLower(r rune) bool    { return isLower(r) }
+func IsMark(r rune) bool     { return isMark(r) }
+func IsNumber(r rune) bool   { return isNumber(r) }
+func IsPrint(r rune) bool    { return isPrint(r) }
+func IsPunct(r rune) bool    { return isPunct(r) }
+func IsSpace(r rune) bool    { return isSpace(r) }
+func IsSymbol(r rune) bool   { return isSymbol(r) }
+func IsTitle(r rune) bool    { return isTitle(r) }
+func IsUpper(r rune) bool    { return isUpper(r) }
+
+func To(_case int, r rune) rune {
+	switch _case {
+	case 0:
+		return toUpper(r)
+	case 1:
+		return toLower(r)
+	case 2:
+		return toTitle(r)
+	}
+	return 0xFFFD
+}

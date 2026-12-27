@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/runtime/*.go.txt
+//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -163,6 +163,12 @@ func shimText(function string) string {
 		{"atomicCompareAndSwap", "CompareAndSwap of a sync.Map"},
 		{"atomicCompareAndDelete", "CompareAndDelete of a sync.Map"},
 		{"atomicClear", "Clear of a sync.Map"},
+		{"atomicAppend", "write to a strings.Builder"},
+		{"atomicAppendBytes", "write to a strings.Builder"},
+		{"atomicGrow", "Grow of a strings.Builder"},
+		{"atomicReset", "Reset of a strings.Builder"},
+		{"atomicText", "read a strings.Builder"},
+		{"atomicJoin", "read what strings.Join joins"},
 		{"atomicReadClock", "read the clock"},
 		{"atomicReadClockForStart", "read the clock"},
 	} {
@@ -212,5 +218,9 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
-	return []string{pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug", "bytes"}
+	return append(shimmedInPart(), pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug", "bytes")
 }
+
+// shimmedInPart returns those of which only some functions are replaced. The others
+// are translated from their source.
+func shimmedInPart() []string { return []string{pathStrings, "unicode", "unicode/utf8"} }

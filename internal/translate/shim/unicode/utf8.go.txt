@@ -1,0 +1,65 @@
+// Package utf8 stands in for parts of the standard package in models. The others are
+// translated from their source.
+package utf8
+
+const (
+	runeError = 0xFFFD
+	utfMax    = 4
+)
+
+// runeAt returns the rune at s[i:] and its length in bytes. The translator knows it.
+func runeAt(s string, i int) (rune, int)
+
+func DecodeRuneInString(s string) (rune, int) {
+	if s == "" {
+		return runeError, 0
+	}
+	return runeAt(s, 0)
+}
+
+func DecodeLastRuneInString(s string) (rune, int) {
+	if s == "" {
+		return runeError, 0
+	}
+	for n := 1; n <= utfMax && n <= len(s); n++ {
+		if r, size := runeAt(s, len(s)-n); size == n && (r != runeError || n > 1) {
+			return r, n
+		}
+	}
+	return runeError, 1
+}
+
+func RuneCountInString(s string) int {
+	n := 0
+	for range s {
+		n++
+	}
+	return n
+}
+
+func ValidString(s string) bool {
+	for i, r := range s {
+		if _, size := runeAt(s, i); r == runeError && size == 1 {
+			return false
+		}
+	}
+	return true
+}
+
+func FullRuneInString(s string) bool {
+	if s == "" {
+		return false
+	}
+	r, size := runeAt(s, 0)
+	if r != runeError || size > 1 {
+		return true
+	}
+	for _, rest := range []string{"\x80", "\x90", "\xa0"} { // what can follow the first byte
+		for n := 1; n < utfMax; n++ {
+			if r, size := runeAt(s+rest+"\x80\x80", 0); r != runeError && size > len(s) {
+				return false
+			}
+		}
+	}
+	return true
+}

@@ -97,7 +97,8 @@ func (c *compiler) zeroMemory() string {
 // and the marks below.
 type relevance struct {
 	parent map[any]any
-	used   []*ssa.Global
+	rank   map[any]int  // of the roots, at least the length of the longest path to them
+	used   map[any]bool // the roots of the groups of the variables in use
 }
 
 // code marks the body of a function, as opposed to a reference to it: having a
@@ -108,7 +109,7 @@ type code struct{ fn *ssa.Function }
 type outside struct{}
 
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
-	rel := &relevance{parent: map[any]any{}, used: slices.Clone(c.uses.globals)}
+	rel := &relevance{parent: map[any]any{}, rank: map[any]int{}, used: map[any]bool{}}
 	trace := &tracer{
 		c: c, rel: rel, inits: inits, visited: map[*ssa.Function]bool{},
 		calls: nil, external: nil, references: nil,
@@ -121,6 +122,10 @@ func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 	for trace.connectReferences() { // which can find new ones
 	}
 
+	for _, global := range c.uses.globals {
+		rel.used[rel.find(global)] = true
+	}
+
 	return rel
 }
 
@@ -131,6 +136,10 @@ func (rel *relevance) find(node any) any {
 			return node
 		}
 
+		if next, ok := rel.parent[parent]; ok {
+			rel.parent[node] = next // halves the path for the next time
+		}
+
 		node = parent
 	}
 }
@@ -138,19 +147,25 @@ func (rel *relevance) find(node any) any {
 // join puts two nodes in one group and reports whether they were in two.
 func (rel *relevance) join(one, other any) bool {
 	one, other = rel.find(one), rel.find(other)
-	if one != other {
-		rel.parent[one] = other
+	if one == other {
+		return false
 	}
 
-	return one != other
+	if rel.rank[one] > rel.rank[other] {
+		one, other = other, one
+	}
+
+	if rel.rank[one] == rel.rank[other] {
+		rel.rank[other]++
+	}
+
+	rel.parent[one] = other
+
+	return true
 }
 
 // has reports whether node is in the group of a variable in use.
-func (rel *relevance) has(node any) bool {
-	node = rel.find(node)
-
-	return slices.ContainsFunc(rel.used, func(global *ssa.Global) bool { return rel.find(global) == node })
-}
+func (rel *relevance) has(node any) bool { return rel.used[rel.find(node)] }
 
 // tracer finds the groups.
 type tracer struct {

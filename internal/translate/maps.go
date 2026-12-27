@@ -169,6 +169,9 @@ func (c *compiler) execNext(cur *run, here spot) (string, bool) {
 	if cur.mode == stepping {
 		return c.stop(cur, shared, here), true
 	}
+
+	c.choices++
+
 	// The rest of the invariant must hold whatever comes next.
 	pick := cur.newName("pick")
 	all := fmt.Sprintf("\\A %s \\in %s :\n", pick, c.picks(cur, as[ssa.Next](here.instr)))

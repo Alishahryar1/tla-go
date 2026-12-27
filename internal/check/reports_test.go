@@ -57,6 +57,17 @@ func TestClockOnlyIfUsed(t *testing.T) {
 	}
 }
 
+// What a goroutine does with strings of its own is not worth a state for each byte.
+func TestLongStringsAddNoStates(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	short, long := checkReport(t, "short strings").States, checkReport(t, "long strings").States
+	if short != long {
+		t.Errorf("%d states with short strings and %d with long ones", short, long)
+	}
+}
+
 func TestShowsWhoReceives(t *testing.T) {
 	shard.Select(t)
 	t.Parallel()

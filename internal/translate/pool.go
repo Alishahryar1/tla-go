@@ -26,6 +26,9 @@ func isCondWaiters(typ types.Type) bool { return isSync(typ, "waiters") }
 // which the first field is its state and all others but New and L take no cells.
 func fieldsOf(typ types.Type) *types.Struct {
 	structure := structType(typ)
+	if isBuilder(typ) {
+		return builderFields(structure)
+	}
 
 	var state string
 
