@@ -514,6 +514,9 @@ func isPrinter(function *ssa.Function) bool {
 	return isShim(function) && strings.HasPrefix(function.Name(), printer)
 }
 
+// goSyntax is the verb that shows values as they look in Go code.
+const goSyntax = "#v"
+
 const mismatch = "arguments that do not match the format"
 
 func (f *formatter) addVerb(verb string) string {
@@ -545,7 +548,7 @@ func (f *formatter) addVerb(verb string) string {
 // hasText reports whether the text of verb is supported.
 func (f *formatter) hasText(verb string) bool {
 	switch verb {
-	case "v", "+v", "d", "s", "t", "T":
+	case "v", "+v", goSyntax, "d", "s", "t", "T":
 		return true
 	case "w":
 		return f.call.returns == returnsError
@@ -572,22 +575,24 @@ func (f *formatter) addArg(verb string) string {
 	switch {
 	case f.addWithoutValue(letter, typ, param):
 		return ""
-	case !f.req.knows(typ):
+	case !f.req.knows(typ) && !isTypeParam(typ): // such a value is like one in an interface
 		return dependent
 	case f.silent:
 		return f.readArg(verb, typ, param, val)
-	case holdsAny(typ) && (letter == 'v' || letter == 's'):
+	}
+
+	if function := dynamicText(verb, typ); function != "" {
 		if f.hasFormatter() {
 			return fmt.Sprintf("%%%s for a value that may format itself", verb)
 		}
 
-		f.text = append(f.text, fmt.Sprintf("format%c(%s)", unicode.ToUpper(letter), param))
+		f.text = append(f.text, function+"("+param+")")
 
 		return ""
 	}
 
 	form, ok := f.format(letter, typ, val)
-	if !ok {
+	if !ok || verb == goSyntax {
 		return fmt.Sprintf("%%%s for a value of type %s", verb, shortName(typ))
 	}
 
@@ -595,6 +600,19 @@ func (f *formatter) addArg(verb string) string {
 	f.addText(letter, form, val, "s"+param[1:])
 
 	return ""
+}
+
+// dynamicText returns the name of the function that formats a value of type typ with verb
+// by what it holds, if there is one.
+func dynamicText(verb string, typ types.Type) string {
+	switch letter := rune(verb[len(verb)-1]); {
+	case verb == goSyntax && (types.IsInterface(typ) || isPlainText(typ)):
+		return "goText"
+	case verb != goSyntax && holdsAny(typ) && (letter == 'v' || letter == 's'):
+		return fmt.Sprintf("format%c", unicode.ToUpper(letter))
+	default:
+		return ""
+	}
 }
 
 // addWithoutValue adds an argument if fmt does not look at its value.
@@ -614,6 +632,12 @@ func (f *formatter) addWithoutValue(letter rune, typ types.Type, param string) b
 // holdsAny reports whether typ is that of an interface that may hold something else than
 // an error.
 func holdsAny(typ types.Type) bool { return types.IsInterface(typ) && !isError(typ) }
+
+func isTypeParam(typ types.Type) bool {
+	_, ok := typ.(*types.TypeParam)
+
+	return ok
+}
 
 func isNil(typ types.Type) bool {
 	basic, ok := typ.(*types.Basic)

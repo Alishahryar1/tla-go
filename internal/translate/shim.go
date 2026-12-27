@@ -195,6 +195,7 @@ func shimText(function string) string {
 		{"atomicGrow", "Grow of a strings.Builder"},
 		{"atomicReset", "Reset of a strings.Builder"},
 		{"atomicText", "read a strings.Builder"},
+		{"atomicBytes", "read bytes to show them as text"},
 		{"atomicJoin", "read what strings.Join joins"},
 		{"atomicPick", pickText},
 		{"atomicPickOf", pickText},

@@ -122,7 +122,7 @@ package could not be checked.
 | Types       | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                           | Complex numbers                  |
 | Strings     | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                              |                                  |
 | Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
-| `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                               | Everything else                  |
+| `runtime`   | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`       | Everything else                  |
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |
 | `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                              | `Builder.Cap`                    |
 | `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
@@ -130,9 +130,9 @@ package could not be checked.
 | `math/rand` | Everything, as in `math/rand/v2`                                                                                          |                                  |
 | `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
 | `errors`    | Everything                                                                                                                |                                  |
-| `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`          | Everything else                  |
+| `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`   | Everything else                  |
 | `context`   | Everything                                                                                                                |                                  |
-| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times | Dates, formatting and time zones |
+| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `In`, comparing times | Dates and formatting             |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -183,6 +183,8 @@ affect the model.
 - **`recover`** works as in Go. If no deferred call can recover, a panic is reported
   where it happens, without running the deferred calls. The messages of Go's own
   panics lack details such as the index, so do not compare those.
+- **Processors:** `runtime.NumCPU` returns 2, and so does `GOMAXPROCS` until the program
+  sets it.
 - **Stack traces** have no real content: `runtime.Callers` and `debug.Stack` return
   a placeholder.
 - **`Signal`** of a `sync.Cond` wakes the goroutine that has waited longest. That is
@@ -199,8 +201,8 @@ affect the model.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only
   where `go vet` allows it: when the value is new.
 - **Formatting an interface**, such as an `any` with `%v`, works if it holds a
-  number, string or boolean, or has an `Error` or `String` method. For other values
-  the check stops with an error.
+  number, string or boolean, or has an `Error` or `String` method. With `%#v`, it must
+  hold a boolean or signed integer. For other values the check stops with an error.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
   a function of `fmt` panics, that is reported as a panic. Go puts it in the text
   instead.

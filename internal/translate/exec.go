@@ -443,8 +443,8 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 	switch name {
 	case "itoa", "utoa":
 		return c.bind(cur, inst, c.uses.text(arg(), inst.Call.Args[0].Type())), true
-	case "basicText", "stringText":
-		return c.bind(cur, inst, c.uses.textOf(arg(), name == "basicText")), true
+	case "basicText", "stringText", "plainText":
+		return c.bind(cur, inst, c.uses.textOf(arg(), name)), true
 	case "typeName":
 		return c.bind(cur, inst, c.uses.typeNameOf(arg())), true
 	default:
