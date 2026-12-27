@@ -1,0 +1,18 @@
+name: Set up TLC
+description: Installs Java and downloads TLC to .tools
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+    # TLC replaces the file of v1.8.0 with every change to its main branch, so a
+    # fixed checksum would soon fail. Log it to tell which build was used.
+    - name: Download TLC
+      shell: bash
+      run: |
+        mkdir -p .tools
+        curl -fsSL --retry 3 -o .tools/tla2tools.jar \
+          https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+        sha256sum .tools/tla2tools.jar

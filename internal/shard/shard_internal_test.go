@@ -28,23 +28,24 @@ func TestParse(t *testing.T) {
 	t.Parallel()
 
 	for _, test := range []struct {
-		part, parts         string
-		wantPart, wantParts uint32
-		ok                  bool
+		shard       string
+		part, parts uint32
+		ok          bool
 	}{
-		{"", "", 0, 1, true},
-		{"0", "4", 0, 4, true},
-		{"3", "4", 3, 4, true},
-		{"4", "4", 0, 0, false}, // would run nothing
-		{"-1", "4", 0, 0, false},
-		{"0", "0", 0, 0, false},
-		{"1", "", 0, 0, false},
-		{"", "4", 0, 0, false},
-		{"one", "4", 0, 0, false},
+		{"", 0, 1, true},
+		{"1/4", 0, 4, true},
+		{"4/4", 3, 4, true},
+		{"0/4", 0, 0, false}, // would run nothing
+		{"5/4", 0, 0, false},
+		{"-1/4", 0, 0, false},
+		{"0/0", 0, 0, false},
+		{"1", 0, 0, false},
+		{"/4", 0, 0, false},
+		{"one/4", 0, 0, false},
 	} {
-		part, parts, err := parse(test.part, test.parts)
-		if part != test.wantPart || parts != test.wantParts || (err == nil) != test.ok {
-			t.Errorf("parse(%q, %q) = %d, %d, %v", test.part, test.parts, part, parts, err)
+		part, parts, err := parse(test.shard)
+		if part != test.part || parts != test.parts || (err == nil) != test.ok {
+			t.Errorf("parse(%q) = %d, %d, %v", test.shard, part, parts, err)
 		}
 	}
 }

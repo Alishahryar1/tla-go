@@ -210,6 +210,14 @@ Install [pre-commit](https://pre-commit.com) and turn on the hooks, which run
 pre-commit install
 ```
 
+`packages` has models of open-source packages, and says how many states each one has.
+After each merge, GitHub checks that this is still so. If a change is meant to alter
+them, check them before and write down the new numbers:
+
+```shell
+cd packages && go test -parallel 4 .
+```
+
 Changes reach `main` only through pull requests, which are squashed.
 
 ## License
