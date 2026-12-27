@@ -2,6 +2,8 @@ package check_test
 
 import (
 	"fmt"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -37,6 +39,39 @@ func TestReproducible(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestVariablesInOrder checks that variables come in the order of the source, those of
+// the package itself first. Its large file takes the longest to load, and files that
+// are loaded at the same time can get their positions in any order.
+func TestVariablesInOrder(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const large = 1 << 24
+
+	prog := program{
+		name: "",
+		text: "package p\n\n/*" + strings.Repeat(" ", large) + "*/\n\nimport \"p/a\"\n\nvar first, second int\n\n" +
+			"//tla:model\nfunc model() { a.Fourth++; a.Third++; second++; first++ }\n",
+		others: map[string]string{
+			"a/a.go": "package a\n\nvar Third int\n",
+			"a/b.go": "package a\n\nvar Fourth int\n",
+		},
+	}
+
+	addresses := regexp.MustCompile(`(?m)^g\d+_(\w+) == \d+$`)
+	defined := addresses.FindAllStringSubmatch(translated(t, prog.write(t)), -1)
+
+	names := make([]string, len(defined))
+	for i, match := range defined {
+		names[i] = match[1]
+	}
+
+	want := []string{"first", "second", "Third", "Fourth"}
+	if !slices.Equal(names, want) {
+		t.Errorf("the variables are %q, want %q", names, want)
 	}
 }
 

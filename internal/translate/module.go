@@ -143,7 +143,7 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 
 	names := mod.addInvariants(p.Invariants)
 
-	slices.SortFunc(uses.globals, func(a, b *ssa.Global) int { return cmp.Compare(a.Pos(), b.Pos()) })
+	slices.SortFunc(uses.globals, p.compareGlobals)
 
 	points := make(map[string]Point, len(comp.points))
 	for _, point := range comp.points {
@@ -402,4 +402,27 @@ type attempt struct {
 	spec *Spec
 	more []string // the other packages that the model needs, if there is no spec
 	err  error
+}
+
+// compareGlobals orders variables as in the source, those of the package itself first.
+// It cannot compare their token.Pos, which depends on the file that was read first.
+func (p *Package) compareGlobals(left, right *ssa.Global) int {
+	if left.Pkg != right.Pkg {
+		if left.Pkg == p.ssa {
+			return -1
+		}
+
+		if right.Pkg == p.ssa {
+			return 1
+		}
+	}
+
+	from, other := p.fset.Position(left.Pos()), p.fset.Position(right.Pos())
+
+	return cmp.Or(
+		strings.Compare(left.Pkg.Pkg.Path(), right.Pkg.Pkg.Path()),
+		strings.Compare(from.Filename, other.Filename),
+		cmp.Compare(from.Offset, other.Offset),
+		strings.Compare(left.Name(), right.Name()),
+	)
 }
