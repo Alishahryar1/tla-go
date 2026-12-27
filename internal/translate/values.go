@@ -250,13 +250,9 @@ func (c *compiler) operate(oper token.Token, typ, result types.Type, pos token.P
 // operateOn does the same for types whose values are not integers in TLA+, and for
 // the bit operators.
 func (c *compiler) operateOn(oper token.Token, typ types.Type, left, right string) (string, bool) {
-	if isNumber(typ) {
-		if text, ok := c.bitOp(oper, typ, left, right); ok {
-			return text, true
-		}
-	}
-
 	switch {
+	case isNumber(typ) && isBitOp(oper):
+		return c.bitOp(oper, typ, left, right), true
 	case isDuration(typ):
 		return durationOp(oper, left, right)
 	case isString(typ) && oper == token.ADD:
