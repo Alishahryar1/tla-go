@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt
+//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/math/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -215,6 +215,21 @@ func (p *Package) function(function *ssa.Function) *ssa.Function {
 		}
 	}
 
+	return withoutAssembly(function)
+}
+
+// withoutAssembly returns the function of package math in Go that does the same as
+// function, if that is written in assembly.
+func withoutAssembly(function *ssa.Function) *ssa.Function {
+	name, ok := strings.CutPrefix(function.Name(), "arch")
+	if !ok || name == "" || function.Pkg.Pkg.Path() != pathMath {
+		return function
+	}
+
+	if inGo := function.Pkg.Func(strings.ToLower(name[:1]) + name[1:]); inGo != nil {
+		return inGo
+	}
+
 	return function
 }
 
@@ -257,4 +272,6 @@ func shimmed() []string {
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string { return []string{pathStrings, pathBytes, "unicode", "unicode/utf8"} }
+func shimmedInPart() []string {
+	return []string{pathStrings, pathBytes, pathMath, pathBits, "unicode", "unicode/utf8"}
+}

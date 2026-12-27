@@ -1,5 +1,5 @@
 Every function needs integers that TLC does not have.
-Functions: signed unsigned narrower conversions texts indexes outOfBounds atomics waits durations
+Functions: signed unsigned narrower conversions texts indexes outOfBounds atomics waits durations shiftsByMuch
 -- programs --
 var edges64 = [...]int64{0, 1, -1, 7, -10000, 1<<31 - 1, 1 << 31, -1 << 31, 1e9 + 7, -123456789012345, 1<<62 + 12345, 1<<63 - 1, -1 << 63}
 var edges32 = [...]int32{0, 1, -1, 9999, 46341, -46341, 1<<31 - 1, -1 << 31, 1<<31 - 2}
@@ -102,6 +102,14 @@ func waits() int {
 	wg.Wait()
 	select { case <-time.After(time.Second): n++ }
 	return n
+}
+func shiftsByMuch() int {
+	h := uint64(17)
+	for _, n := range []uint64{3, 63, 64, 1 << 31, 1 << 32, 1<<63 - 1, 1 << 63, ^uint64(0), ^uint64(60)} {
+		x, y, z := uint64(1<<63+12345), int64(-1<<62+77), int32(-9)
+		h = h*31 + x<<n + x>>n<<1 + uint64(y>>n) + uint64(z>>n)*7 + uint64(uint32(z)<<n)*5
+	}
+	return int(h)
 }
 func durations() int {
 	d := 1500*time.Millisecond + 7

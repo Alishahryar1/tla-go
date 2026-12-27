@@ -63,6 +63,8 @@ Narrow(x) ==
   IF IsSmall(x) THEN x[1] + 8192 * x[2] + 67108864 * x[3]
   ELSE IF x[5] = 4095 /\ x[4] = 8191 /\ x[3] >= 8160 THEN 67108864 * (x[3] - 8192) + 8192 * x[2] + x[1]
   ELSE IF IsNegative(x) THEN -2147483647 ELSE 2147483647
+\* The same for an unsigned x.
+NarrowUnsigned(x) == IF IsNegative(x) THEN 2147483647 ELSE Narrow(x)
 Low(x) == x[1] + 8192 * (x[2] % 8)
 \* The digits of a number, given ones that may be negative or too large.
 Carry(a, b, c, d, e) ==
@@ -159,6 +161,8 @@ func (c *compiler) toInt(expr string, typ types.Type) string {
 		return "Narrow(WideNanoseconds(" + expr + "))"
 	case isDuration(typ):
 		return "Nanoseconds(" + expr + ")"
+	case c.wide(typ) && isUnsigned(typ):
+		return "NarrowUnsigned(" + expr + ")"
 	case c.wide(typ):
 		return "Narrow(" + expr + ")"
 	default:

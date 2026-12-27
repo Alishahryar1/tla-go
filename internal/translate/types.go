@@ -35,6 +35,8 @@ const (
 	pathSync    = "sync"
 	pathStrings = "strings"
 	pathBytes   = "bytes"
+	pathMath    = "math"
+	pathBits    = "math/bits"
 	pathTime    = "time"
 )
 

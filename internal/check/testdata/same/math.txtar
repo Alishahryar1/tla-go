@@ -1,0 +1,95 @@
+Functions of packages math and math/bits. Exp and what uses it can differ in the last
+bits from what the processor of the test gives.
+Functions: signs whole rounding roots parts bitsOf bitsOf32 bitsOfNaN extremes special logs powers powersOfEnds remainders near trigonometry counting shifting wideProducts
+-- programs --
+var zero, one, two, half = 0.0, 1.0, 2.0, 0.5
+var huge, tiny = math.MaxFloat64, math.SmallestNonzeroFloat64
+
+func same(checks ...bool) int { n := 0; for i, ok := range checks { if ok { n |= 1 << i } }; return n }
+func negativeZero(x float64) bool { return x == 0 && math.Signbit(x) }
+func signs() int {
+	return same(math.Abs(-two) == 2, !math.Signbit(math.Abs(math.Copysign(zero, -1))), math.Copysign(3, -one) == -3, math.Copysign(-3, one) == 3,
+		negativeZero(math.Copysign(0, -one)), !math.Signbit(zero), math.IsInf(math.Inf(1), 1), math.IsInf(math.Inf(-1), -1), !math.IsInf(huge, 0),
+		math.IsNaN(math.NaN()), !math.IsNaN(one), math.Abs(math.Inf(-1)) == math.Inf(1), math.IsNaN(math.Abs(math.NaN())))
+}
+func whole() int {
+	x := 2.7 * one
+	return same(math.Floor(x) == 2, math.Floor(-x) == -3, math.Ceil(x) == 3, math.Ceil(-x) == -2, math.Trunc(-x) == -2, math.Floor(two) == 2, math.Floor(-two) == -2,
+		negativeZero(math.Ceil(-half)), math.Floor(huge) == huge, math.Floor(1e15+half) == 1e15, math.Ceil(tiny) == 1, math.Floor(-tiny) == -1, math.IsInf(math.Floor(math.Inf(1)), 1))
+}
+func rounding() int {
+	return same(math.Round(half) == 1, math.Round(-half) == -1, math.Round(2.5*one) == 3, math.RoundToEven(2.5*one) == 2, math.RoundToEven(3.5*one) == 4,
+		math.Round(0.49999999999999994*one) == 0, math.RoundToEven(half) == 0, math.RoundToEven(1.5*one) == 2, negativeZero(math.Round(-0.2*one)), math.Round(4503599627370497.5*one) == 4503599627370498,
+		math.IsNaN(math.Round(math.NaN())), math.IsInf(math.RoundToEven(math.Inf(-1)), -1))
+}
+func roots() int {
+	return same(math.Sqrt(two) == 1.4142135623730951, math.Sqrt(16*one) == 4, math.Sqrt(0.01*one) == 0.1, math.IsNaN(math.Sqrt(-one)), math.Sqrt(tiny) == 2.2227587494850775e-162,
+		math.Sqrt(huge) == 1.3407807929942596e154, math.Hypot(3*one, 4) == 5, math.Hypot(huge, one) == huge, math.Cbrt(27*one) == 3, negativeZero(math.Sqrt(math.Copysign(0, -one))))
+}
+func parts() int {
+	f, e := math.Frexp(12 * one)
+	g, d := math.Frexp(-tiny)
+	n, r := math.Modf(-3.25 * one)
+	return same(f == 0.75, e == 4, g == -0.5, d == -1073, n == -3, r == -0.25, math.Ldexp(f, e) == 12, math.Ldexp(one, -1074) == tiny, math.Ldexp(one, -1075) == 0,
+		math.IsInf(math.Ldexp(one, 1<<20), 1), math.Mod(7.5*one, 2) == 1.5, math.Mod(-7*one, 3) == -1, math.Remainder(5*one, 3) == -1, math.Logb(8*one) == 3, math.Ilogb(0.3*one) == -2)
+}
+func bitsOf() int {
+	return same(math.Float64bits(one) == 0x3ff0000000000000, math.Float64bits(-two) == 0xc000000000000000, math.Float64frombits(0x3ff8000000000000) == 1.5, math.Float64bits(0.1*one) == 0x3fb999999999999a,
+		math.Float64frombits(math.Float64bits(huge)) == huge, math.IsInf(math.Float64frombits(0x7ff<<52), 1), math.Nextafter(one, 2) == 1.0000000000000002, math.Nextafter(zero, 1) == tiny)
+}
+func bitsOf32() int {
+	f, small := float32(0.1), float32(1e-45)
+	return same(math.Float32bits(f) == 0x3dcccccd, math.Float32bits(small) == 1, math.Float32bits(-f) == 0xbdcccccd, math.Float32bits(1e-40+small) == math.Float32bits(1e-40+small),
+		math.Float32frombits(0x3dcccccd) == f, math.Float32frombits(1) == small, math.Float32frombits(0x807fffff) == -1.1754942e-38, math.IsInf(float64(math.Float32frombits(0x7f800000)), 1),
+		math.Float32bits(math.Float32frombits(0x00012345)) == 0x00012345, math.Float32bits(float32(math.Inf(-1))) == 0xff800000)
+}
+func bitsOfNaN() int {
+	nan := math.NaN()
+	other := math.Float64frombits(0xfff8000000000005)
+	return same(math.Float64bits(nan) == 0x7ff8000000000001, math.IsNaN(other), math.Float64bits(other) == 0xfff8000000000005, math.Float32bits(float32(nan)) == 0x7fc00000,
+		math.Float64bits(math.Abs(other)) == 0x7ff8000000000005, math.Signbit(other), !math.Signbit(nan), math.Float64bits(-nan) == 0xfff8000000000001,
+		math.Float64bits(math.Copysign(nan, -one)) == 0xfff8000000000001, math.IsNaN(float64(math.Float32frombits(0x7fc00001))),
+		math.IsNaN(other+1), math.Float32bits(math.Float32frombits(0x7fc00001)) == 0x7fc00001)
+}
+func extremes() int {
+	nan := math.NaN()
+	return same(math.Max(one, two) == 2, math.Min(one, two) == 1, math.IsNaN(math.Max(one, nan)), math.IsInf(math.Max(math.Inf(1), nan), 1), math.IsInf(math.Min(nan, math.Inf(-1)), -1),
+		negativeZero(math.Min(zero, math.Copysign(0, -one))), !math.Signbit(math.Max(math.Copysign(0, -one), zero)), math.Dim(two, one) == 1, math.Dim(one, two) == 0)
+}
+func special() int { return same(math.FMA(two, 3, 4) == 10, math.FMA(0.1*one, 10, -1) == 5.551115123125783e-17, math.FMA(1e200*one, 1e-300, 1) == 1, math.FMA(1e10*one, 1e10, -1e20) == 0, math.FMA(huge, 2, -huge) == huge, math.Pow10(3) == 1000, math.MaxInt64 > two*1e18) }
+func logs() int {
+	return same(math.Log(one) == 0, math.Log(two) == 0.6931471805599453, math.Log(10*one) == 2.302585092994046, math.IsInf(math.Log(zero), -1), math.Log2(8*one) == 3, math.Log10(100*one) == 2, math.Log1p(1e-10*one) == 9.9999999995e-11)
+}
+func powers() int {
+	return same(math.Pow(two, 10) == 1024, math.Pow(two, -2) == 0.25, math.Pow(-two, 3) == -8, math.Pow(3*one, 0) == 1, math.IsNaN(math.Pow(-one, half)), math.Pow(1.5*one, 2) == 2.25, math.Pow(4*one, half) == 2)
+}
+func powersOfEnds() int {
+	inf, least := math.Inf(1), math.Copysign(0, -one)
+	return same(math.Pow(zero, -1) == inf, math.Pow(least, -3) == -inf, math.Pow(least, -2) == inf, negativeZero(math.Pow(least, 3)), !math.Signbit(math.Pow(least, 2)), math.Pow(zero, inf) == 0,
+		math.Pow(-inf, 3) == -inf, math.Pow(-inf, 2) == inf, negativeZero(math.Pow(-inf, -3)), !math.Signbit(math.Pow(-inf, -2)), math.Pow(-inf, half) == inf, math.Pow(inf, -1) == 0,
+		math.Pow(-one, inf) == 1, math.Pow(half, inf) == 0, math.Pow(half, -inf) == inf, math.Pow(two, -inf) == 0, math.Pow(-one, 1e300) == 1, math.Pow(-two, 1e300) == inf, math.Pow(half, 1e300) == 0,
+		math.Pow(two, 2000) == inf, math.Pow(two, -2000) == 0, math.Pow(math.NaN(), 0) == 1, math.IsNaN(math.Pow(math.NaN(), 1)), math.IsNaN(math.Pow(two, math.NaN())), math.Pow(1.1*one, 100) == 13780.612339822364,
+		math.Pow(huge, 1e10) == inf, math.Pow(-1.5*one, -3) == -0.2962962962962963)
+}
+func remainders() int {
+	return same(math.Mod(huge, 1000) == 368, math.Mod(huge, tiny) == 0, math.Mod(1e300*one, 3e-300) < 3e-300, negativeZero(math.Mod(-6*one, 3)), math.Mod(5*one, math.Inf(-1)) == 5,
+		math.IsNaN(math.Mod(math.Inf(1), 2)), math.IsNaN(math.Mod(one, zero)), negativeZero(math.Mod(math.Copysign(0, -one), 5)), math.Mod(5.5*one, -2) == 1.5, math.Mod(tiny*7, tiny*4) == tiny*3)
+}
+func near() int {
+	close := func(a, b float64) bool { return math.Abs(a-b) < 1e-13*math.Abs(b) }
+	return same(close(math.Exp(one), math.E), close(math.Exp(-3.5*one), 0.0301973834223185), math.Exp(zero) == 1, math.IsInf(math.Exp(1000*one), 1), close(math.Exp2(half), math.Sqrt2), close(math.Pow(2.5*one, 1.3), 3.2908965343808667))
+}
+func trigonometry() int { return same(math.Sin(zero) == 0, math.Cos(zero) == 1, math.Sin(one) == 0.8414709848078965, math.Cos(one) == 0.5403023058681398, math.Atan(one) == math.Pi/4, math.Tanh(zero) == 0) }
+func counting() int {
+	var x uint64 = 0xf0f0000000000100
+	return bits.TrailingZeros64(x)*100000 + bits.OnesCount64(x)*1000 + bits.Len64(x>>8)*10 + bits.LeadingZeros32(1<<30) + bits.Len(0) + bits.TrailingZeros(8) + bits.Len8(255)
+}
+func shifting() int {
+	return same(bits.RotateLeft64(1<<63|1, 1) == 3, bits.RotateLeft32(0x80000001, 4) == 0x18, bits.Reverse8(1) == 128, bits.ReverseBytes32(0x01020304) == 0x04030201, bits.Reverse64(1) == 1<<63, bits.RotateLeft8(0x81, -1) == 0xc0)
+}
+func wideProducts() int {
+	high, low := bits.Mul64(1<<63+5, 6)
+	sum, carry := bits.Add64(1<<63, 1<<63, 1)
+	quo, rem := bits.Div64(1, 0, 3)
+	return same(high == 3, low == 30, sum == 1, carry == 1, quo == 0x5555555555555555, rem == 1)
+}

@@ -436,6 +436,10 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 		return text, true
 	}
 
+	if text, ok := c.callMath(cur, inst, name); ok {
+		return text, true
+	}
+
 	switch name {
 	case "itoa", "utoa":
 		return c.bind(cur, inst, c.uses.text(arg(), inst.Call.Args[0].Type())), true

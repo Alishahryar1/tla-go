@@ -126,6 +126,7 @@ package could not be checked.
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |
 | `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                              | `Builder.Cap`                    |
 | `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
+| `math`      | Everything, as in `math/bits`                                                                                             |                                  |
 | `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
 | `errors`    | Everything                                                                                                                |                                  |
 | `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`          | Everything else                  |
@@ -199,7 +200,12 @@ affect the model.
   instead.
 - **Floating-point numbers** have exactly the values that they have in Go on amd64.
   On processors where Go fuses a product and a sum, such as arm64, the last bit can
-  differ. The check stops with an error if a number does not fit the integer type that
+  differ. A few functions of `math`, such as `Exp`, are written in assembly on some
+  processors, and models use the version in Go. Their last bit can differ too, and on
+  amd64, [`Log`](https://github.com/golang/go/issues/56600) of tiny numbers and
+  [`Exp`](https://github.com/golang/go/issues/81995) of numbers over 709.4 are wrong
+  in Go, but not in models. The bits of a NaN that a calculation
+  gives can also differ. The check stops with an error if a number does not fit the integer type that
   it is converted to, since the result depends on the processor, and if NaN or -0 is
   the key of a map.
 - **Printing** to `os.Stdout` or `os.Stderr` works with every format. What is printed

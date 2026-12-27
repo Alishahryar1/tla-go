@@ -116,13 +116,13 @@ func (c *compiler) textAccesses(cur *run, here spot) []string {
 	return accesses
 }
 
-// Functions of the standard library that work on strings often have loops, and each
+// Functions of the standard library that work on strings or numbers often have loops, and each
 // iteration would be a step. But what such a function does is only its result if it
 // knows nothing that others can change. Then the call is a single expression.
 
 // runsWhole reports whether calls of function are translated in that way: it takes
-// only strings and other basic values, one of them a string, uses no variables, and
-// neither panics nor calls what is not known here.
+// only strings and other basic values, one of them a string if it is not in package math,
+// uses no variables, and neither panics nor calls what is not known here.
 func (c *compiler) runsWhole(function *ssa.Function) bool {
 	params := slices.Collect(function.Signature.Params().Variables())
 
@@ -132,7 +132,8 @@ func (c *compiler) runsWhole(function *ssa.Function) bool {
 	}
 
 	return function.Signature.Recv() == nil && function.Parent() == nil && len(function.Blocks) > 1 &&
-		slices.ContainsFunc(params, isText) && !slices.ContainsFunc(params, isOther) && c.isPure(function)
+		(slices.ContainsFunc(params, isText) || isMath(function)) &&
+		!slices.ContainsFunc(params, isOther) && c.isPure(function)
 }
 
 // wholeFunction returns the function that inst calls if it runsWhole and the call is
@@ -146,6 +147,21 @@ func (c *compiler) wholeFunction(cur *run, inst *ssa.Call) *ssa.Function {
 	return function
 }
 
+// isMath reports whether function is in package math or math/bits, or in the replacement
+// of the first. Those work only on their arguments.
+func isMath(function *ssa.Function) bool {
+	return function.Pkg != nil &&
+		slices.Contains([]string{pathMath, pathBits}, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath))
+}
+
+// hasEffectKnown reports whether function has code, or is one without side effects that
+// the translator knows.
+func hasEffectKnown(function *ssa.Function) bool {
+	_, isMath := mathFunction(function.Name())
+
+	return len(function.Blocks) > 0 || isShim(function) && (isMath || isTextFunction(function.Name()))
+}
+
 // isPure reports whether function, given basic values, does nothing that others can
 // notice and always returns.
 func (c *compiler) isPure(function *ssa.Function) bool {
@@ -155,7 +171,7 @@ func (c *compiler) isPure(function *ssa.Function) bool {
 
 	c.pure[function] = false // if it is recursive
 
-	if !isShim(function) || isAtomic(function) || len(function.Blocks) == 0 && !isTextFunction(function.Name()) {
+	if !isShim(function) && !isMath(function) || isAtomic(function) || !hasEffectKnown(function) {
 		return false
 	}
 

@@ -1,6 +1,6 @@
 What grows is kept in a package variable: Go may give a slice that never leaves its
 function more capacity.
-Functions: literals appends aliases limited reslice growth growthPtrs growthBytes growthWide growthTexts growthLarge growthHuge spare copies cleared nils structs arrays rangeCopy grids arrayResults converted variadics matrix stacks closures boxes messages empties initials made deferred
+Functions: literals appends aliases limited reslice growth growthPtrs growthBytes growthWide growthTexts growthLarge growthHuge spare copies cleared nils structs arrays rangeCopy grids arrayResults converted variadics matrix stacks closures boxes messages empties initials made deferred sorted
 -- programs --
 type cell struct { a int; s []int }
 type grid [2][3]int
@@ -96,3 +96,16 @@ func initials() int { n := digits(table)*10 + len(names); if names[2] == "c" && 
 func size(n int) int { return n }
 func made() int { s := make([]int, size(2), size(5)); t := make([]cell, size(3)); s = append(s, 4); return len(s)*1000 + cap(s)*100 + s[2]*10 + len(t) + len(t[2].s) }
 func deferred() (n int) { s := []int{1}; defer func(t []int) { n = digits(t)*10 + len(s) }(s); s = append(s, 2); return 0 }
+func sorted() int {
+	var xs, ties []int
+	for i := range 30 { xs = append(xs, i*17%31); ties = append(ties, i*7%30) }
+	slices.Sort(xs)
+	slices.SortFunc(ties, func(a, b int) int { return a%4 - b%4 })
+	h := 17
+	for i := range xs { h = (h*31 + xs[i]*5 + ties[i]) % 1000003 }
+	slices.SortStableFunc(ties, func(a, b int) int { return b%3 - a%3 })
+	for _, x := range ties { h = (h*31 + x) % 1000003 }
+	i, found := slices.BinarySearch(xs, 20)
+	if found { h += i }
+	return h
+}

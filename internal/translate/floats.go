@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"golang.org/x/tools/go/ssa"
+
 	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
@@ -108,18 +110,23 @@ FloatMul(x, y) ==
           Exponent(x) + Exponent(y))
 \* x with 53 bits, by a shift of Significand(x) to the left.
 Normal(m) == LET n == Bits(m, 5) - 53 IN [k \in 1..5 |-> Shifted(m, n, k)]
-\* The digits of the quotient of r and b after the point, where r < b and b has 53 bits, then
-\* whether there are more. A guess from the first digits is at most 2 too large.
+\* The next digit of the quotient of r and b after the point, where r < b and b has 53 bits,
+\* and the rest. A guess from the first digits is at most 2 too large.
+NextDigit(r, b) ==
+  LET guess == ((r[5] * 8192 + r[4]) * 8192 + r[3]) \div (8192 + b[4])
+      Less(q) == Carried(<<0 - q * b[1], r[1] - q * b[2], r[2] - q * b[3], r[3] - q * b[4],
+                           r[4] - q + 8192 * r[5], 0>>, 1, 0)
+      Fits(q) == Less(q)[6] = 0
+      digit == IF Fits(guess) THEN guess ELSE IF Fits(guess - 1) THEN guess - 1 ELSE guess - 2
+  IN <<digit, SubSeq(Less(digit), 1, 5)>>
+\* The digits of that quotient, then whether there are more.
 RECURSIVE Quotient(_, _, _)
 Quotient(r, b, count) ==
   IF count = 0 THEN <<IF r = WideZero THEN 0 ELSE 1>>
-  ELSE LET guess == ((r[5] * 8192 + r[4]) * 8192 + r[3]) \div (8192 + b[4])
-           Fits(q) == Carried(<<0 - q * b[1], r[1] - q * b[2], r[2] - q * b[3], r[3] - q * b[4],
-                                r[4] - q + 8192 * r[5], 0>>, 1, 0)[6] = 0
-           digit == IF Fits(guess) THEN guess ELSE IF Fits(guess - 1) THEN guess - 1 ELSE guess - 2
-           rest == Carried(<<0 - digit * b[1], r[1] - digit * b[2], r[2] - digit * b[3], r[3] - digit * b[4],
-                             r[4] - digit + 8192 * r[5]>>, 1, 0)
-       IN Quotient(rest, b, count - 1) \o <<digit>>
+  ELSE LET next == NextDigit(r, b) IN Quotient(next[2], b, count - 1) \o <<next[1]>>
+\* What is left after count digits.
+RECURSIVE Rest(_, _, _)
+Rest(r, b, count) == IF count = 0 \/ r = WideZero THEN r ELSE Rest(NextDigit(r, b)[2], b, count - 1)
 FloatQuo(x, y) ==
   LET neg == (x[5] >= 2048) # (y[5] >= 2048)
       a == Normal(Significand(x))
@@ -136,6 +143,48 @@ FloatLess(x, y) ==
   IF IsNaN(x) \/ IsNaN(y) \/ (IsZero(x) /\ IsZero(y)) THEN FALSE
   ELSE IF (x[5] >= 2048) # (y[5] >= 2048) THEN x[5] >= 2048
   ELSE IF x[5] >= 2048 THEN Below(y, x) ELSE Below(x, y)
+\* x without its fraction.
+FloatTrunc(x) ==
+  LET n == -Exponent(x)
+      Whole(k) == IF n - 13 * (k - 1) <= 0 THEN x[k]
+                  ELSE IF n - 13 * (k - 1) >= 13 THEN 0 ELSE x[k] - (x[k] % 2^(n - 13 * (k - 1)))
+  IN IF ~IsFinite(x) \/ n <= 0 THEN x ELSE IF n > 52 THEN FloatZero(x[5] >= 2048)
+     ELSE <<Whole(1), Whole(2), Whole(3), Whole(4), x[5]>>
+\* The exact remainder, with the sign of x. It is (x * 2^n) % b, for the significand x.
+FloatMod(x, y) ==
+  LET zeros == 53 - Bits(Significand(y), 5)
+      b == Normal(Significand(y))
+      n == Exponent(x) - Exponent(y) + zeros
+      Doubled(r, k) == WideRem([j \in 1..5 |-> Shifted(r, -k, j)], b, FALSE)
+      most == Rest(WideRem(Significand(x), b, FALSE), b, n \div 13)
+      half == (n % 13) \div 2
+  IN IF ~IsFinite(x) \/ IsNaN(y) \/ IsZero(y) THEN FloatNaN
+     ELSE IF FloatLess(FloatAbs(x), FloatAbs(y)) THEN x
+     ELSE Float(x[5] >= 2048, Doubled(Doubled(most, half), (n % 13) - half), Exponent(y) - zeros)
+\* A finite x that is not zero is FloatFraction(x) * 2^FloatPower(x), where the fraction is at
+\* least 1/2 and less than 1.
+FloatPower(x) == Bits(Significand(x), 5) + Exponent(x)
+FloatFraction(x) == Float(x[5] >= 2048, Significand(x), -Bits(Significand(x), 5))
+\* The nearest float64 to x * 2^n.
+FloatScale(x, n) == IF IsFinite(x) THEN Float(x[5] >= 2048, Significand(x), Exponent(x) + n) ELSE x
+\* The digits of the square root of x * 2^n, rounded down, after whether there are more. The
+\* bits of the root follow one by one: root has those so far, and twice is 2 * root.
+RECURSIVE Root(_, _, _, _)
+Root(x, twice, n, root) ==
+  IF n < 0 THEN <<IF x = WideZero THEN 0 ELSE 1>> \o root
+  ELSE LET bit == [k \in 1..5 |-> IF k = (n \div 13) + 1 THEN 2^(n % 13) ELSE 0]
+           next == WideAdd(twice, bit)
+           less == Below(x, next)
+           rest == IF less THEN x ELSE WideSub(x, next)
+       IN Root(WideAdd(rest, rest), IF less THEN twice ELSE WideAdd(next, bit), n - 1,
+               IF less THEN root ELSE WideAdd(root, bit))
+FloatSqrt(x) ==
+  LET m == Normal(Significand(x))
+      twice == WideAdd(m, m)
+      e == Exponent(x) + Bits(Significand(x), 5) - 53
+  IN IF IsNaN(x) \/ IsZero(x) THEN x ELSE IF x[5] >= 2048 THEN FloatNaN ELSE IF ~IsFinite(x) THEN x
+     ELSE Float(FALSE, Root(IF e % 2 = 0 THEN twice ELSE WideAdd(twice, twice), WideZero, 53, WideZero),
+                (e \div 2) - 40)
 \* Go's min and max.
 FloatMin(x, y) ==
   IF IsNaN(x) \/ IsNaN(y) THEN FloatNaN ELSE IF IsZero(x) /\ IsZero(y) THEN IF x[5] >= 2048 THEN x ELSE y
@@ -371,4 +420,53 @@ func formatFloat(cell tlc.Value, typ types.Type) string {
 	}
 
 	return strconv.FormatFloat(math.Float64frombits(bits), 'g', -1, size)
+}
+
+// mathFunction returns how to write a call of a function that the replacement of package
+// math leaves to the translator.
+func mathFunction(name string) (string, bool) {
+	for _, known := range [...]struct{ name, format string }{
+		{"toBits", "%s"},
+		{"fromBits", "%s"},
+		{"isNegative", "%s[5] >= 2048"},
+		{"inner_sqrt", "FloatSqrt(%s)"},
+		{"inner_trunc", "FloatTrunc(%s)"},
+		{"inner_mod", "FloatMod(%s, %s)"},
+		{"fraction", "FloatFraction(%s)"},
+		{"power", "FloatPower(%s)"},
+		{"scale", "FloatScale(%s, %s)"},
+	} {
+		if known.name == name {
+			return known.format, true
+		}
+	}
+
+	return "", false
+}
+
+// callMath translates the call of such a function.
+func (c *compiler) callMath(cur *run, call *ssa.Call, name string) (string, bool) {
+	format, ok := mathFunction(name)
+	if !ok {
+		return "", false
+	}
+
+	if format == "%s" && !c.uses.wide { // the bits are a wide integer
+		panic(errTooLarge)
+	}
+
+	args := make([]any, len(call.Call.Args))
+	for index, arg := range call.Call.Args {
+		args[index] = c.operand(cur, arg, c.pos(call))
+		if isInt(arg.Type()) && index > 0 {
+			args[index] = c.count(cur, arg, c.pos(call))
+		}
+	}
+
+	text := c.uses.float(format, args...)
+	if name == "power" {
+		text = c.fromInt(text)
+	}
+
+	return c.bind(cur, call, text), true
 }
