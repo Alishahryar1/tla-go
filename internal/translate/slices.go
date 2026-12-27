@@ -192,7 +192,8 @@ func (c *compiler) makeSlice(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeSlice
 	text := c.bind(r, r.top(), in, fmt.Sprintf("<<Len(%s) + 1, %s, %s>>", r.mem, n, capacity))
 	r.fresh[r.top().env[in]] = true
 	elemType := in.Type().Underlying().(*types.Slice).Elem()
-	return check + text + r.setMem(fmt.Sprintf("%s \\o Zeros(%s, %s)", r.mem, capacity, tuple(zeros(elemType))))
+	text += r.setMem(fmt.Sprintf("%s \\o Zeros(%s, %s)", r.mem, capacity, tuple(zeros(elemType))))
+	return check + text + c.track(r, r.top().env[in]+"[1]", elemType, capacity)
 }
 
 func (c *compiler) sliceToArray(r *run, b *ssa.BasicBlock, i int, in *ssa.SliceToArrayPointer) string {
@@ -284,7 +285,13 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 		var grown string
 		text, grown = r.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", r.mem, s, n, cells, zero,
 			bytes, strings.ToUpper(fmt.Sprint(hasPointers(elemType)))))
-		return text + c.bind(r, r.top(), in, grown+".val") + r.setMem(grown+".mem"), accesses
+		text += c.bind(r, r.top(), in, grown+".val")
+		mem := grown + ".mem"
+		if kinds := c.uses.clock.cellKinds(elemType); c.uses.clock.ages() && anyKind(kinds) {
+			mem = fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s.mem ELSE Track(%s.mem, %s.val[1], %s, %s.val[3])",
+				s, n, s, grown, grown, grown, layout(kinds), grown)
+		}
+		return text + r.setMem(mem), accesses
 	case Copy:
 		from := c.operand(r, args[1], pos)
 		n := fmt.Sprintf("Min(%s[2], %s[2])", s, from)

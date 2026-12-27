@@ -183,7 +183,7 @@ func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
 	case "keepsValues":
 		return set(map[bool]string{true: "TRUE", false: "FALSE"}[c.pkg.oldTimers]), true
 	case "fill":
-		if !c.uses.clock.used {
+		if !c.uses.clock.used || !c.uses.clock.ticks { // do not keep what nobody looks at
 			return buffer(zeroTime), true
 		}
 		text := buffer(fmt.Sprintf("<<TRUE, %s[Clock].now>>", r.mem))

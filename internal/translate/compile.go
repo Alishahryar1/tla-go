@@ -151,6 +151,8 @@ type point struct {
 	pointKey
 	pc string
 	Point
+	recorded bool // whether a frame can stop here
+	defers   bool // whether that frame has deferred calls
 }
 
 type step struct {
@@ -188,6 +190,7 @@ type compiler struct {
 	inits     map[*ssa.Function]*relevance // of the package initializers
 	names     map[ssa.Value]string         // TLA+ names of globals and local values
 	sites     map[*ssa.Defer]int
+	callKinds []int // of the pending calls, by the number of their defer statement
 	receivers []receiver
 	live      map[*ssa.Function]liveness
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
@@ -353,6 +356,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	arg := func(v ssa.Value) string { return c.operand(r, v, pos) }
 	set := func(v ssa.Value, expr string) (string, bool) { return c.bind(r, r.top(), v, expr), false }
 
+	c.checkMixing(instr)
 	if op, args := sharedOp(instr); op != None {
 		return c.execShared(r, b, i, op, args)
 	}
@@ -414,13 +418,18 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.Alloc:
 		text, _ := set(in, fmt.Sprintf("Len(%s) + 1", r.mem))
 		r.fresh[r.top().env[in]] = true
-		return text + r.setMem(r.mem+" \\o "+zeroCells(elem(in.Type()))), false
+		return text + r.setMem(r.mem+" \\o "+zeroCells(elem(in.Type()))) + c.track(r, r.top().env[in], elem(in.Type()), "1"), false
 	case *ssa.MakeChan:
 		return c.makeChan(r, b, i, in), false
 	case *ssa.MakeMap: // whatever the size it is given, even if negative
 		text, _ := set(in, fmt.Sprintf("Len(%s) + 1", r.mem))
 		r.fresh[r.top().env[in]] = true
-		return text + r.setMem(fmt.Sprintf("Append(%s, NewMap)", r.mem)), false
+		m, u := in.Type().Underlying().(*types.Map), &c.uses.clock
+		text += r.setMem(fmt.Sprintf("Append(%s, NewMap)", r.mem))
+		if key, val := u.valueKind(m.Key()), u.valueKind(m.Elem()); anyKind([]int{key, val}) {
+			text += c.trackKinds(r, r.top().env[in], []int{u.kind("map", key, val)}, "1")
+		}
+		return text, false
 	case *ssa.Range:
 		return c.startLoop(r, in), false
 	case *ssa.FieldAddr:
@@ -866,6 +875,7 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	if c.mayRecover(in) || !c.exits && c.mayExit(&in.Call, map[*ssa.Function]bool{}) {
 		c.uses.recovers = true // from the next translation on
 	}
+	kinds := []int{0}
 	call := []string{fmt.Sprint(c.sites[in])}
 	if op, args := sharedCall(&in.Call); op == SpawnDone {
 		c.unsupported(c.pos(in), "deferring WaitGroup.Go")
@@ -874,6 +884,7 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 	} else if op != None {
 		for _, a := range args {
 			call = append(call, c.operand(r, a, c.pos(in)))
+			kinds = append(kinds, c.localKind(a))
 		}
 	} else {
 		callee, args := c.evaluate(r, in)
@@ -882,9 +893,17 @@ func (c *compiler) pushDefer(r *run, b *ssa.BasicBlock, i int, in *ssa.Defer) (s
 		}
 		if hasCallee(&in.Call) {
 			call = append(call, callee)
+			kinds = append(kinds, c.localKind(in.Call.Value))
 		}
 		call = append(call, args...)
+		for _, a := range in.Call.Args {
+			kinds = append(kinds, c.localKind(a))
+		}
 	}
+	for len(c.callKinds) < c.sites[in] {
+		c.callKinds = append(c.callKinds, 0)
+	}
+	c.callKinds[c.sites[in]-1] = c.uses.clock.all(kinds)
 	text, name := r.let("defers", fmt.Sprintf("Append(%s, %s)", r.top().defers, tuple(call)))
 	r.top().defers = name
 	return check + text, false
@@ -984,6 +1003,7 @@ func (c *compiler) waiting(frames []*frame) []string {
 // record returns the TLA+ value of f stopped at p, with the result it has if p
 // is a resume point.
 func (c *compiler) record(p *point, f *frame, ret string) string {
+	p.recorded, p.defers = true, p.defers || f.defers != ""
 	fields := []string{fmt.Sprintf("pc |-> %q", p.pc)}
 	for _, v := range c.liveAt(p) {
 		expr, ok := f.env[v]

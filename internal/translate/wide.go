@@ -153,11 +153,16 @@ func (c *compiler) toInt(x string, t types.Type) string {
 
 // text returns the text of x, an integer of type t.
 func (u *usage) text(x string, t types.Type) string {
+	if len(u.clock.units) > 0 && isInt(t) && isWide(t) { // the text can have a time in it
+		u.clock.mixed = true
+	}
 	if u.wide && isWide(t) {
 		return fmt.Sprintf("WideText(%s, %s)", x, signed(t))
 	}
 	return "ToString(" + x + ")"
 }
+
+func wideInt(n int64) string { return wideLiteral(constant.MakeInt64(n)) }
 
 // wideLiteral returns k as a wide integer.
 func wideLiteral(k constant.Value) string {

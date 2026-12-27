@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/types"
 	"slices"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -272,5 +273,26 @@ func (c *compiler) addresses() string {
 		out += fmt.Sprintf("%s == %d\n", c.name(g), addr)
 		addr += size(elem(g.Type()))
 	}
-	return out + c.uses.clock.definitions(addr)
+	return out + c.uses.clock.definitions(addr) + "KnownKinds == " + c.globalKinds() + "\n"
+}
+
+// globalKinds returns the kinds of the cells of the package variables, or none if
+// ages are not used.
+func (c *compiler) globalKinds() string {
+	kinds := []int{0}
+	if c.uses.clock.ages() {
+		for _, g := range c.uses.globals {
+			kinds = append(kinds, c.uses.clock.cellKinds(elem(g.Type()))...)
+		}
+	}
+	var cells []string
+	for addr, k := range kinds {
+		if k != 0 {
+			cells = append(cells, fmt.Sprintf("%d :> %d", addr, k))
+		}
+	}
+	if len(cells) == 0 {
+		return "<<>>"
+	}
+	return strings.Join(cells, " @@ ")
 }

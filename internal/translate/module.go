@@ -150,13 +150,14 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
 	b.WriteString("\\* action is what the last step did: its goroutine, pc and which way it went, and the\n")
 	b.WriteString("\\* goroutine it handed a value to, if any. It only explains traces, so View\n")
 	b.WriteString("\\* leaves it out of what makes two states different.\n")
-	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\nView == <<stacks, mem>>\n\n")
+	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\n\n")
+	ages := c.ageRules()
 	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
 	ints := narrowOperators
 	if uses.wide {
 		ints = wideOperators + wideBitOperators
 	}
-	b.WriteString(intOperators + durationOperators + bitOperators + ints + clockOperators + operators + sliceOperators + channelOperators + mapOperators + poolOperators + uses.unhashableOperator() + c.recoverRules())
+	b.WriteString(intOperators + durationOperators + bitOperators + ints + clockOperators + operators + sliceOperators + trackOperators + channelOperators + mapOperators + poolOperators + uses.unhashableOperator() + c.recoverRules() + ages)
 	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s
