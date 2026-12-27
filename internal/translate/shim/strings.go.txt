@@ -266,6 +266,23 @@ const spaces = "\t\n\v\f\r \u0085\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u200
 
 func TrimSpace(s string) string { return Trim(s, spaces) }
 
+// NextField returns the first field of s that starts at from or later, or an empty one.
+// The replacement of package bytes uses it.
+func NextField(s string, from int) (start, end int) {
+	start, end = len(s), len(s)
+	for i, r := range s[from:] {
+		space := IndexRune(spaces, r) >= 0
+		if !space && start == len(s) {
+			start = from + i
+		}
+		if space && start < len(s) {
+			end = from + i
+			break
+		}
+	}
+	return start, end
+}
+
 func Fields(s string) []string {
 	n, inField := 0, false
 	for _, r := range s {

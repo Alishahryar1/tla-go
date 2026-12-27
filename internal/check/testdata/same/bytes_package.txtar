@@ -1,0 +1,75 @@
+Functions: writes resets reads runes grows truncates unreads newBuffers nexts readBytes asWriters readsFrom writesTo inStructs guarded aliases panicsTruncate panicsGrow peeks equals compares counts indexs lastIndexs indexAnys lastIndexAnys indexBytes indexRunes containsAll prefixes trims trimSides trimSpaces cuts cutSides splits splitAfters splitNs splitEmpty fieldsOf fieldsFuncs joins repeats casesOf titles toValids replaces equalFolds mapsOf runesOf clones trimFuncs indexFuncs sequences shares capacities nils panicsRepeat bytesReaders readerSeeks special
+-- programs --
+var mu sync.Mutex
+var shared bytes.Buffer
+
+func hash(p []byte) int { n := len(p); for _, b := range p { n = (n*31 + int(b)) % 100003 }; return n }
+func bit(b bool) int { if b { return 1 }; return 0 }
+func writes() int { var b bytes.Buffer; n, _ := b.WriteString("ab"); m, _ := b.Write([]byte("cd")); b.WriteByte('e'); k, _ := b.WriteRune('é'); return hash(b.Bytes())*10 + n + m + k + b.Len() }
+func resets() int { var b bytes.Buffer; b.WriteString("abc"); b.Reset(); b.WriteString("d"); return len(b.String())*1000 + hash([]byte(b.String())) }
+func reads() int { b := bytes.NewBufferString("abcd"); p := make([]byte, 3); n, _ := b.Read(p); m, _ := b.Read(p); _, err := b.Read(p); return hash(p)*10 + n + m + bit(err == io.EOF)*7 }
+func runes() int { b := bytes.NewBufferString("aé"); r, n, _ := b.ReadRune(); q, m, _ := b.ReadRune(); _, _, err := b.ReadRune(); return int(r)*7 + n + int(q)*3 + m + bit(err != nil) }
+func grows() int { var b bytes.Buffer; for range 5 { b.WriteString("0123456789abcdefghij") }; return hash(b.Bytes()) + b.Cap() + b.Available()*3 }
+func truncates() int { b := bytes.NewBufferString("abcd"); b.Truncate(2); return hash(b.Bytes()) }
+func unreads() int { b := bytes.NewBufferString("ab"); c, _ := b.ReadByte(); err := b.UnreadByte(); again := b.UnreadByte(); return int(c) + bit(err == nil) + 2*bit(again != nil) + b.Len()*10 }
+func newBuffers() int { p := []byte("xyz"); b := bytes.NewBuffer(p[:1]); b.WriteByte('!'); return hash(p) }
+func nexts() int { b := bytes.NewBufferString("abcd"); p := b.Next(3); q := b.Next(9); return hash(p) + 3*hash(q) }
+func readBytes() int { b := bytes.NewBufferString("a,b"); p, _ := b.ReadBytes(','); s, err := b.ReadString(','); return hash(p) + 3*hash([]byte(s)) + bit(err == io.EOF) }
+func asWriters() int { var b bytes.Buffer; var w io.Writer = &b; w.Write([]byte("ab")); if sw, ok := w.(io.StringWriter); ok { sw.WriteString("cd") }; return hash(b.Bytes()) }
+func readsFrom() int { var b bytes.Buffer; n, err := b.ReadFrom(strings.NewReader("abc")); return hash(b.Bytes()) + int(n) + bit(err == nil)*5 }
+func writesTo() int { var a, b bytes.Buffer; a.WriteString("ab"); n, _ := a.WriteTo(&b); return hash(b.Bytes()) + int(n) + a.Len()*100 }
+func inStructs() int { type line struct { n int; b bytes.Buffer }; l := &line{n: 2}; l.b.WriteString("ab"); l.n += l.b.Len(); return l.n*1000 + hash(l.b.Bytes()) }
+func guarded() int { mu.Lock(); shared.Reset(); shared.WriteString("ab"); mu.Unlock(); mu.Lock(); shared.WriteByte('!'); mu.Unlock(); return hash(shared.Bytes()) }
+func aliases() int { var b bytes.Buffer; b.WriteString("ab"); p := b.Bytes(); p[0] = 'x'; return hash(b.Bytes()) }
+func panicsTruncate() (n int) { defer func() { if s, ok := recover().(string); ok { n = len(s) } }(); var b bytes.Buffer; m := 3; b.Truncate(m); return 0 }
+func panicsGrow() (n int) { defer func() { if s, ok := recover().(string); ok { n = len(s) } }(); var b bytes.Buffer; m := -1; b.Grow(m); return 0 }
+func peeks() int { b := bytes.NewBufferString("abcd"); p, _ := b.Peek(2); _, err := b.Peek(9); return hash(p) + bit(err == io.EOF) }
+var words = [][]byte{nil, {}, []byte("a"), []byte("abc"), []byte("aba"), []byte("ababa"), []byte("héllo"), []byte("世 x"), []byte("\xff"), []byte("a\xffb"), []byte("  a  b "), []byte("\t\u00a0x\u2003y\n"), []byte("a,b,,c"), []byte("ÀÉ ß"), []byte("k\u212a"), []byte("x\ufffd")}
+var parts = [][]byte{nil, []byte("a"), []byte("b"), []byte("ab"), []byte("aba"), []byte(","), []byte("é"), []byte("\xff"), []byte(" "), []byte("\ufffd"), []byte("K")}
+func hashAll(list [][]byte) int { n := len(list)*7 + cap(list) + bit(list == nil); for _, p := range list { n = (n*37 + hash(p) + bit(p == nil)*11) % 100003 }; return n }
+func pairs(f func(s, t []byte) int) int { n := 0; for _, s := range words { for _, t := range parts { n = (n*17 + f(s, t) + 3) % 100003 } }; return n }
+func each(f func(s []byte) int) int { n := 0; for _, s := range words { n = (n*17 + f(s) + 3) % 100003 }; return n }
+func of(p []byte) int { return hash(p) + bit(p == nil)*13 }
+func isB(r rune) bool { return r == 'b' || r == 'é' }
+func equals() int { return pairs(func(s, t []byte) int { return bit(bytes.Equal(s, t)) }) }
+func compares() int { return pairs(func(s, t []byte) int { return bytes.Compare(s, t) + 1 }) }
+func counts() int { return pairs(func(s, t []byte) int { return bytes.Count(s, t) }) }
+func indexs() int { return pairs(func(s, t []byte) int { return bytes.Index(s, t) + 1 }) }
+func lastIndexs() int { return pairs(func(s, t []byte) int { return bytes.LastIndex(s, t) + 1 }) }
+func indexAnys() int { return pairs(func(s, t []byte) int { return bytes.IndexAny(s, string(t)) + 1 }) }
+func lastIndexAnys() int { return pairs(func(s, t []byte) int { return bytes.LastIndexAny(s, string(t)) + 1 }) }
+func indexBytes() int { return each(func(s []byte) int { return bytes.IndexByte(s, 'b') + 1 + 3*bytes.LastIndexByte(s, 'a') + 3 }) }
+func indexRunes() int { return each(func(s []byte) int { return bytes.IndexRune(s, 'é') + 1 + 3*(bytes.IndexRune(s, 0xfffd) + 1) + bit(bytes.ContainsRune(s, -1)) }) }
+func containsAll() int { return pairs(func(s, t []byte) int { return bit(bytes.Contains(s, t)) + 2*bit(bytes.ContainsAny(s, string(t))) }) }
+func prefixes() int { return pairs(func(s, t []byte) int { return bit(bytes.HasPrefix(s, t)) + 2*bit(bytes.HasSuffix(s, t)) }) }
+func trims() int { return pairs(func(s, t []byte) int { return of(bytes.Trim(s, string(t))) + 3*of(bytes.TrimLeft(s, string(t))) + 7*of(bytes.TrimRight(s, string(t))) }) }
+func trimSides() int { return pairs(func(s, t []byte) int { return of(bytes.TrimPrefix(s, t)) + 3*of(bytes.TrimSuffix(s, t)) }) }
+func trimSpaces() int { return each(func(s []byte) int { return of(bytes.TrimSpace(s)) }) }
+func cuts() int { return pairs(func(s, t []byte) int { a, b, ok := bytes.Cut(s, t); return of(a) + 3*of(b) + bit(ok) }) }
+func cutSides() int { return pairs(func(s, t []byte) int { a, ok := bytes.CutPrefix(s, t); b, found := bytes.CutSuffix(s, t); return of(a) + 3*of(b) + bit(ok) + 5*bit(found) }) }
+func splits() int { return each(func(s []byte) int { return hashAll(bytes.Split(s, []byte("a"))) + 3*hashAll(bytes.Split(s, []byte(","))) }) }
+func splitAfters() int { return each(func(s []byte) int { return hashAll(bytes.SplitAfter(s, []byte("a"))) }) }
+func splitNs() int { return each(func(s []byte) int { return hashAll(bytes.SplitN(s, []byte("b"), 2)) + 3*hashAll(bytes.SplitAfterN(s, []byte(","), 3)) + 5*hashAll(bytes.SplitN(s, []byte("a"), 0)) }) }
+func splitEmpty() int { return each(func(s []byte) int { return hashAll(bytes.Split(s, nil)) + 3*hashAll(bytes.SplitN(s, nil, 2)) }) }
+func fieldsOf() int { return each(func(s []byte) int { return hashAll(bytes.Fields(s)) }) }
+func fieldsFuncs() int { return each(func(s []byte) int { return hashAll(bytes.FieldsFunc(s, isB)) }) }
+func joins() int { return of(bytes.Join(words, []byte(", "))) + 3*of(bytes.Join(words[2:3], parts[1])) + 5*of(bytes.Join(nil, nil)) + 7*of(bytes.Join(words[:1], nil)) }
+func repeats() int { return of(bytes.Repeat([]byte("ab"), 3)) + 3*of(bytes.Repeat(nil, 2)) + 5*of(bytes.Repeat([]byte("a"), 0)) }
+func casesOf() int { return each(func(s []byte) int { return of(bytes.ToUpper(s)) + 3*of(bytes.ToLower(s)) + 5*of(bytes.ToTitle(s)) }) }
+func titles() int { return each(func(s []byte) int { return of(bytes.Title(s)) }) }
+func toValids() int { return each(func(s []byte) int { return of(bytes.ToValidUTF8(s, []byte("?!"))) }) }
+func replaces() int { return pairs(func(s, t []byte) int { return of(bytes.Replace(s, t, []byte("xy"), 2)) + 3*of(bytes.ReplaceAll(s, t, nil)) }) }
+func equalFolds() int { return pairs(func(s, t []byte) int { return bit(bytes.EqualFold(s, t)) }) + bit(bytes.EqualFold([]byte("Kk"), []byte("k\u212a"))) }
+func mapsOf() int { return each(func(s []byte) int { return of(bytes.Map(func(r rune) rune { if r == 'a' { return -1 }; return r + 1 }, s)) }) }
+func runesOf() int { return each(func(s []byte) int { n := 0; for _, r := range bytes.Runes(s) { n = (n*31 + int(r)) % 100003 }; return n }) }
+func clones() int { p := []byte("ab"); q := bytes.Clone(p); q[0] = 'x'; return hash(p) + 3*hash(q) + bit(bytes.Clone(nil) == nil) + 2*bit(bytes.Clone([]byte{}) == nil) }
+func trimFuncs() int { return each(func(s []byte) int { return of(bytes.TrimFunc(s, isB)) + 3*of(bytes.TrimLeftFunc(s, isB)) + 5*of(bytes.TrimRightFunc(s, isB)) }) }
+func indexFuncs() int { return each(func(s []byte) int { return bytes.IndexFunc(s, isB) + 1 + 3*(bytes.LastIndexFunc(s, isB) + 1) + bit(bytes.ContainsFunc(s, isB)) }) }
+func sequences() int { n := 0; for p := range bytes.SplitSeq([]byte("a,b,,c"), []byte(",")) { n = n*31 + hash(p) }; for p := range bytes.Lines([]byte("a\nb")) { n = (n*31 + hash(p)) % 100003 }; for p := range bytes.FieldsSeq([]byte(" a b ")) { n = (n*31 + hash(p)) % 100003 }; return n % 100003 }
+func shares() int { p := []byte(" ab,c "); q := bytes.TrimSpace(p); q[0] = 'x'; bytes.Split(p, []byte(","))[1][0] = 'y'; a, _, _ := bytes.Cut(p, []byte(",")); a = append(a, '!'); return hash(p) }
+func capacities() int { p := []byte("a,bcd"); n := cap(bytes.Join([][]byte{p, p, p}, p)); n = n*3 + cap(bytes.Repeat(p, 7)); n = n*3 + cap(bytes.Split(p, []byte(","))[0]); n = n*3 + cap(bytes.ToUpper(p)); return n*3 + cap(bytes.ToLower([]byte("ABCDEFGHI"))) }
+func nils() int { return bit(bytes.Split(nil, []byte(",")) == nil) + 2*bit(bytes.TrimSpace([]byte("  ")) == nil) + 4*bit(bytes.TrimRight([]byte("aa"), "a") == nil) + 8*bit(bytes.Join(nil, nil) == nil) + 16*bit(bytes.ToUpper(nil) == nil) }
+func panicsRepeat() (n int) { defer func() { if s, ok := recover().(string); ok { n = len(s) } }(); m := -1; return hash(bytes.Repeat([]byte("a"), m)) }
+func bytesReaders() int { r := bytes.NewReader([]byte("aéb")); c, _ := r.ReadByte(); q, n, _ := r.ReadRune(); rest := make([]byte, 4); m, _ := r.Read(rest); _, err := r.ReadByte(); return int(c) + int(q)*3 + n + m + bit(err == io.EOF)*1000 + r.Len() + hash(rest) }
+func readerSeeks() int { r := bytes.NewReader([]byte("abcd")); at, _ := r.Seek(-2, io.SeekEnd); c, _ := r.ReadByte(); p := make([]byte, 2); n, _ := r.ReadAt(p, 1); var b bytes.Buffer; r.WriteTo(&b); r.Reset([]byte("z")); return int(at) + int(c)*3 + n + hash(p) + 5*hash(b.Bytes()) + int(r.Size())*1000 }
+func special() int { return of(bytes.ToUpperSpecial(unicode.TurkishCase, []byte("iı"))) }

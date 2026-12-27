@@ -1,11 +1,154 @@
-// Package bytes stands in for parts of the standard package in models.
+// Package bytes stands in for parts of the standard package in models. The other
+// parts, such as Buffer, are translated from their source.
+//
+// These functions read a slice at once, as a string, and leave the rest to the
+// replacement of package strings.
 package bytes
 
-func IndexByte(b []byte, c byte) int {
-	for i, x := range b {
-		if x == c {
-			return i
+import "strings"
+
+// exact returns the bytes of s in a slice without room for more.
+func exact(s string) []byte { return []byte(s)[:len(s):len(s)] }
+
+func Equal(a, b []byte) bool { return len(a) == len(b) && string(a) == string(b) }
+
+func Compare(a, b []byte) int { return strings.Compare(string(a), string(b)) }
+
+func Count(s, sep []byte) int { return strings.Count(string(s), string(sep)) }
+
+func Index(s, sep []byte) int             { return strings.Index(string(s), string(sep)) }
+func IndexByte(s []byte, c byte) int      { return strings.IndexByte(string(s), c) }
+func IndexRune(s []byte, r rune) int      { return strings.IndexRune(string(s), r) }
+func IndexAny(s []byte, chars string) int { return strings.IndexAny(string(s), chars) }
+
+func LastIndex(s, sep []byte) int             { return strings.LastIndex(string(s), string(sep)) }
+func LastIndexByte(s []byte, c byte) int      { return strings.LastIndexByte(string(s), c) }
+func LastIndexAny(s []byte, chars string) int { return strings.LastIndexAny(string(s), chars) }
+
+func EqualFold(s, t []byte) bool { return strings.EqualFold(string(s), string(t)) }
+
+func TrimLeft(s []byte, cutset string) []byte {
+	rest := strings.TrimLeft(string(s), cutset)
+	if rest == "" {
+		return nil
+	}
+	return s[len(s)-len(rest):]
+}
+
+func TrimRight(s []byte, cutset string) []byte {
+	return s[:len(strings.TrimRight(string(s), cutset))]
+}
+
+func Trim(s []byte, cutset string) []byte {
+	text := string(s)
+	rest := strings.TrimLeft(text, cutset)
+	if rest == "" {
+		return nil
+	}
+	start := len(text) - len(rest)
+	return s[start : start+len(strings.TrimRight(rest, cutset))]
+}
+
+func TrimSpace(s []byte) []byte {
+	text := string(s)
+	rest := strings.TrimSpace(text)
+	if rest == "" {
+		return nil
+	}
+	start := strings.Index(text, rest)
+	return s[start : start+len(rest)]
+}
+
+func Join(s [][]byte, sep []byte) []byte {
+	if len(s) == 1 {
+		return append([]byte(nil), s[0]...)
+	}
+	out := ""
+	for i, part := range s {
+		if i > 0 {
+			out += string(sep)
+		}
+		out += string(part)
+	}
+	return exact(out)
+}
+
+func Repeat(b []byte, count int) []byte {
+	if count < 0 {
+		panic("bytes: negative Repeat count")
+	}
+	return exact(strings.Repeat(string(b), count))
+}
+
+// inRoomFor returns the bytes of s in a slice that has room for n.
+func inRoomFor(n int, s string) []byte { return append(make([]byte, 0, n), s...) }
+
+// converted returns to, which from became, like functions that treat ASCII apart.
+func converted(from []byte, to string) []byte {
+	text := string(from)
+	if !isASCII(text) {
+		return inRoomFor(len(text), to)
+	}
+	if to == text {
+		return append([]byte(""), from...)
+	}
+	return exact(to)
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
 		}
 	}
-	return -1
+	return true
+}
+
+func ToUpper(s []byte) []byte { return converted(s, strings.ToUpper(string(s))) }
+func ToLower(s []byte) []byte { return converted(s, strings.ToLower(string(s))) }
+func ToTitle(s []byte) []byte { return inRoomFor(len(s), strings.ToTitle(string(s))) }
+func Title(s []byte) []byte   { return inRoomFor(len(s), strings.Title(string(s))) }
+
+func ToValidUTF8(s, replacement []byte) []byte {
+	return inRoomFor(len(s)+len(replacement), strings.ToValidUTF8(string(s), string(replacement)))
+}
+
+func Runes(s []byte) []rune {
+	runes := []rune(string(s))
+	return runes[:len(runes):len(runes)]
+}
+
+func Replace(s, old, new []byte, n int) []byte {
+	text, from := string(s), string(old)
+	if n == 0 || strings.Count(text, from) == 0 {
+		return append([]byte(nil), s...)
+	}
+	return exact(strings.Replace(text, from, string(new), n))
+}
+
+func Fields(s []byte) [][]byte {
+	text := string(s)
+	fields := make([][]byte, countFields(text))
+	end := 0
+	for i := range fields {
+		var start int
+		start, end = strings.NextField(text, end)
+		fields[i] = s[start:end:end]
+	}
+	return fields
+}
+
+func countFields(s string) int {
+	n := 0
+	for start, end := strings.NextField(s, 0); start < end; start, end = strings.NextField(s, end) {
+		n++
+	}
+	return n
+}
+
+// inner_growSlice stands in for the unexported growSlice, without its recover from a
+// failure to get memory.
+func inner_growSlice(b []byte, n int) []byte {
+	grown := append([]byte(nil), make([]byte, max(len(b)+n, 2*cap(b)))...)
+	return grown[:copy(grown, b)]
 }

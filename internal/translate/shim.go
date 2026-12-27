@@ -28,7 +28,7 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 
 	for _, path := range shimmed() {
 		original := imports[path]
-		if original == nil && path != pathErrors { // which is also for calls of fmt and panics
+		if original == nil && !isShared(path, imports) {
 			continue
 		}
 
@@ -48,7 +48,7 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 		info.FileVersions = map[*ast.File]string{}
 
 		conf := new(types.Config)
-		conf.Importer = importer{original, gen.types}
+		conf.Importer = importer{original, gen.types, p.shims}
 
 		pkg, err := conf.Check(shimPath+path, p.fset, files, info)
 		if err != nil {
@@ -87,11 +87,21 @@ func (p *Package) parseShim(path string, gen *generator) ([]*ast.File, error) {
 	return []*ast.File{file, calls}, nil
 }
 
+// isShared reports whether the program needs the replacement of the package at path
+// even if it does not import the package: calls of fmt and panics use that of errors,
+// and the replacement of bytes uses that of strings.
+func isShared(path string, imports map[string]*types.Package) bool {
+	return path == pathErrors || path == pathStrings && imports[pathBytes] != nil
+}
+
 // importer finds the packages that a replacement imports: the original, whose
-// types it uses, the types at generated calls, and time. The program may not
+// types it uses, the types at generated calls, the replacement of strings, and time. The program may not
 // import time itself, and then it is not loaded, so its types come from the
 // signatures of package context.
-type importer struct{ original, user *types.Package }
+type importer struct {
+	original, user *types.Package
+	shims          map[string]*ssa.Package
+}
 
 var errNotImported = errors.New("the model of a package cannot import this one")
 
@@ -102,6 +112,8 @@ func (im importer) Import(path string) (*types.Package, error) {
 		return im.user, nil
 	case im.original.Path():
 		return im.original, nil
+	case pathStrings:
+		return im.shims[path].Pkg, nil
 	case pathTime:
 		pkg := types.NewPackage(path, path)
 		im.addTime(pkg, "Duration", "WithTimeout")
@@ -128,6 +140,13 @@ func isShim(function *ssa.Function) bool {
 	}
 
 	return function.Pkg != nil && strings.HasPrefix(function.Pkg.Pkg.Path(), shimPath)
+}
+
+// usesOwnMemory reports whether function is in a replacement whose memory only that
+// replacement uses, so that it takes care of races itself. What package bytes works on
+// belongs to its callers.
+func usesOwnMemory(function *ssa.Function) bool {
+	return isShim(function) && (function.Pkg == nil || function.Pkg.Pkg.Path() != shimPath+pathBytes)
 }
 
 // isAtomic reports whether function runs in one step.
@@ -182,27 +201,38 @@ func shimText(function string) string {
 
 // function returns the function to translate for fn.
 func (p *Package) function(function *ssa.Function) *ssa.Function {
-	if function.Pkg == nil || function.Parent() != nil || !ast.IsExported(function.Name()) {
+	if function.Pkg == nil || function.Parent() != nil {
 		return function
 	}
 
 	if shim := p.shims[function.Pkg.Pkg.Path()]; shim != nil {
-		name := function.Name()
-		if recv := function.Signature.Recv(); recv != nil { // the method M of type T is function T_M
-			typ := recv.Type()
-			if ptr, ok := typ.(*types.Pointer); ok {
-				typ = ptr.Elem()
-			}
-
-			name = types.TypeString(typ, func(*types.Package) string { return "" }) + "_" + name
-		}
-
-		if f := shim.Func(name); f != nil {
+		if f := shim.Func(shimName(function)); f != nil {
 			return f
 		}
 	}
 
 	return function
+}
+
+// shimName returns the name that the replacement of function has: T_M for the method M
+// of type T, and inner_f for a function f that is not exported.
+func shimName(function *ssa.Function) string {
+	name := function.Name()
+	if !ast.IsExported(name) {
+		name = "inner_" + name
+	}
+
+	recv := function.Signature.Recv()
+	if recv == nil {
+		return name
+	}
+
+	typ := recv.Type()
+	if ptr, ok := typ.(*types.Pointer); ok {
+		typ = ptr.Elem()
+	}
+
+	return types.TypeString(typ, func(*types.Package) string { return "" }) + "_" + name
 }
 
 // variable returns the variable to translate for g.
@@ -218,9 +248,9 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
-	return append(shimmedInPart(), pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug", "bytes")
+	return append(shimmedInPart(), pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string { return []string{pathStrings, "unicode", "unicode/utf8"} }
+func shimmedInPart() []string { return []string{pathStrings, pathBytes, "unicode", "unicode/utf8"} }
