@@ -13,7 +13,7 @@ package b
 import ("os"; "slices")
 
 type T struct{ n int }
-func Low(n int) int { return int(float64(n) * 0.5) }
+func Low(n int) int { if z := make([]complex128, n); z[0] == 1 { return 1 }; return n }
 func Env() string { return os.Getenv("A") }
 func Sorted(xs []int) []int { slices.Sort(xs); return xs }
 -- in the standard library --
@@ -27,12 +27,12 @@ func model() { slices.Sort(xs) }
 //tla:model
 func model() { b.Sorted(xs) }
 -- in a callback from it --
-//want unsupported: float64
+//want unsupported: complex128
 //at p.go
 //tla:model
-func model() { slices.IndexFunc(xs, func(n int) bool { return float64(n) > 0.5 }) }
+func model() { slices.IndexFunc(xs, func(n int) bool { return make([]complex128, n)[0] == 1 }) }
 -- in another package --
-//want unsupported: float64
+//want unsupported: complex128
 //at b.go
 //tla:model
 func model() { b.Low(4) }

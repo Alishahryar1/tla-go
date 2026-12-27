@@ -356,7 +356,11 @@ func (u *usage) unhashable(typ types.Type, expr string) []string {
 		return conds
 	}
 
-	if types.IsInterface(typ) && len(u.uncomparable()) > 0 {
+	if isFloat(typ) {
+		return []string{u.float("IsOddKey(%s)", expr)}
+	}
+
+	if types.IsInterface(typ) && (len(u.uncomparable()) > 0 || u.boxesFloats()) {
 		return []string{"Unhashable(" + expr + ")"}
 	}
 
@@ -366,7 +370,7 @@ func (u *usage) unhashable(typ types.Type, expr string) []string {
 // unhashableOperator defines when an interface value has no hash.
 func (u *usage) unhashableOperator() string {
 	numbers := u.uncomparable()
-	if len(numbers) == 0 {
+	if len(numbers) == 0 && !u.boxesFloats() {
 		return ""
 	}
 

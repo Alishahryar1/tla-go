@@ -1,0 +1,103 @@
+Floating-point numbers, whose results have to be exact.
+Functions: arithmetic rounding specials ordered short conversions wideConversions durations forever inValues inInterfaces inMaps extremes average bucket
+-- programs --
+type celsius float64
+type point struct { x, y float64; name string }
+type single struct { f float32; p point }
+
+var zero, one, tenth = 0.0, 1.0, 0.1
+var largest = 1.7976931348623157e308
+var smallest = 5e-324
+var temperature celsius = 36.6
+
+func same(checks ...bool) int { n := 0; for i, ok := range checks { if ok { n |= 1 << i } }; return n }
+func arithmetic() int {
+	sum := zero
+	for range 10 { sum += tenth }
+	return same(sum != one, sum == 0.9999999999999999, tenth+0.2 == 0.30000000000000004, tenth*3 != 0.3, one/3 == 0.3333333333333333,
+		-tenth == -0.1, 1e16+one == 1e16, (1e16+one)-1e16 == 0, one/49*49 != 1, temperature*2 == 73.2)
+}
+func rounding() int {
+	big := 9007199254740992.0
+	return same(big+one == big, big+2 != big, big+3 == big+4, smallest/2 == 0, smallest*0.5 == 0, smallest*1.5 == smallest*2,
+		largest*2 > largest, largest+1 == largest, 2.2250738585072014e-308/2*2 == 2.2250738585072014e-308)
+}
+func specials() int {
+	inf, minus := one/zero, -one/zero
+	nan, negative := zero/zero, -zero*one
+	return same(nan != nan, !(nan == nan), !(nan < one), !(nan > one), inf > largest, minus < -largest, inf-inf != inf-inf, inf*zero != one,
+		negative == zero, one/(zero*-one) == minus, inf+one == inf, one/inf == zero, inf == -minus)
+}
+func ordered() int {
+	x, y := -1.5, 2.5
+	return same(x < y, x <= y, !(x > y), !(x >= y), x < -1, -2 < x, y >= 2.5, y <= 2.5, x != y, zero <= zero)
+}
+func short() int {
+	var a, b float32 = 0.1, 0.2
+	third := float32(one / 3)
+	return same(a+b == 0.3, float64(a) != 0.1, float64(a+b) == 0.30000001192092896, third*3 == 1, a*a == 0.010000001, float32(16777216)+1 == 16777216,
+		float32(largest) > 3e38, a/b == 0.5, -a < b)
+}
+func conversions() int {
+	n := 7
+	f := float64(n) / 2
+	u := uint8(200)
+	return int(f)*1000000 + int(-f)*-10000 + int(float64(u)*1.25) + int(int8(-128.5*one))*-1 + int(uint8(255.9*one))
+}
+func wideConversions() int {
+	var a int64 = 1<<62 + 1
+	var b uint64 = 1<<64 - 1
+	var c int64 = 1<<53 + 1
+	least := -9223372036854775808.0 * one
+	return same(float64(a) == 1<<62, float64(b) == 1<<64, float64(c) == 1<<53, int64(float64(a)) == 1<<62, int64(least) == -1<<63,
+		uint64(float64(uint64(1)<<63)) == 1<<63, float32(a) == 1<<62, int64(1e18*one) == 1000000000000000000, int32(-2147483648.5*one) == -1<<31)
+}
+func durations() int {
+	d := 1500 * time.Millisecond
+	return same(d.Seconds() == 1.5, d.Minutes() == 0.025, (90*time.Minute).Hours() == 1.5, time.Duration(float64(d)*1.5) == 2250*time.Millisecond,
+		time.Duration(d.Seconds()*float64(time.Second)) == d, float64(-d) == -1.5e9, time.Duration(-0.5*one) == 0)
+}
+func forever() int {
+	longest, least := time.Duration(1<<63-1), time.Duration(-1<<63)
+	n := int64(longest)
+	return same(longest.Seconds() == 9223372036.854776, longest.Minutes() == 1.5372286728091294e8, longest.Hours() == 2.562047788015216e6,
+		least.Seconds() == -longest.Seconds(), least.Hours() == -longest.Hours(), float64(longest) == 1<<63, n == 1<<63-1, time.Duration(n) == longest,
+		int64(least) == -1<<63, longest > time.Hour, least < -time.Hour, longest != least)
+}
+func inValues() int {
+	negative := zero * -one
+	a, b := point{0, 1, "a"}, point{negative, 1, "a"}
+	nan := point{zero / zero, 1, "a"}
+	list := [2]float64{0, 1}
+	s := single{0.5, a}
+	return same(a == b, nan != nan, list == [2]float64{negative, 1}, s == single{0.5, b}, a != point{0, 2, "a"}, a != point{0, 1, "b"})
+}
+func inInterfaces() int {
+	var a, b any = zero, zero * -one
+	var nan any = zero / zero
+	var f any = float32(0)
+	var p any = point{0, 1, "a"}
+	x, ok := a.(float64)
+	return same(a == b, nan != nan, a != f, p == any(point{zero * -one, 1, "a"}), ok && x == 0, a != any(0), a != nil)
+}
+func inMaps() int {
+	m := map[float64]int{0.5: 1, 1: 2}
+	m[tenth*5]++
+	k := map[any]int{0.5: 3, "a": 4}
+	return m[0.5]*100 + m[one]*10 + k[0.5] + len(m)
+}
+func extremes() int {
+	x, y, nan := 1.5, -2.5, zero/zero
+	low := min(zero, zero*-one)
+	return same(min(x, y) == -2.5, max(x, y, 3) == 3, min(x, nan) != min(x, nan), max(nan, x) != max(nan, x), 1/low < 0, 1/max(zero*-one, zero) > 0)
+}
+func average() int { xs := []float64{1.5, 2.25, 4}; sum := 0.0; for _, x := range xs { sum += x }; return int(sum / float64(len(xs)) * 1000) }
+func bucket() int {
+	tokens, burst, rate := 2.0, 5.0, 10.0
+	took := 0
+	for i := range 8 {
+		tokens = min(burst, tokens+rate*(time.Duration(i)*20*time.Millisecond).Seconds())
+		if tokens >= 1 { tokens--; took++ }
+	}
+	return took*100 + int(tokens*10)
+}

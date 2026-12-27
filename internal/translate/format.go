@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/types"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -197,6 +198,8 @@ func formatBasic(cell tlc.Value, typ types.Type) string {
 		return formatTime(cell)
 	case isInt(typ):
 		return formatInt(cell, typ)
+	case isFloat(typ):
+		return formatFloat(cell, typ)
 	case isBool(typ):
 		return strconv.FormatBool(cell.Bool())
 	default:
@@ -329,6 +332,8 @@ func formatChan(cell tlc.Value, typ types.Type) string {
 		switch {
 		case isInt(typ):
 			vals[index] = formatInt(val, typ)
+		case isFloat(typ):
+			vals[index] = formatFloat(val, typ)
 		case isBool(typ):
 			vals[index] = strconv.FormatBool(val.Bool())
 		default:
@@ -362,6 +367,13 @@ func formatMoment(from string, duration tlc.Value) string {
 
 func formatDuration(cell tlc.Value) string {
 	seconds, rest := cell.Items()[0].Int(), cell.Items()[1].Int()
+
+	switch { // see durationLiteral
+	case rest == second:
+		return time.Duration(math.MaxInt64).String()
+	case seconds == math.MinInt32:
+		return time.Duration(math.MinInt64).String()
+	}
 
 	return (time.Duration(seconds)*time.Second + time.Duration(rest)).String()
 }

@@ -167,15 +167,15 @@ func inv() bool { return down(x) }
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); x = 1 }
--- float --
-//want unsupported: float64
-
+-- complex number --
+//want unsupported: values of type complex128
+var z complex128
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); x = int(float64(x) * 1.5) }
--- map of floats --
-//want unsupported: values of type float64
-var m map[float64]int
+func model() { mu.Lock(); mu.Unlock(); if z == 1 { x = 1 } }
+-- map of complex numbers --
+//want unsupported: values of type complex128
+var m map[complex128]int
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); m[0] = 1 }
@@ -330,9 +330,9 @@ var wg sync.WaitGroup
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); w := wg; w.Wait() }
--- channel of floats --
-//want unsupported: values of type float64
-var c chan float64
+-- channel of complex numbers --
+//want unsupported: values of type complex128
+var c chan complex128
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); <-c }
@@ -363,9 +363,9 @@ var y = runtime.NumCPU()
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); x = y }
 -- address given away in init --
-//want unsupported: float64
+//want unsupported: complex128
 var y = keep(&x)
-var kept = map[float64]*int{}
+var kept = map[complex128]*int{}
 func keep(p *int) int { kept[1.5] = p; return 1 }
 
 //tla:model

@@ -52,7 +52,7 @@ func signed(typ types.Type) string { return boolean(!isUnsigned(typ)) }
 const narrowOperators = `Zero == 0
 `
 
-const wideOperators = `Zero == <<0, 0, 0, 0, 0>>
+const wideOperators = `WideZero == <<0, 0, 0, 0, 0>>
 \* TLA+ rounds a quotient down, so this is right for negative numbers too.
 Wide(n) ==
   <<n % 8192, (n \div 8192) % 8192, (n \div 67108864) % 8192, IF n < 0 THEN 8191 ELSE 0, IF n < 0 THEN 4095 ELSE 0>>
@@ -80,7 +80,7 @@ WideMul(x, y) ==
   Carry(x[1] * y[1], x[1] * y[2] + x[2] * y[1], x[1] * y[3] + x[2] * y[2] + x[3] * y[1],
         x[1] * y[4] + x[2] * y[3] + x[3] * y[2] + x[4] * y[1],
         x[1] * y[5] + x[2] * y[4] + x[3] * y[3] + x[4] * y[2] + x[5] * y[1])
-WideNeg(x) == WideSub(Zero, x)
+WideNeg(x) == WideSub(WideZero, x)
 \* The comparison for unsigned types. The sign is the highest bit.
 Below(x, y) ==
   IF x[5] # y[5] THEN x[5] < y[5]
@@ -94,7 +94,7 @@ WideLess(x, y, signed) ==
 RECURSIVE WideDivide(_, _)
 WideDivide(x, y) ==
   IF IsSmall(x) /\ IsSmall(y) THEN <<Wide(Narrow(x) \div Narrow(y)), Wide(Narrow(x) % Narrow(y))>>
-  ELSE IF Below(x, y) THEN <<Zero, x>>
+  ELSE IF Below(x, y) THEN <<WideZero, x>>
   ELSE IF IsNegative(y) THEN <<Wide(1), WideSub(x, y)>>
   ELSE LET half == WideDivide(x, WideAdd(y, y))
            twice == WideAdd(half[1], half[1])
@@ -121,13 +121,18 @@ Digits(x) ==
   IF IsSmall(x) THEN ToString(Narrow(x))
   ELSE LET d == ShortDivide(x, 10000) IN Digits(d[1]) \o SubSeq(ToString(10000 + d[2]), 2, 5)
 WideText(x, signed) == IF signed /\ IsNegative(x) THEN "-" \o Digits(WideNeg(x)) ELSE Digits(x)
-WideNanoseconds(d) == WideAdd(WideMul(Wide(d[1]), Wide(1000000000)), Wide(d[2]))
+WideNanoseconds(d) ==
+  IF d = ` + longestDuration + ` THEN <<8191, 8191, 8191, 8191, 2047>>
+  ELSE IF d = ` + leastDuration + ` THEN <<0, 0, 0, 0, 2048>>
+  ELSE WideAdd(WideMul(Wide(d[1]), Wide(1000000000)), Wide(d[2]))
 \* The duration of x nanoseconds, where x is signed.
 WideDuration(x) ==
   LET high == ShortDivide(WideAbs(x), 100000)
       secs == ShortDivide(high[1], 10000)
       d == <<Narrow(secs[1]), secs[2] * 100000 + high[2]>>
-  IN IF ~IsSmall(secs[1]) THEN Assert(FALSE, "` + RangeError + `")
+  IN IF x = <<8191, 8191, 8191, 8191, 2047>> THEN ` + longestDuration + `
+     ELSE IF x = <<0, 0, 0, 0, 2048>> THEN ` + leastDuration + `
+     ELSE IF ~IsSmall(secs[1]) THEN Assert(FALSE, "` + RangeError + `")
      ELSE IF IsNegative(x) THEN NegDuration(d) ELSE d
 `
 

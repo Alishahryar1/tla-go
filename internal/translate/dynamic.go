@@ -38,6 +38,7 @@ type usage struct {
 	exits    bool            // whether a goroutine can call runtime.Goexit
 	wide     bool            // whether integers are wide
 	texts    bool            // whether the module needs textOperators
+	floats   bool            // whether the module needs floatOperators
 	runes    map[string]bool // the functions of package unicode that it needs
 }
 

@@ -258,11 +258,11 @@ func (m *module) text() string {
 
 	ints := narrowOperators
 	if m.c.uses.wide {
-		ints = wideOperators + wideBitOperators
+		ints = wideOperators + "Zero == WideZero\n" + wideBitOperators
 	}
 
 	for _, part := range [...]string{
-		intOperators, durationOperators, bitOperators, ints, clockOperators, operators,
+		intOperators, durationOperators, bitOperators, ints, m.c.uses.floatRules(), clockOperators, operators,
 		sliceOperators, m.c.uses.textRules(), m.c.uses.runeOperators(), trackOperators,
 		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.recoverRules(), ages,
 	} {

@@ -95,6 +95,8 @@ func zeroBasic(typ types.Type) string {
 		return tlaFalse
 	case isString(typ):
 		return `""`
+	case isFloat(typ):
+		return zeroFloat
 	case isDuration(typ):
 		return "<<0, 0>>"
 	case isWide(typ):
@@ -185,7 +187,7 @@ func (c *compiler) checkType(typ types.Type, pos token.Pos) {
 		c.unsupportedf(pos, "copying a %s", name)
 	}
 
-	if !isAny(typ, isNumber, isPointer, aggregate, isBool, isString, isSlice, types.IsInterface, isMap, isChan, isFunc,
+	if !isAny(typ, isReal, isPointer, aggregate, isBool, isString, isSlice, types.IsInterface, isMap, isChan, isFunc,
 		isMoment) {
 		c.unsupportedf(pos, "values of type %s", typ)
 	}

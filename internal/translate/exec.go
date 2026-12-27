@@ -177,16 +177,25 @@ func (c *compiler) unOp(cur *run, inst *ssa.UnOp) string {
 		return "~" + c.operand(cur, inst.X, pos)
 	case inst.Op == token.XOR:
 		return c.bitNot(inst.Type(), c.operand(cur, inst.X, pos))
-	case negates && isDuration(typ):
-		return "NegDuration(" + c.operand(cur, inst.X, pos) + ")"
-	case negates && c.wide(typ):
-		return wrapWide(typ, "WideNeg("+c.operand(cur, inst.X, pos)+")")
-	case negates && isInt(typ):
-		return wrap(typ, "(0 - "+c.operand(cur, inst.X, pos)+")")
+	case negates && isReal(typ):
+		return c.negate(typ, c.operand(cur, inst.X, pos))
 	default:
 		c.unsupportedf(pos, "the unary %s operator on %s", inst.Op, typ)
 
 		return ""
+	}
+}
+
+func (c *compiler) negate(typ types.Type, expr string) string {
+	switch {
+	case isFloat(typ):
+		return c.uses.float("FloatNeg(%s)", expr)
+	case isDuration(typ):
+		return "NegDuration(" + expr + ")"
+	case c.wide(typ):
+		return wrapWide(typ, "WideNeg("+expr+")")
+	default:
+		return wrap(typ, "(0 - "+expr+")")
 	}
 }
 
@@ -199,12 +208,12 @@ func (c *compiler) execConversion(cur *run, here spot) string {
 	if change, ok := result.(*ssa.ChangeType); ok {
 		c.checkType(target, pos)
 
-		if !isNumber(target) {
+		if !isReal(target) {
 			return c.changeType(cur, change)
 		}
 	}
 
-	if isNumber(val.Type()) && isNumber(target) {
+	if isReal(val.Type()) && isReal(target) {
 		return c.bind(cur, result, c.convert(c.operand(cur, val, pos), val.Type(), target))
 	}
 
