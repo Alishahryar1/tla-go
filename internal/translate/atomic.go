@@ -142,9 +142,7 @@ func (t *transition) newValue(typ types.Type, args []string) string {
 		oper = token.OR
 	}
 
-	val, _ := t.c.bitOp(oper, typ, "@", args[0])
-
-	return val
+	return t.c.bitOp(oper, typ, "@", args[0])
 }
 
 // checkStored returns text that crashes if an atomic.Value cannot hold val.

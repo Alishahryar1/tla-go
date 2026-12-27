@@ -43,9 +43,14 @@ WideShiftRight(x, n, signed) ==
 
 func isShift(op token.Token) bool { return op == token.SHL || op == token.SHR }
 
+// isBitOp reports whether op is one of the operators that need the bits of an integer.
+func isBitOp(op token.Token) bool {
+	return isShift(op) || op == token.AND || op == token.OR || op == token.XOR || op == token.AND_NOT
+}
+
 // bitOp translates a bit operator on integers of type typ. For a shift, right is
 // an integer of TLA+, and otherwise it has type typ as well.
-func (c *compiler) bitOp(oper token.Token, typ types.Type, left, right string) (string, bool) {
+func (c *compiler) bitOp(oper token.Token, typ types.Type, left, right string) string {
 	if isDuration(typ) {
 		if !c.uses.wide {
 			panic(errTooLarge)
@@ -55,13 +60,11 @@ func (c *compiler) bitOp(oper token.Token, typ types.Type, left, right string) (
 			right = "WideNanoseconds(" + right + ")"
 		}
 
-		text, ok := c.bitOp(oper, types.Typ[types.Int64], "WideNanoseconds("+left+")", right)
-
-		return "WideDuration(" + text + ")", ok
+		return "WideDuration(" + c.bitOp(oper, types.Typ[types.Int64], "WideNanoseconds("+left+")", right) + ")"
 	}
 
 	if isShift(oper) {
-		return c.shift(oper, typ, left, right), true
+		return c.shift(oper, typ, left, right)
 	}
 
 	prefix := "Bit"
@@ -72,13 +75,9 @@ func (c *compiler) bitOp(oper token.Token, typ types.Type, left, right string) (
 	format := [...]string{
 		token.AND: "%[1]sAnd(%[2]s, %[3]s)", token.OR: "%[1]sOr(%[2]s, %[3]s)", token.XOR: "%[1]sXor(%[2]s, %[3]s)",
 		token.AND_NOT: "%[1]sAnd(%[2]s, %[1]sNot(%[3]s))",
-		lastBinary:    "",
 	}[oper]
-	if format == "" {
-		return "", false
-	}
 
-	return fmt.Sprintf(format, prefix, left, right), true
+	return fmt.Sprintf(format, prefix, left, right)
 }
 
 // shift translates a shift by count.
