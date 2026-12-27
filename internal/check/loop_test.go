@@ -49,6 +49,9 @@ func model() { go run(time.Minute, nil); add(time.Minute) }`, "", ""},
 		{"Unix seconds", `var last int64
 //tla:model
 func model() { for { time.Sleep(time.Second); now := time.Now().Unix(); mu.Lock(); if now < last { x = 1 }; last = now; mu.Unlock() } }` + holds, "", ""},
+		{"latest Unix seconds", `var last int64
+//tla:model
+func model() { for { time.Sleep(time.Second); now := time.Now().Unix(); mu.Lock(); last = max(last, now); if last != now { x = 1 }; mu.Unlock() } }` + holds, "", ""},
 		{"Unix seconds that go on", `var last atomic.Int64
 //tla:model
 func model() { last.Store(time.Now().Unix()); for range time.Tick(time.Second) { now := time.Now().Unix(); if now-last.Swap(now) == 2 { x = 1 } } }` + holds, Invariant, ""},
@@ -134,6 +137,11 @@ func TestTimesAreRemembered(t *testing.T) {
 		{"a fixed moment besides Unix times", "", "at := time.Now().UnixNano()", "time.Now().UnixNano() > at && time.Now().After(time.Unix(1700000000, 0).Add(4*time.Second))"},
 		{"a fixed moment in a variable", "var from int64 = 1700000005", "", "time.Now().Equal(time.Unix(from, 0))"},
 		{"a fixed Unix time", "", "", "time.Now().Unix() == 1700000005"},
+		{"later Unix time", "", "at := max(time.Now().Unix(), 5)", "time.Now().Unix()-at == 5"},
+		{"later of two Unix times", "", "at := time.Now().Unix(); time.Sleep(time.Second); at = max(at, time.Now().Unix())", "time.Now().Unix()-at == 5"},
+		{"earlier of two Unix times", "", "at := time.Now().Unix()", "min(time.Now().Unix(), at+9)-at == 5"},
+		{"longest gap", "", "at := " + start, "max(time.Since(at), time.Second) == " + five},
+		{"longest Unix gap", "", "at := time.Now().Unix()", "max(time.Now().Unix()-at, 0) == 5"},
 		{"text of a Unix time", "", "", `fmt.Sprintf("%d", time.Now().Unix()) == "1700000005"`},
 	}
 	for _, tt := range tests {

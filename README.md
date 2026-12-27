@@ -116,19 +116,19 @@ package could not be checked.
 
 ## What it supports
 
-| Area        | Supported                                                                                                                                | Not yet                                           |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| Concurrency | Goroutines, channels, `select`, `sync.Mutex`, `sync.RWMutex`, `sync.WaitGroup`, `sync.Once`, `sync.OnceFunc`, `sync.Pool`, `sync/atomic` | Other `sync` types, `TryLock`, `len` of a channel |
-| Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                                  | Floating-point numbers                            |
-| Strings     | Storing, joining and comparing with `==` and `!=`                                                                                        | Everything else                                   |
-| Functions   | Methods, closures, `defer`, `panic`, `recover`                                                                                           |                                                   |
-| `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                              | Everything else                                   |
-| Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                           |                                                   |
-| `bytes`     | `IndexByte`                                                                                                                              | Everything else                                   |
-| `errors`    | Everything                                                                                                                               |                                                   |
-| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                                 | Everything else                                   |
-| `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                                 | Deadlines and the rest                            |
-| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times                | Dates, formatting and time zones                  |
+| Area        | Supported                                                                                                                 | Not yet                          |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Concurrency | Goroutines, channels, `select`, `sync/atomic`, and all of `sync` but what is on the right                                 | `sync.Cond`, `sync.Map`          |
+| Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                   | Floating-point numbers           |
+| Strings     | Storing, joining and comparing with `==` and `!=`                                                                         | Everything else                  |
+| Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
+| `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                               | Everything else                  |
+| Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |
+| `bytes`     | `IndexByte`                                                                                                               | Everything else                  |
+| `errors`    | Everything                                                                                                                |                                  |
+| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                  | Everything else                  |
+| `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                  | Deadlines and the rest           |
+| `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times | Dates, formatting and time zones |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -168,8 +168,9 @@ affect the model.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit
   machines. The compiler can choose more for slices that never leave their
   function.
-- **One kind of data race is missed:** when two accesses are kept apart only by a
-  `select` that took its `default` case because a buffer was full or empty.
+- **One kind of data race is missed:** when two accesses are kept apart only by
+  something that Go does not count as synchronization: a `select` that took its
+  `default` case, a `TryLock` that failed, or the `len` of a channel.
 - **`recover`** works as in Go. If no deferred call can recover, a panic is reported
   where it happens, without running the deferred calls. The messages of Go's own
   panics lack details such as the index, so do not compare those.

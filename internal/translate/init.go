@@ -127,7 +127,7 @@ func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 				if call, ok := instr.(ssa.CallInstruction); ok {
 					calls = append(calls, instr)
 					callee, _ = c.pkg.callee(call.Common())
-					if callee != nil && isShim(callee) && (len(callee.Blocks) == 0 || slices.Contains(isolated, callee.Name())) {
+					if callee != nil && isShim(callee) && (len(callee.Blocks) == 0 || slices.Contains(isolated, callee.Name()) || isSyncMethod(call.Common())) {
 						// What it does with its arguments is no reason to connect
 						// it to its other calls, or to calls of other packages.
 					} else if callee != nil && ours(callee) {

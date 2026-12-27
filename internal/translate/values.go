@@ -178,42 +178,71 @@ var comparison = map[token.Token]string{
 }
 
 func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
-	t := in.X.Type()
-	c.checkType(t, c.pos(in))
+	return c.operate(in.Op, in.X.Type(), in.Type(), c.pos(in), x, y)
+}
+
+// isExtreme reports whether call is of min or max.
+func isExtreme(call *ssa.CallCommon) bool {
+	b, ok := call.Value.(*ssa.Builtin)
+	return ok && (b.Name() == "min" || b.Name() == "max")
+}
+
+// extreme returns the value of a call of min or max, and the text that it needs
+// before it.
+func (c *compiler) extreme(r *run, in *ssa.Call) (text, best string) {
+	t, pos := in.Type(), c.pos(in)
+	name := in.Call.Value.Name()
+	if !isNumber(t) {
+		c.unsupported(pos, "the builtin %s with %s", name, t)
+	}
+	op := map[string]token.Token{"min": token.LSS, "max": token.GTR}[name]
+	best = c.operand(r, in.Call.Args[0], pos)
+	for _, a := range in.Call.Args[1:] {
+		x := c.operand(r, a, pos)
+		var bound string
+		bound, best = r.let(c.name(in), fmt.Sprintf("IF %s THEN %s ELSE %s", c.operate(op, t, types.Typ[types.Bool], pos, x, best), x, best))
+		text += bound
+	}
+	return text, best
+}
+
+// operate returns the value of x op y, where both have type t.
+func (c *compiler) operate(op token.Token, t, result types.Type, pos token.Pos, x, y string) string {
+	c.checkType(t, pos)
 	if isSlice(t) { // one of them is nil
 		x, y = x+"[1]", y+"[1]"
 	}
-	if text, ok := c.bitOp(in.Op, t, x, y); isNumber(t) && ok {
+	if text, ok := c.bitOp(op, t, x, y); isNumber(t) && ok {
 		return text
 	}
 	if isDuration(t) {
-		if text, ok := durationOp(in.Op, x, y); ok {
+		if text, ok := durationOp(op, x, y); ok {
 			return text
 		}
 	}
-	if isString(t) && in.Op == token.ADD {
+	if isString(t) && op == token.ADD {
 		return fmt.Sprintf("(%s \\o %s)", x, y)
 	}
-	if !isNumber(t) && in.Op != token.EQL && in.Op != token.NEQ {
-		c.unsupported(c.pos(in), "the %s operator on %s", in.Op, t)
+	if !isNumber(t) && op != token.EQL && op != token.NEQ {
+		c.unsupported(pos, "the %s operator on %s", op, t)
 	}
 	if c.wide(t) {
-		if text, ok := wideOp(in.Op, t, x, y); ok {
+		if text, ok := wideOp(op, t, x, y); ok {
 			return text
 		}
 	}
-	if op, ok := comparison[in.Op]; ok {
+	if op, ok := comparison[op]; ok {
 		return fmt.Sprintf("(%s %s %s)", x, op, y)
 	}
-	if op, ok := arithmetic[in.Op]; ok {
-		return wrap(in.Type(), fmt.Sprintf("(%s %s %s)", x, op, y))
+	if op, ok := arithmetic[op]; ok {
+		return wrap(result, fmt.Sprintf("(%s %s %s)", x, op, y))
 	}
-	if in.Op == token.QUO {
-		return wrap(in.Type(), fmt.Sprintf("Quo(%s, %s)", x, y))
+	if op == token.QUO {
+		return wrap(result, fmt.Sprintf("Quo(%s, %s)", x, y))
 	}
-	if in.Op == token.REM {
+	if op == token.REM {
 		return fmt.Sprintf("Rem(%s, %s)", x, y)
 	}
-	c.unsupported(c.pos(in), "the %s operator", in.Op)
+	c.unsupported(pos, "the %s operator", op)
 	return ""
 }

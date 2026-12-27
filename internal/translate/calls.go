@@ -18,14 +18,15 @@ import (
 
 // The standard library implements errors.As and the functions of fmt with reflection.
 // Here, each call of them gets a function of its own, written for the types at
-// that call and added to the replacement of package errors.
+// that call and added to the replacement of package errors. So do the calls of the
+// generic functions of package sync, in its replacement.
 
 // userTypes is the import path of the names for the types at the calls.
 const userTypes = "user"
 
 // generated is the function for a call, or why there is none.
 // If that is because of a package that is not followed, needs is its path.
-type generated struct{ name, why, needs string }
+type generated struct{ pkg, name, why, needs string }
 
 type generator struct {
 	pkgs  []*packages.Package
@@ -33,11 +34,12 @@ type generator struct {
 	needs string            // for the current call
 	types *types.Package    // has an alias for each type that the source needs
 	calls map[token.Pos]generated
-	src   strings.Builder
+	src   map[string]*strings.Builder // by package
 }
 
 func newGenerator(pkgs []*packages.Package) *generator {
-	g := &generator{pkgs: pkgs, types: types.NewPackage(userTypes, userTypes), calls: map[token.Pos]generated{}}
+	g := &generator{pkgs: pkgs, types: types.NewPackage(userTypes, userTypes), calls: map[token.Pos]generated{},
+		src: map[string]*strings.Builder{"errors": {}, "sync": {}}}
 	for _, pkg := range pkgs {
 		g.pkg = pkg
 		g.addCalls()
@@ -65,13 +67,13 @@ func (g *generator) addCalls() {
 	}
 }
 
-// source returns the generated file.
-func (g *generator) source() string {
-	head := "package errors\n\n"
+// source returns the generated file of a package.
+func (g *generator) source(pkg string) string {
+	head := "package " + pkg + "\n\n"
 	if g.types.Scope().Len() > 0 {
 		head += fmt.Sprintf("import %q\n\nvar _ %s.T1\n\n", userTypes, userTypes)
 	}
-	return head + g.src.String()
+	return head + g.src[pkg].String()
 }
 
 func (g *generator) call(call *ast.CallExpr, generic bool) {
@@ -79,7 +81,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 	if !ok {
 		return
 	}
-	name, why := fmt.Sprintf("call%d", len(g.calls)+1), ""
+	pkg, name, why := "errors", fmt.Sprintf("call%d", len(g.calls)+1), ""
 	g.needs = ""
 	switch fn.FullName() {
 	case "errors.As":
@@ -90,13 +92,16 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 		why = g.formatted(name, call, generic, "vdstTw")
 	case "fmt.Sprintf":
 		why = g.formatted(name, call, generic, "vdstT")
+	case "sync.OnceValue", "sync.OnceValues":
+		pkg = "sync"
+		why = g.once(name, call, generic)
 	default:
 		return
 	}
 	if why != "" {
 		why = fn.FullName() + " with " + why
 	}
-	g.calls[call.Lparen] = generated{name, why, g.needs}
+	g.calls[call.Lparen] = generated{pkg, name, why, g.needs}
 }
 
 // alias returns a name for t in the generated file.
@@ -119,7 +124,7 @@ func (g *generator) as(name string, call *ast.CallExpr, generic bool) string {
 	if !ok || !types.IsInterface(ptr.Elem()) && !isError(ptr.Elem()) {
 		return "a target of type " + shortType(t)
 	}
-	fmt.Fprintf(&g.src, "func %s(err error, target any) bool {\n\tt, _ := target.(*%s)\n\treturn as(err, t)\n}\n\n", name, g.alias(ptr.Elem()))
+	fmt.Fprintf(g.src["errors"], "func %s(err error, target any) bool {\n\tt, _ := target.(*%s)\n\treturn as(err, t)\n}\n\n", name, g.alias(ptr.Elem()))
 	return ""
 }
 
@@ -129,7 +134,26 @@ func (g *generator) asType(name string, call *ast.CallExpr, generic bool) string
 		return "a type that may depend on a type parameter"
 	}
 	alias := g.alias(t)
-	fmt.Fprintf(&g.src, "func %s(err error) (%s, bool) { return asType[%s](err) }\n\n", name, alias, alias)
+	fmt.Fprintf(g.src["errors"], "func %s(err error) (%s, bool) { return asType[%s](err) }\n\n", name, alias, alias)
+	return ""
+}
+
+// once writes a function that does what sync.OnceValue or OnceValues does.
+func (g *generator) once(name string, call *ast.CallExpr, generic bool) string {
+	var results, vars []string
+	for v := range g.pkg.TypesInfo.TypeOf(call).(*types.Signature).Results().Variables() {
+		if generic && !hasNoTypeParams(v.Type()) {
+			return "a type that may depend on a type parameter"
+		}
+		results = append(results, g.alias(v.Type()))
+		vars = append(vars, fmt.Sprintf("v%d", len(vars)+1))
+	}
+	typ, vals := "func() ("+strings.Join(results, ", ")+")", strings.Join(vars, ", ")
+	fmt.Fprintf(g.src["sync"], "func %s(f %s) %s {\n", name, typ, typ)
+	for i, v := range vars {
+		fmt.Fprintf(g.src["sync"], "\tvar %s %s\n", v, results[i])
+	}
+	fmt.Fprintf(g.src["sync"], "\tonce := OnceFunc(func() { %s = f() })\n\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", vals, typ, vals)
 	return ""
 }
 
@@ -222,7 +246,7 @@ func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, ver
 	case len(wrapped) > 1:
 		result = fmt.Sprintf("&wrapErrors{text, notNil([]error{%s})}", strings.Join(wrapped, ", "))
 	}
-	fmt.Fprintf(&g.src, "func %s(%s) %s {\n%s\ttext := %s\n\treturn %s\n}\n\n",
+	fmt.Fprintf(g.src["errors"], "func %s(%s) %s {\n%s\ttext := %s\n\treturn %s\n}\n\n",
 		name, strings.Join(params, ", "), typ, body.String(), strings.Join(text, " + "), result)
 	return ""
 }
@@ -339,7 +363,7 @@ func (p *Package) callee(call *ssa.CallCommon) (fn *ssa.Function, why string) {
 		if g.why != "" {
 			return fn, g.why
 		}
-		return p.shims["errors"].Func(g.name), ""
+		return p.shims[g.pkg].Func(g.name), ""
 	}
 	return p.function(fn), ""
 }
