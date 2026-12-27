@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"go/token"
+	"go/types"
 	"maps"
 	"slices"
 	"strings"
@@ -225,6 +226,22 @@ func (c *compiler) describeShared(place *point, instr ssa.Instruction) {
 	}
 }
 
+// printText returns what an operation in a function that prints does.
+func printText(oper Op, instr ssa.Instruction) string {
+	if !oper.isOneOf(Read, ReadText, MapLen) {
+		return ""
+	}
+
+	_, args := sharedOp(instr)
+
+	typ := args[0].Type()
+	if oper == Read {
+		typ = elem(typ)
+	}
+
+	return fmt.Sprintf("read a %s to print it", shortName(types.Unalias(typ)))
+}
+
 // describeShim does the same for a point in a replacement, whose code reports do
 // not show.
 func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
@@ -239,6 +256,10 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 
 	if place.Op == MapNext {
 		place.Text = "Range of a sync.Map"
+	}
+
+	if isPrinter(instr.Parent()) {
+		place.Text = printText(place.Op, instr)
 	}
 
 	call, ok := instr.(ssa.CallInstruction)

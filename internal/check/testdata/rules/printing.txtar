@@ -1,0 +1,125 @@
+-- header --
+package p
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"sync"
+	"time"
+)
+
+type pair struct{ A, B int }
+
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x int
+var p = &pair{1, 2}
+var list = []int{1, 2}
+var table = map[int]int{1: 2}
+var b bytes.Buffer
+var _ = os.Exit
+var _ = fmt.Sprint
+var _ = sync.NewCond
+var _ bytes.Buffer
+var _ = time.Second
+-- printing without shared variables --
+//want ok
+//tla:model
+func model() { for i := range 2 { wg.Add(1); go func() { defer wg.Done(); fmt.Println("worker", i); fmt.Fprintln(os.Stderr, "done") }() }; wg.Wait() }
+-- race with a printed variable --
+//want data race: read x
+//tla:model
+func model() { go func() { x = 1 }(); fmt.Println(x) }
+-- race with a printed struct --
+//want data race: read a pair to print it
+//tla:model
+func model() { go func() { p.B = 1 }(); fmt.Printf("%v\n", p) }
+-- no race with a printed address --
+//want ok
+//tla:model
+func model() { go func() { p.B = 1 }(); fmt.Printf("%p %T %v\n", p, p, &p) }
+-- race with a printed slice --
+//want data race: read a []int to print it
+//tla:model
+func model() { go func() { list[1] = 1 }(); fmt.Println("list:", list) }
+-- race with a printed map --
+//want data race: read a map[int]int to print it
+//tla:model
+func model() { go func() { table[2] = 1 }(); fmt.Println(table) }
+-- printing under a lock --
+//want ok
+//tla:model
+func model() { go func() { mu.Lock(); defer mu.Unlock(); table[2] = 1; list[0] = 1; p.A = 3 }(); mu.Lock(); defer mu.Unlock(); fmt.Println(table, list, p) }
+-- race on a printed-to buffer --
+//want data race
+//tla:model
+func model() { go func() { fmt.Fprintf(&b, "%d", 1) }(); fmt.Fprintf(&b, "%d", 2) }
+-- race with a deferred print --
+//want data race: read x
+//tla:model
+func model() { go func() { x = 1 }(); defer fmt.Println(x) }
+-- printing in a goroutine --
+//want ok
+//tla:model
+func model() { go fmt.Println("a", 1); go fmt.Fprintf(os.Stdout, "%d", 2) }
+-- printing in an invariant --
+//want invariant
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func zero() bool { fmt.Println("x is", x); return x == 0 }
+-- how long it took --
+//want ok
+//tla:model
+func model() { start := time.Now(); mu.Lock(); mu.Unlock(); fmt.Printf("took %s (%v)\n", time.Since(start), time.Second) }
+-- race in a String method that printing calls --
+//want data race: read c.n
+type counter struct{ n int }
+func (c *counter) String() string { return fmt.Sprintf("n=%d", c.n) }
+var shared any = &counter{}
+//tla:model
+func model() { go func() { shared.(*counter).n++ }(); fmt.Println(shared) }
+-- no race without the String method --
+//want ok
+type counter struct{ n int }
+func (c *counter) String() string { return fmt.Sprintf("n=%d", c.n) }
+var shared = &counter{}
+//tla:model
+func model() { go func() { shared.n++ }(); fmt.Printf("%p\n", shared) }
+-- deadlock in a String method --
+//want deadlock
+type locked struct{ mu sync.Mutex; n int }
+func (l *locked) String() string { l.mu.Lock(); defer l.mu.Unlock(); return "locked" }
+//tla:model
+func model() { l := &locked{}; l.mu.Lock(); defer l.mu.Unlock(); fmt.Println("l:", l) }
+-- nil pointer with a String method --
+//want ok
+type counter struct{ n int }
+func (c *counter) String() string { return fmt.Sprintf("n=%d", c.n) }
+//tla:model
+func model() { var none *counter; var err *os.PathError; mu.Lock(); mu.Unlock(); fmt.Println(none, err) }
+-- writer that panics --
+//want panic
+//tla:model
+func model() { var none *bytes.Buffer; fmt.Fprintln(none, x) }
+-- terminal in a variable --
+//want unsupported: os.Stdout, a variable that has no model
+//tla:model
+func model() { out := os.Stdout; mu.Lock(); mu.Unlock(); out.Close() }
+-- wrong number of printed arguments --
+//want unsupported: fmt.Printf with arguments that do not match the format
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); fmt.Printf("%d %d\n", x) }
+-- struct in a text --
+//want unsupported: fmt.Sprint with %v for a value of type pair
+//tla:model
+func model() { x = len(fmt.Sprint(*p)) }
+-- text next to an interface --
+//want unsupported: fmt.Sprint with an interface next to a value that is not a string
+//tla:model
+func model() { x = len(fmt.Sprint(any(1), 2)) }
+-- printed struct with a lock --
+//want unsupported
+//tla:model
+func model() { v := &struct{ mu sync.Mutex; n int }{n: 1}; fmt.Println(v) }

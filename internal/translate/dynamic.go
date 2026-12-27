@@ -345,8 +345,13 @@ func (c *compiler) targets(call *ssa.CallCommon) []target {
 
 		for _, number := range c.uses.implementers(call.Value.Type()) {
 			methods := prog.MethodSets.MethodSet(c.uses.types[number-1])
-			method := prog.MethodValue(methods.Lookup(call.Method.Pkg(), call.Method.Name()))
-			targets = append(targets, target{number, c.pkg.function(method)})
+			method := c.pkg.function(prog.MethodValue(methods.Lookup(call.Method.Pkg(), call.Method.Name())))
+
+			if isDuration(c.uses.types[number-1]) && isPrinter(call.Value.Parent()) {
+				method = c.pkg.shims[pathErrors].Func("unseen")
+			}
+
+			targets = append(targets, target{number, method})
 		}
 
 		return targets

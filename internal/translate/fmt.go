@@ -1,0 +1,651 @@
+package translate
+
+import (
+	"fmt"
+	"go/ast"
+	"go/constant"
+	"go/token"
+	"go/types"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"golang.org/x/tools/go/ssa"
+)
+
+// A call of fmt gets a function that puts the text together from its arguments.
+//
+// Nobody in the program can see what it prints to the terminal. So if the results of
+// such a call are not used either, its function only does what others may notice: it
+// reads the variables that fmt reads and calls the methods that fmt calls. That also
+// works for formats and types whose text would not be supported.
+
+// formatCall is what a function of package fmt does.
+type formatCall struct {
+	writer  bool   // whether its first argument is a writer
+	format  bool   // whether it has a format
+	line    bool   // whether it ends the line
+	returns string // an error, a string, or what a writer does
+}
+
+const (
+	returnsError  = "error"
+	returnsString = "string"
+	returnsCount  = "(int, error)"
+)
+
+// printing has the names of the functions that print, or return what they would print.
+var printing = regexp.MustCompile(`^fmt\.(P|Fp|Sp)rint(f|ln|)$`)
+
+// formatOf returns what function does if that is to format text.
+func formatOf(function *types.Func) (formatCall, bool) {
+	name := function.FullName()
+	if name == "fmt.Errorf" {
+		return formatCall{writer: false, format: true, line: false, returns: returnsError}, true
+	}
+
+	parts := printing.FindStringSubmatch(name)
+	if parts == nil {
+		return formatCall{writer: false, format: false, line: false, returns: ""}, false
+	}
+
+	form := formatCall{writer: parts[1] == "Fp", format: parts[2] == "f", line: parts[2] == "ln", returns: returnsCount}
+	if parts[1] == "Sp" {
+		form.returns = returnsString
+	}
+
+	return form, true
+}
+
+// formatIn returns what call does if that is to format text.
+func formatIn(call *ssa.CallCommon) (formatCall, bool) {
+	if function := call.StaticCallee(); function != nil {
+		if object, ok := function.Object().(*types.Func); ok {
+			return formatOf(object)
+		}
+	}
+
+	return formatCall{writer: false, format: false, line: false, returns: ""}, false
+}
+
+// arguments returns what call passes to the function that callee returns.
+func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
+	form, ok := formatIn(call)
+	if !ok {
+		return call.Args
+	}
+
+	var args []ssa.Value
+	if form.writer && !isTerminal(call.Args[0]) {
+		args = append(args, call.Args[0])
+	}
+
+	last := call.Args[len(call.Args)-1]
+	if known, ok := last.(*ssa.Const); ok && known.IsNil() {
+		return args
+	}
+
+	spread := spreadOf(last)
+	if spread == nil {
+		c.unsupportedf(pos, "these arguments of %s", call.StaticCallee())
+	}
+
+	if function, _ := c.pkg.callee(call); function != nil && isPrinter(function) {
+		leaveOutPrivate(spread)
+	}
+
+	return append(args, spread...)
+}
+
+// leaveOutPrivate replaces the arguments of a function that prints by nil if nobody
+// can notice that it reads them.
+func leaveOutPrivate(args []ssa.Value) {
+	for index, val := range args {
+		if boxed, ok := val.(*ssa.MakeInterface); ok && isPlain(boxed.X.Type()) && private(boxed.X) {
+			args[index] = ssa.NewConst(nil, boxed.Type())
+		}
+	}
+}
+
+// isPrinted reports whether functions of fmt that format boxed are all that uses it.
+func isPrinted(boxed *ssa.MakeInterface) bool {
+	for _, use := range usesOf(boxed) {
+		array := spreadWith(use)
+		if array == nil || !slices.ContainsFunc(*array.Referrers(), isFormatted) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// spreadWith returns the array for a variadic call that use sets an element of, if any.
+func spreadWith(use ssa.Instruction) *ssa.Alloc {
+	store, isStore := use.(*ssa.Store)
+	if !isStore {
+		return nil
+	}
+
+	addr, isElem := store.Addr.(*ssa.IndexAddr)
+	if !isElem {
+		return nil
+	}
+
+	array, isAlloc := addr.X.(*ssa.Alloc)
+	if !isAlloc || !isSpread(array) {
+		return nil
+	}
+
+	return array
+}
+
+// isFormatted reports whether use passes the arguments of a call to a function of fmt.
+func isFormatted(use ssa.Instruction) bool {
+	sliced, ok := use.(*ssa.Slice)
+	if !ok || spreadOf(sliced) == nil {
+		return false
+	}
+
+	return !slices.ContainsFunc(usesOf(sliced), func(use ssa.Instruction) bool {
+		call, isCall := use.(ssa.CallInstruction)
+		if !isCall {
+			return true
+		}
+
+		_, formats := formatIn(call.Common())
+
+		return !formats
+	})
+}
+
+// isPlain reports whether typ refers to memory that fmt only reads: it calls no
+// methods to show it, and does not go on to other memory. If no other goroutine
+// knows that memory, nobody can notice that a program prints it.
+func isPlain(typ types.Type) bool {
+	if formatsItself(typ) {
+		return false
+	}
+
+	switch under := typ.Underlying().(type) {
+	case *types.Pointer:
+		return hasOnlyValues(under.Elem())
+	case *types.Slice:
+		return hasOnlyValues(under.Elem())
+	case *types.Map:
+		return hasOnlyValues(under.Key()) && hasOnlyValues(under.Elem())
+	default:
+		return false
+	}
+}
+
+func hasOnlyValues(typ types.Type) bool {
+	if formatsItself(typ) {
+		return false
+	}
+
+	switch under := typ.Underlying().(type) {
+	case *types.Basic, *types.Chan, *types.Signature, *types.Pointer:
+		return true
+	case *types.Array:
+		return hasOnlyValues(under.Elem())
+	case *types.Struct:
+		for field := range under.Fields() {
+			if !hasOnlyValues(field.Type()) {
+				return false
+			}
+		}
+
+		return !isMutex(typ)
+	default:
+		return false
+	}
+}
+
+// formatsItself reports whether fmt may call methods of a value.
+func formatsItself(typ types.Type) bool {
+	methods := types.NewMethodSet(typ)
+
+	return slices.ContainsFunc([]string{"Error", "String", "GoString", "Format"}, func(name string) bool {
+		return methods.Lookup(nil, name) != nil
+	})
+}
+
+// isTerminal reports whether val is os.Stdout or os.Stderr as the writer of a call of
+// fmt. The function for the call does not get it.
+func isTerminal(val ssa.Value) bool {
+	boxed, ok := val.(*ssa.MakeInterface)
+	if !ok || !loadsTerminal(boxed.X) {
+		return false
+	}
+
+	for _, use := range usesOf(boxed) {
+		call, isCall := use.(ssa.CallInstruction)
+		if !isCall {
+			return false
+		}
+
+		form, _ := formatIn(call.Common())
+		if !form.writer || call.Common().Args[0] != val {
+			return false
+		}
+	}
+
+	return true
+}
+
+// usesOf returns the instructions that use val, without those for debuggers.
+func usesOf(val ssa.Value) []ssa.Instruction {
+	return slices.DeleteFunc(slices.Clone(*val.Referrers()), func(use ssa.Instruction) bool {
+		_, ok := use.(*ssa.DebugRef)
+
+		return ok
+	})
+}
+
+// loadsTerminal reports whether val is the value of os.Stdout or os.Stderr.
+func loadsTerminal(val ssa.Value) bool {
+	load, isOp := val.(*ssa.UnOp)
+	if !isOp || load.Op != token.MUL {
+		return false
+	}
+
+	global, isGlobal := load.X.(*ssa.Global)
+
+	return isGlobal && isTerminalVar(global.Object())
+}
+
+func isTerminalVar(object types.Object) bool {
+	return object != nil && object.Pkg() != nil && object.Pkg().Path() == "os" &&
+		(object.Name() == "Stdout" || object.Name() == "Stderr")
+}
+
+// onlyPrints reports whether instr gets such a writer for calls of fmt.
+func onlyPrints(instr ssa.Instruction) bool {
+	switch inst := instr.(type) {
+	case *ssa.MakeInterface:
+		return isTerminal(inst)
+	case *ssa.UnOp:
+		if !loadsTerminal(inst) {
+			return false
+		}
+
+		for _, use := range usesOf(inst) {
+			if boxed, ok := use.(*ssa.MakeInterface); !ok || !isTerminal(boxed) {
+				return false
+			}
+		}
+
+		return true
+	default:
+		return false
+	}
+}
+
+// ignoredCall returns the call in node whose results node ignores, if any.
+func ignoredCall(node ast.Node) *ast.CallExpr {
+	var call *ast.CallExpr
+
+	switch node := node.(type) {
+	case *ast.ExprStmt:
+		call, _ = ast.Unparen(node.X).(*ast.CallExpr)
+	case *ast.DeferStmt:
+		call = node.Call
+	case *ast.GoStmt:
+		call = node.Call
+	case *ast.AssignStmt:
+		for _, target := range node.Lhs {
+			if name, ok := target.(*ast.Ident); !ok || name.Name != "_" {
+				return nil
+			}
+		}
+
+		call, _ = ast.Unparen(node.Rhs[0]).(*ast.CallExpr)
+	}
+
+	return call
+}
+
+// formatter is a function in the making that takes the arguments that are formatted.
+type formatter struct {
+	*generator
+
+	req     *request
+	call    formatCall
+	silent  bool // whether nobody can see the text
+	args    []ast.Expr
+	next    int // the argument whose turn it is
+	params  []string
+	text    []string        // expressions for the parts of the text
+	wrapped []string        // the arguments for w
+	body    strings.Builder // what comes before the text
+}
+
+// callFormat writes a function that does what a call of package fmt does.
+func (g *generator) callFormat(req *request, call formatCall) string {
+	if req.call.Ellipsis.IsValid() {
+		return "arguments in a slice"
+	}
+
+	out := new(formatter)
+	out.generator, out.req, out.call, out.args = g, req, call, req.call.Args
+
+	writer := ""
+
+	if call.writer {
+		writer = out.addWriter()
+	}
+
+	out.silent = call.returns == returnsCount && writer == "" && g.ignored[req.call]
+
+	var why string
+	if call.format {
+		why = out.addFormat()
+	} else {
+		why = out.addValues()
+	}
+
+	if why != "" {
+		return why
+	}
+
+	if out.silent {
+		req.name = printer + req.name
+	}
+
+	fmt.Fprintf(g.src[pathErrors], "func %s(%s) %s {\n%s%s}\n\n",
+		req.name, strings.Join(out.params, ", "), call.returns, out.body.String(), out.result(writer))
+
+	return ""
+}
+
+// addWriter adds the writer and returns an expression for it, or "" for the terminal.
+func (f *formatter) addWriter() string {
+	arg := ast.Unparen(f.args[0])
+	f.args = f.args[1:]
+
+	switch name := arg.(type) {
+	case *ast.SelectorExpr:
+		if isTerminalVar(f.pkg.TypesInfo.Uses[name.Sel]) {
+			return ""
+		}
+	case *ast.Ident:
+		if isTerminalVar(f.pkg.TypesInfo.Uses[name]) {
+			return ""
+		}
+	}
+
+	typ := f.pkg.TypesInfo.TypeOf(arg)
+	f.params = append(f.params, "w interface{ Write([]byte) (int, error) }")
+
+	// Calling the method of a known type leaves nothing to choose from.
+	if !types.IsInterface(typ) && f.req.knows(typ) {
+		fmt.Fprintf(&f.body, "\tto, _ := w.(%s)\n", f.alias(typ))
+
+		return "to"
+	}
+
+	return "w"
+}
+
+// result returns the end of the function, given its writer.
+func (f *formatter) result(writer string) string {
+	if f.silent {
+		return "\treturn 0, nil\n"
+	}
+
+	text := "\ttext := " + strings.Join(append([]string{`""`}, f.text...), " + ") + "\n"
+
+	switch {
+	case f.call.returns == returnsString:
+		return text + "\treturn text\n"
+	case f.call.returns == returnsError && len(f.wrapped) == 0:
+		return text + "\treturn &errorString{text}\n"
+	case f.call.returns == returnsError && len(f.wrapped) == 1:
+		return text + fmt.Sprintf("\treturn &wrapError{text, %s}\n", f.wrapped[0])
+	case f.call.returns == returnsError:
+		return text + fmt.Sprintf("\treturn &wrapErrors{text, notNil([]error{%s})}\n", strings.Join(f.wrapped, ", "))
+	case writer == "":
+		return text + "\treturn len(text), nil\n"
+	default:
+		return text + fmt.Sprintf("\treturn %s.Write([]byte(text))\n", writer)
+	}
+}
+
+// addValues adds arguments without a format. Like Go, it puts a space between two of
+// them if none is a string, or if they are a line.
+func (f *formatter) addValues() string {
+	for index := range f.args {
+		if index > 0 && !f.silent {
+			space, why := f.spaceBefore(index)
+			if why != "" {
+				return why
+			}
+
+			f.text = append(f.text, strconv.Quote(space))
+		}
+
+		why := f.addArg("v")
+		if why != "" {
+			return why
+		}
+	}
+
+	if f.call.line {
+		f.text = append(f.text, `"\n"`)
+	}
+
+	return ""
+}
+
+func (f *formatter) spaceBefore(index int) (string, string) {
+	left, right := f.pkg.TypesInfo.TypeOf(f.args[index-1]), f.pkg.TypesInfo.TypeOf(f.args[index])
+
+	switch {
+	case f.call.line:
+		return " ", ""
+	case isString(left) || isString(right):
+		return "", ""
+	case types.IsInterface(left) || types.IsInterface(right):
+		return "", "an interface next to a value that is not a string"
+	default:
+		return " ", ""
+	}
+}
+
+// verbs are what a format has for values: flags, a width, a precision and a letter.
+var verbs = regexp.MustCompile(`^([-+# 0]*)([0-9]*|\*)(\.(?:[0-9]*|\*))?([a-zA-Z%])`)
+
+// addFormat adds the text of the format and its arguments, or returns why it cannot.
+func (f *formatter) addFormat() string {
+	known := f.pkg.TypesInfo.Types[f.args[0]].Value
+	if known == nil {
+		return "a format that is not constant"
+	}
+
+	format := constant.StringVal(known)
+	f.args = f.args[1:]
+
+	for {
+		literal, after, found := strings.Cut(format, "%")
+		f.text = append(f.text, strconv.Quote(literal))
+
+		if !found {
+			break
+		}
+
+		verb := verbs.FindString(after)
+		if after == "" {
+			return "% at the end"
+		}
+
+		if verb == "" {
+			return "a % without a verb in the format"
+		}
+
+		format = after[len(verb):]
+
+		why := f.addVerb(verb)
+		if why != "" {
+			return why
+		}
+	}
+
+	if f.next != len(f.args) {
+		return mismatch
+	}
+
+	return ""
+}
+
+// printer starts the names of the functions that print to the terminal.
+const printer = "print_"
+
+// isLook reports whether function is the one of the replacement of package errors that
+// reads all elements of a slice.
+func isLook(function *ssa.Function) bool {
+	origin := function.Origin()
+
+	return origin != nil && isShim(origin) && origin.Name() == "look"
+}
+
+func isPrinter(function *ssa.Function) bool {
+	return isShim(function) && strings.HasPrefix(function.Name(), printer)
+}
+
+const mismatch = "arguments that do not match the format"
+
+func (f *formatter) addVerb(verb string) string {
+	if verb[len(verb)-1] == '%' {
+		f.text = append(f.text, `"%"`)
+
+		return ""
+	}
+
+	if !f.silent && !f.hasText(verb) {
+		return fmt.Sprintf("%%%s in the format", verb)
+	}
+
+	for range strings.Count(verb, "*") { // a width or precision in an argument
+		if f.next == len(f.args) {
+			return mismatch
+		}
+
+		f.addParam()
+	}
+
+	if f.next == len(f.args) {
+		return mismatch
+	}
+
+	return f.addArg(verb)
+}
+
+// hasText reports whether the text of verb is supported.
+func (f *formatter) hasText(verb string) bool {
+	switch verb {
+	case "v", "+v", "d", "s", "t", "T":
+		return true
+	case "w":
+		return f.call.returns == returnsError
+	default:
+		return false
+	}
+}
+
+// addParam adds a parameter for the next argument and returns its name.
+func (f *formatter) addParam() string {
+	f.next++
+	param := fmt.Sprintf("a%d", f.next)
+	f.params = append(f.params, param+" any")
+
+	return param
+}
+
+// addArg adds the next argument, which is formatted with verb, or returns why it
+// cannot.
+func (f *formatter) addArg(verb string) string {
+	typ, param := f.pkg.TypesInfo.TypeOf(f.args[f.next]), f.addParam()
+	val, letter := "v"+param[1:], rune(verb[len(verb)-1])
+
+	switch {
+	case f.addWithoutValue(letter, typ, param):
+		return ""
+	case !f.req.knows(typ):
+		return dependent
+	case f.silent:
+		return f.readArg(verb, typ, param, val)
+	case holdsAny(typ) && (letter == 'v' || letter == 's'):
+		if f.hasFormatter() {
+			return fmt.Sprintf("%%%s for a value that may format itself", verb)
+		}
+
+		f.text = append(f.text, fmt.Sprintf("format%c(%s)", unicode.ToUpper(letter), param))
+
+		return ""
+	}
+
+	form, ok := f.format(letter, typ, val)
+	if !ok {
+		return fmt.Sprintf("%%%s for a value of type %s", verb, shortName(typ))
+	}
+
+	fmt.Fprintf(&f.body, "\t%s, _ := %s.(%s)\n", val, param, form.typ)
+	f.addText(letter, form, val, "s"+param[1:])
+
+	return ""
+}
+
+// addWithoutValue adds an argument if fmt does not look at its value.
+func (f *formatter) addWithoutValue(letter rune, typ types.Type, param string) bool {
+	switch {
+	case letter == 'T':
+		f.text = append(f.text, "typeName("+param+")")
+	case isNil(typ):
+		f.text = append(f.text, strconv.Quote(noValue(letter)))
+	default:
+		return letter == 'p' && f.silent
+	}
+
+	return true
+}
+
+// holdsAny reports whether typ is that of an interface that may hold something else than
+// an error.
+func holdsAny(typ types.Type) bool { return types.IsInterface(typ) && !isError(typ) }
+
+func isNil(typ types.Type) bool {
+	basic, ok := typ.(*types.Basic)
+
+	return ok && basic.Kind() == types.UntypedNil
+}
+
+// noValue returns the text of nil.
+func noValue(verb rune) string {
+	if verb == 'v' {
+		return "<nil>"
+	}
+
+	return fmt.Sprintf("%%!%c(<nil>)", verb)
+}
+
+// addText adds the text of val, which has been formatted with verb. If that takes
+// more than an expression, it is put in a variable called name.
+func (f *formatter) addText(verb rune, form formatted, val, name string) {
+	if verb == 'w' {
+		f.wrapped = append(f.wrapped, val)
+	}
+
+	switch {
+	case form.method:
+		fmt.Fprintf(&f.body, "\t%s := %q\n\tif %s != nil {\n\t\t%s = %s\n\t}\n",
+			name, noValue(verb), val, name, form.expr)
+	case form.expr == val: // a bool
+		fmt.Fprintf(&f.body, "\t%s := \"false\"\n\tif %s {\n\t\t%s = \"true\"\n\t}\n", name, val, name)
+	default:
+		name = form.expr
+	}
+
+	f.text = append(f.text, name)
+}

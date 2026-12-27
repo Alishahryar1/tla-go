@@ -1,0 +1,58 @@
+The functions of package fmt that print, or return text without a format.
+Functions: sprint sprintln fprint fprintf fprintln counts terminal deferred ownWriter noWriter nils
+-- programs --
+type level int
+func (l level) String() string { calls++; return "level" }
+type name string
+type broken struct{ why string }
+func (b *broken) Error() string { return b.why }
+type pair struct { A, B int; Name string }
+type nested struct { L level; hidden level; List []level; p *int }
+type upper struct { text []string; fails bool }
+func (u *upper) Write(p []byte) (int, error) {
+	if u.fails { return 1, errFails }
+	u.text = append(u.text, strings.ToUpper(string(p)))
+	return len(p), nil
+}
+
+var calls int
+var errFails = errors.New("fails")
+
+func same(checks ...bool) int { n := 0; for i, ok := range checks { if ok { n |= 1 << i } }; return n }
+func sprint() int {
+	var err error = &broken{"b"}
+	return same(fmt.Sprint() == "", fmt.Sprint("a", "b", 1, 2, true, "c") == "ab1 2 truec", fmt.Sprint(1, -2, uint8(3)) == "1 -2 3",
+		fmt.Sprint(name("x"), name("y"), level(1), level(2)) == "xylevel level", fmt.Sprint("a", err, "b") == "abb", fmt.Sprint(any(5)) == "5",
+		fmt.Sprint("n", any(5), "m") == "n5m")
+}
+func sprintln() int {
+	return same(fmt.Sprintln() == "\n", fmt.Sprintln("a", 1, "b", true) == "a 1 b true\n", fmt.Sprintln(any("x"), any(2), level(3)) == "x 2 level\n",
+		fmt.Sprintf("%+v %+v", 3, "a") == "3 a")
+}
+func fprint() int { var b strings.Builder; fmt.Fprint(&b, "a", 1, 2); fmt.Fprint(&b, "%d"); return same(b.String() == "a1 2%d") }
+func fprintf() int { var b bytes.Buffer; for i := range 3 { fmt.Fprintf(&b, "%d-%s;", i, name("n")) }; return same(b.String() == "0-n;1-n;2-n;") }
+func fprintln() int { u := &upper{}; var w io.Writer = u; fmt.Fprintln(w, "ab", 1); fmt.Fprintln(u); return same(len(u.text) == 2, u.text[0] == "AB 1\n", u.text[1] == "\n") }
+func counts() int {
+	n, err := fmt.Println("four", 1)
+	m, _ := fmt.Fprintf(os.Stderr, "%d", 123)
+	k, _ := fmt.Print("é")
+	return n*1000 + m*100 + k*10 + same(err == nil)
+}
+func terminal() int {
+	calls = 0
+	x := 5
+	fmt.Println("x", x, level(1), &pair{1, 2, "c"}, pair{}, []int{1, 2}, map[string]int{"a": 1}, &x, any(level(2)))
+	fmt.Printf("%5d %-3s|%x %q %#v %8.3s %*d %p %T %%\n", x, "a", level(3), level(4), level(5), "abc", 4, 7, &x, level(6))
+	fmt.Fprintf(os.Stdout, "%v %+v\n", nested{L: 1, hidden: 2, List: []level{3, 4}, p: &x}, &nested{L: 5})
+	fmt.Fprint(os.Stderr, func() {}, make(chan int), time.Second, time.Since(time.Now()) > 0, &broken{"b"}, error(nil), nil)
+	_, _ = fmt.Print(level(7), []level{1, 2})
+	return calls
+}
+func deferred() int {
+	u := &upper{}
+	func() { x := 1; defer fmt.Println("done", x); defer fmt.Fprintf(u, "%d.", x); x = 2; defer fmt.Fprint(u, x) }()
+	return same(len(u.text) == 2, u.text[0] == "2", u.text[1] == "1.")
+}
+func ownWriter() int { n, err := fmt.Fprint(&upper{fails: true}, "abc"); return n*10 + same(err == errFails) }
+func noWriter() (n int) { defer func() { recover(); n = 7 }(); var u io.Writer; fmt.Fprint(u, "a"); return 1 }
+func nils() int { return same(fmt.Sprint(nil) == "<nil>", fmt.Sprintln(nil, error(nil)) == "<nil> <nil>\n", fmt.Sprintf("%v", nil) == "<nil>") }

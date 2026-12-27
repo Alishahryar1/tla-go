@@ -322,6 +322,12 @@ func (c *compiler) bulk(cur *run, instr ssa.Instruction) (string, []string) {
 	call := as[ssa.Call](instr)
 	pos, args := c.pos(call), call.Call.Args
 
+	if function := call.Call.StaticCallee(); function != nil && isLook(function) {
+		from := c.operand(cur, args[0], pos)
+
+		return "", []string{elemAccess(from+"[1]", from+"[2]", sliceType(args[0].Type()).Elem(), false)}
+	}
+
 	for _, arg := range args {
 		if !isSlice(arg.Type()) && !isString(arg.Type()) {
 			c.unsupportedf(pos, "the builtin %s with %s", call.Call.Value.Name(), arg.Type())
@@ -424,7 +430,7 @@ func (c *compiler) appended(cur *run, call *ssa.Call, typ types.Type) (string, s
 // The compiler turns append(s, x, y) into append(s, tmp[:]...), where tmp is a
 // new array that holds x and y. An array in memory that nobody reads again only
 // makes more states, so the model takes the values themselves and leaves out
-// all instructions that deal with the array. The same goes for fmt.Sprintf.
+// all instructions that deal with the array. The same goes for the functions of fmt.
 
 // spreadOf returns x and y if val is such a tmp[:].
 func spreadOf(val ssa.Value) []ssa.Value {
@@ -490,15 +496,26 @@ func elemStore(use ssa.Instruction) (int64, *ssa.Store) {
 // isSpread reports whether the compiler made the array for a variadic call.
 func isSpread(array *ssa.Alloc) bool { return array.Comment == "varargs" }
 
-// spreads reports whether use passes val, a tmp[:], to append or fmt.Sprintf.
+// spreads reports whether use passes val, a tmp[:], to append or a function of fmt.
 func spreads(use ssa.Instruction, val ssa.Value) bool {
+	if call, ok := use.(ssa.CallInstruction); ok {
+		if _, ok := formatIn(call.Common()); ok {
+			return true
+		}
+	}
+
 	call, ok := use.(*ssa.Call)
 
-	return ok && (bulkOp(&call.Call) == Append || isFormat(&call.Call)) && call.Call.Args[0] != val
+	return ok && bulkOp(&call.Call) == Append && call.Call.Args[0] != val
 }
 
-// leftOut reports whether instr deals with an array that the model leaves out.
+// leftOut reports whether instr deals with an array that the model leaves out, or with
+// the terminal.
 func leftOut(instr ssa.Instruction) bool {
+	if onlyPrints(instr) {
+		return true
+	}
+
 	val, _ := instr.(ssa.Value)
 	if store, ok := instr.(*ssa.Store); ok {
 		val = store.Addr
@@ -531,7 +548,7 @@ func operands(instr ssa.Instruction) []ssa.Value {
 	}
 
 	for _, operand := range instr.Operands(nil) {
-		if *operand == nil {
+		if *operand == nil || isTerminal(*operand) {
 			continue
 		}
 

@@ -67,7 +67,7 @@ func read(t *testing.T, archive *txtar.Archive) functions {
 
 func (f *functions) findImports() {
 	packages := []string{
-		"bytes", "container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "runtime",
+		"bytes", "container/list", "container/ring", "context", "errors", "fmt", "io", "maps", "os", "runtime",
 		"runtime/debug", "slices", "strings", "sync", "sync/atomic", "time", "unicode", "unicode/utf8",
 	}
 
@@ -92,7 +92,7 @@ func (f *functions) runInGo(t *testing.T) {
 
 	var calls strings.Builder
 	for _, name := range f.names {
-		fmt.Fprintf(&calls, "\tprintln(%s())\n", name)
+		fmt.Fprintf(&calls, "\tprintln(\"result\", %s())\n", name)
 	}
 
 	text := "package main\n\n" + f.imports + "var hits int\n" + f.text + "\nfunc main() {\n" + calls.String() + "}\n"
@@ -105,7 +105,10 @@ func (f *functions) runInGo(t *testing.T) {
 		t.Fatalf("go run: %v\n%s", err, out)
 	}
 
-	f.results = strings.Fields(string(out))
+	for _, found := range regexp.MustCompile(`result (-?\d+)\r?\n`).FindAllSubmatch(out, -1) {
+		f.results = append(f.results, string(found[1]))
+	}
+
 	if len(f.results) != len(f.names) {
 		t.Fatalf("go run printed %d results, want %d:\n%s", len(f.results), len(f.names), out)
 	}

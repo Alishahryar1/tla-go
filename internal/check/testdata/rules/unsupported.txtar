@@ -21,11 +21,11 @@ func model() { mu.Lock(); mu.Unlock(); p := pool; p.Get() }
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%q", "a") }
 -- flag in a format --
-//want unsupported: fmt.Errorf with %+ in the format
+//want unsupported: fmt.Errorf with %+d in the format
 
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%+v", x) }
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%+d", x) }
 -- unfinished format --
 //want unsupported: fmt.Errorf with % at the end
 
@@ -106,7 +106,7 @@ func model() { mu.Lock(); mu.Unlock(); _ = f(1) }
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%w", errors.New("a")) }
 -- padded number --
-//want unsupported: fmt.Sprintf with %0 in the format
+//want unsupported: fmt.Sprintf with %02d in the format
 
 
 //tla:model
@@ -117,18 +117,18 @@ func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%02d", x) }
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%v", []int{1}) }
--- deferred text --
-//want unsupported: fmt.Sprintf in a go or defer statement
+-- numbered argument --
+//want unsupported: fmt.Sprintf with a % without a verb in the format
 
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); defer fmt.Sprintf("%d", x) }
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%[1]d", x) }
 -- other function of fmt --
-//want unsupported: calling fmt.Sprint, which has no model
+//want unsupported: calling fmt.Append, which has no model
 
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprint(x) }
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Append(nil, x) }
 -- errors.As as a value --
 //want unsupported: calling errors.As, which has no model
 

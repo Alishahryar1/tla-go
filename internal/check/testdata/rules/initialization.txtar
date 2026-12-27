@@ -147,7 +147,29 @@ func notDone() bool { return !done }
 //want unsupported
 type str struct{}
 func (str) String() string { x = 5; return "" }
+var text = fmt.Append(nil, str{})
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a method that makes a text --
+//want invariant
+type str struct{}
+func (str) String() string { x = 5; return "" }
 var text = fmt.Sprint(str{})
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a method called to print --
+//want invariant
+type str struct{}
+func (str) String() string { x = 5; return "" }
+func init() { fmt.Fprintln(os.Stderr, "start", str{}) }
 
 //tla:model
 func model() { done = x == 5 }

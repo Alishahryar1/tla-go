@@ -128,7 +128,7 @@ package could not be checked.
 | `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
 | `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
 | `errors`    | Everything                                                                                                                |                                  |
-| `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                  | Everything else                  |
+| `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`          | Everything else                  |
 | `context`   | Everything                                                                                                                |                                  |
 | `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times | Dates, formatting and time zones |
 
@@ -194,8 +194,11 @@ affect the model.
   number, string or boolean, or has an `Error` or `String` method. For other values
   the check stops with an error.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
-  `fmt.Errorf` or `fmt.Sprintf` panics, that is reported as a panic. Go puts it in
-  the text instead.
+  a function of `fmt` panics, that is reported as a panic. Go puts it in the text
+  instead.
+- **Printing** to `os.Stdout` or `os.Stderr` works with every format. What is printed
+  is not part of the model, unless the program uses the results of the call. But
+  the model does read what Go reads to print it, so it finds data races there.
 
 ## Contributing
 

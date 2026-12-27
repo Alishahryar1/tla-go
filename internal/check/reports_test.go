@@ -68,6 +68,17 @@ func TestLongStringsAddNoStates(t *testing.T) {
 	}
 }
 
+// Nobody can see what a program prints, so the text is no part of the states.
+func TestPrintingAddsNoStates(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	without, with := checkReport(t, "without printing").States, checkReport(t, "with printing").States
+	if without != with {
+		t.Errorf("%d states without printing and %d with it", without, with)
+	}
+}
+
 // Variables that have no room in the memory of their goroutine work like all others.
 func TestLargeMemory(t *testing.T) {
 	t.Parallel()

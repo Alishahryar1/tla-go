@@ -60,7 +60,7 @@ const (
 	MapClear
 	MapNext
 	ChanLen
-	ReadText
+	ReadText // or the elements of any slice
 	Crash
 )
 
@@ -168,6 +168,10 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 
 	if isAtomic(function) {
 		return Atomic, call.Args
+	}
+
+	if isLook(function) {
+		return ReadText, call.Args
 	}
 
 	oper := syncOp(function)
