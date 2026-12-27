@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
+//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -143,10 +143,11 @@ func isShim(function *ssa.Function) bool {
 }
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
-// replacement uses, so that it takes care of races itself. What package bytes works on
-// belongs to its callers, and so do what is printed and generators of random numbers.
+// replacement uses, so that it takes care of races itself. What packages bytes and binary
+// work on belongs to their callers, and so do what is printed, what a builtin changes in
+// a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
-	if !isShim(function) || isPrinter(function) {
+	if !isShim(function) || isPrinter(function) || runsBuiltin(function) {
 		return false
 	}
 
@@ -154,7 +155,13 @@ func usesOwnMemory(function *ssa.Function) bool {
 		return isAtomic(function)
 	}
 
-	return function.Pkg == nil || function.Pkg.Pkg.Path() != shimPath+pathBytes
+	if function.Pkg == nil {
+		return true
+	}
+
+	path := function.Pkg.Pkg.Path()
+
+	return path != shimPath+pathBytes && path != shimPath+pathBinary
 }
 
 // isAtomic reports whether function runs in one step.
@@ -286,6 +293,7 @@ func shimmedInPart() []string { return append(selfContained(), pathLog) }
 // selfContained returns those of them whose replacements need no other than that of strings.
 func selfContained() []string {
 	return []string{
-		pathStrings, pathBytes, pathMath, pathBits, pathGodebug, pathRand, pathRandV2, "unicode", "unicode/utf8",
+		pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathGodebug, pathRand, pathRandV2,
+		"unicode", "unicode/utf8",
 	}
 }

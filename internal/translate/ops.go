@@ -70,12 +70,12 @@ func (o Op) verb() string {
 		Read: verbRead, Write: "write", Lock: "lock", Unlock: "unlock",
 		WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
 		TryLock: "try to lock", TryWriteLock: "try to lock", TryReadLock: "try to read-lock",
-		Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
+		Send: "send", Receive: "receive from", Close: builtinClose, Add: "add to", Done: "done", Wait: "wait for",
 		AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap",
 		AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to", AtomicAnd: "clear bits of",
 		AtomicOr: "set bits of",
-		Append:   "append to", Copy: "copy to", Clear: "clear",
-		MapGet: verbRead, MapSet: "write", MapLen: verbRead, MapDelete: "delete", MapClear: "clear",
+		Append:   "append to", Copy: "copy to", Clear: builtinClear,
+		MapGet: verbRead, MapSet: "write", MapLen: verbRead, MapDelete: builtinDelete, MapClear: builtinClear,
 		MapNext: "range over", ChanLen: verbRead, ReadText: verbRead, Crash: "",
 	}[o]
 }
@@ -218,7 +218,7 @@ func builtinOp(call *ssa.CallCommon) Op {
 	}
 
 	switch {
-	case builtin.Name() == "close":
+	case builtin.Name() == builtinClose:
 		return Close
 	case builtin.Name() == "len" && isChan(call.Args[0].Type()):
 		return ChanLen

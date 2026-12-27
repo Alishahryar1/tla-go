@@ -1,0 +1,39 @@
+Functions: puts appends varints overflows orders natives names readers fast
+-- programs --
+var numbers = []uint64{0, 1, 127, 128, 255, 256, 300, 65535, 65536, 1<<31 - 1, 1 << 31, 1<<32 - 1, 1 << 32, 1<<63 - 1, 1 << 63, 1<<64 - 1, 0x0123456789abcdef}
+
+func hash(p []byte) int { n := len(p); for _, b := range p { n = (n*31 + int(b)) % 100003 }; return n }
+func bit(b bool) int { if b { return 1 }; return 0 }
+func each(f func(v uint64) int) int { n := 0; for _, v := range numbers { n = (n*17 + f(v) + 3) % 100003 }; return n }
+func all(o binary.ByteOrder, v uint64) int {
+	p := make([]byte, 14)
+	o.PutUint16(p, uint16(v))
+	o.PutUint32(p[2:], uint32(v))
+	o.PutUint64(p[6:], v)
+	return hash(p) + bit(o.Uint16(p) == uint16(v)) + 2*bit(o.Uint32(p[2:]) == uint32(v)) + 4*bit(o.Uint64(p[6:]) == v)
+}
+func puts() int { return each(func(v uint64) int { return all(binary.LittleEndian, v)*3 + all(binary.BigEndian, v) }) }
+func orders() int { n := 0; for i, o := range []binary.ByteOrder{binary.BigEndian, binary.LittleEndian} { n += (i + 1) * all(o, 0x0102030405060708) }; return n }
+func appends() int {
+	return each(func(v uint64) int {
+		p := binary.LittleEndian.AppendUint16([]byte{9}, uint16(v))
+		p = binary.BigEndian.AppendUint32(p, uint32(v))
+		p = binary.LittleEndian.AppendUint64(p, v)
+		return hash(p)
+	})
+}
+func varints() int {
+	return each(func(v uint64) int {
+		p := make([]byte, binary.MaxVarintLen64)
+		n := binary.PutUvarint(p, v)
+		u, k := binary.Uvarint(p)
+		q := binary.AppendVarint(nil, int64(v))
+		i, l := binary.Varint(q)
+		return hash(p[:n]) + hash(q)*3 + bit(u == v && k == n)*5 + bit(i == int64(v) && l == len(q))*7
+	})
+}
+func overflows() int { long := bytes.Repeat([]byte{0xff}, 11); _, n := binary.Uvarint(long); _, k := binary.Uvarint(long[:3]); return n*100 + k }
+func natives() int { p := make([]byte, 4); binary.NativeEndian.PutUint32(p, 0x01020304); return hash(p) + int(binary.NativeEndian.Uint16(p)) }
+func names() int { return hash([]byte(binary.LittleEndian.String() + binary.BigEndian.GoString())) }
+func readers() int { r := bytes.NewReader([]byte{0xac, 2, 0x80}); v, err := binary.ReadUvarint(r); _, end := binary.ReadUvarint(r); return int(v)*4 + bit(err == nil) + 2*bit(end == io.ErrUnexpectedEOF) }
+func fast() int { var b bytes.Buffer; err := binary.Write(&b, binary.BigEndian, uint32(258)); var v uint32; again := binary.Read(&b, binary.BigEndian, &v); return int(v)*4 + bit(err == nil) + 2*bit(again == nil) }
