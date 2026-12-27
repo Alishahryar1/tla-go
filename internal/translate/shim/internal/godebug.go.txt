@@ -1,0 +1,11 @@
+// Package godebug stands in for parts of the internal package in models. No setting of
+// the environment variable GODEBUG is changed.
+package godebug
+
+import "internal/godebug"
+
+func New(name string) *godebug.Setting { return new(godebug.Setting) }
+
+func Setting_Value(s *godebug.Setting) string { return "" }
+
+func Setting_IncNonDefault(s *godebug.Setting) {}

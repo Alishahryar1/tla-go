@@ -127,6 +127,7 @@ package could not be checked.
 | `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                              | `Builder.Cap`                    |
 | `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
 | `math`      | Everything, as in `math/bits`                                                                                             |                                  |
+| `math/rand` | Everything, as in `math/rand/v2`                                                                                          |                                  |
 | `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
 | `errors`    | Everything                                                                                                                |                                  |
 | `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`          | Everything else                  |
@@ -188,6 +189,11 @@ affect the model.
   what Go does, though its documentation does not promise it.
 - **`sync.Pool`** may return any of its items or a new one each time, as Go promises
   nothing else. This finds items that are not reset, or are used after `Put`.
+- **Random numbers** are chosen by the model checker, even if the seed is known. It
+  tries every number below a limit of up to 8, and the lowest, the middle and the
+  highest one below a larger limit. Two numbers without a limit, such as those of
+  `rand.Int`, are never the same, and an endless loop that draws them never comes back
+  to an earlier state. A bug that needs one certain other number can be missed.
 - **Finalizers** never run. Go does not promise to run them, but a bug that needs
   one to run is missed.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only

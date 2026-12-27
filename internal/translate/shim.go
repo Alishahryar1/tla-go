@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/math/*.go.txt
+//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -144,10 +144,14 @@ func isShim(function *ssa.Function) bool {
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
 // replacement uses, so that it takes care of races itself. What package bytes works on
-// belongs to its callers, and so does what is printed.
+// belongs to its callers, and so do what is printed and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
 	if !isShim(function) || isPrinter(function) {
 		return false
+	}
+
+	if isRandom(function) {
+		return isAtomic(function)
 	}
 
 	return function.Pkg == nil || function.Pkg.Pkg.Path() != shimPath+pathBytes
@@ -192,6 +196,10 @@ func shimText(function string) string {
 		{"atomicReset", "Reset of a strings.Builder"},
 		{"atomicText", "read a strings.Builder"},
 		{"atomicJoin", "read what strings.Join joins"},
+		{"atomicPick", pickText},
+		{"atomicPickOf", pickText},
+		{"atomicPickFloat", pickText},
+		{drawStep, "draw a random number"},
 		{"atomicReadClock", "read the clock"},
 		{"atomicReadClockForStart", "read the clock"},
 	} {
@@ -273,5 +281,7 @@ func shimmed() []string {
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
 func shimmedInPart() []string {
-	return []string{pathStrings, pathBytes, pathMath, pathBits, "unicode", "unicode/utf8"}
+	return []string{
+		pathStrings, pathBytes, pathMath, pathBits, pathGodebug, pathRand, pathRandV2, "unicode", "unicode/utf8",
+	}
 }

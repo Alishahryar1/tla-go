@@ -1,0 +1,223 @@
+// Package rand stands in for parts of the standard package in models. A random number
+// is any that the model checker picks, also if the seed is known. Two of any size are never
+// the same.
+package rand
+
+import "math/rand/v2"
+
+// random is a rand.Rand. It starts with its field.
+type random struct {
+	src rand.Source
+}
+
+// randOf only changes the type: a Rand starts with its source.
+func randOf(r *rand.Rand) *random
+
+// These return the value that a step picks, or the number of a draw.
+func picked() uint64
+func pickedFloat() float64
+func pickedWay() int
+
+// calculates reports whether the program may calculate with numbers of any size.
+func calculates() bool
+
+// few is the largest limit up to which every number is tried.
+const few = 8
+
+// atomicPick returns a number that is less than n. The model checker tries them all.
+func atomicPick(n int) uint64 { return picked() }
+
+// atomicPickOf returns one of its arguments, and so does atomicPickFloat.
+func atomicPickOf(low, middle, high uint64) uint64      { return picked() }
+func atomicPickFloat(low, middle, high float64) float64 { return pickedFloat() }
+
+// below returns a number that is less than n.
+func below(n uint64) uint64 {
+	if n == 1 {
+		return 0
+	}
+	if n <= few {
+		return atomicPick(int(n))
+	}
+	return atomicPickOf(0, n/2, n-1)
+}
+
+func part() float64   { return atomicPickFloat(0, 0.5, 1-0x1p-53) }
+func part32() float32 { return float32(atomicPickFloat(0, 0.5, 1-0x1p-24)) }
+
+var drawn int
+
+// atomicDraw returns another number each time, in one of so many ways.
+func atomicDraw(ways int) int {
+	drawn++
+	return drawn*ways + pickedWay()
+}
+
+// draw returns a number of so many bits. Go promises nothing, but programs may rely on
+// it that two large random numbers are never the same. If they only compare them, one is
+// as good as another. Else there are some with each remainder, and some that are large.
+func draw(bits int) uint64 {
+	if !calculates() {
+		return uint64(atomicDraw(1))
+	}
+	number := atomicDraw(few + 1)
+	if number%(few+1) == few {
+		return ^uint64(0)>>(64-bits) - uint64(number)
+	}
+	return uint64(number)
+}
+
+// use does with the source of r what drawing a number does.
+func use(r *rand.Rand) {
+	switch s := randOf(r).src.(type) {
+	case *rand.PCG:
+		*s = rand.PCG{}
+	case *rand.ChaCha8:
+		*s = rand.ChaCha8{}
+	default:
+		s.Uint64()
+	}
+}
+
+func PCG_Uint64(p *rand.PCG) uint64 {
+	*p = rand.PCG{}
+	return draw(64)
+}
+
+func ChaCha8_Uint64(c *rand.ChaCha8) uint64 {
+	*c = rand.ChaCha8{}
+	return draw(64)
+}
+
+func NewChaCha8(seed [32]byte) *rand.ChaCha8 { return new(rand.ChaCha8) }
+
+func inner_runtime_rand() uint64 { return draw(64) }
+
+func Int64() int64   { return int64(draw(63)) }
+func Uint32() uint32 { return uint32(draw(32)) }
+func Uint64() uint64 { return draw(64) }
+func Int32() int32   { return int32(draw(31)) }
+func Int() int       { return int(draw(63)) }
+func Uint() uint     { return uint(atomicDraw(64)) }
+
+func Int64N(n int64) int64 {
+	if n <= 0 {
+		panic("invalid argument to Int64N")
+	}
+	return int64(below(uint64(n)))
+}
+
+func Uint64N(n uint64) uint64 {
+	if n == 0 {
+		panic("invalid argument to Uint64N")
+	}
+	return below(n)
+}
+
+func Int32N(n int32) int32 {
+	if n <= 0 {
+		panic("invalid argument to Int32N")
+	}
+	return int32(below(uint64(n)))
+}
+
+func Uint32N(n uint32) uint32 {
+	if n == 0 {
+		panic("invalid argument to Uint32N")
+	}
+	return uint32(below(uint64(n)))
+}
+
+func IntN(n int) int {
+	if n <= 0 {
+		panic("invalid argument to IntN")
+	}
+	return int(below(uint64(n)))
+}
+
+func UintN(n uint) uint {
+	if n == 0 {
+		panic("invalid argument to UintN")
+	}
+	return uint(below(uint64(n)))
+}
+
+func Float64() float64 { return part() }
+func Float32() float32 { return part32() }
+
+func Perm(n int) []int {
+	p := make([]int, n)
+	for i := range p {
+		p[i] = i
+	}
+	Shuffle(len(p), func(i, j int) { p[i], p[j] = p[j], p[i] })
+	return p
+}
+
+func Shuffle(n int, swap func(i, j int)) {
+	if n < 0 {
+		panic("invalid argument to Shuffle")
+	}
+	for i := n - 1; i > 0; i-- {
+		swap(i, int(below(uint64(i+1))))
+	}
+}
+
+func Rand_Int64(r *rand.Rand) int64 {
+	use(r)
+	return int64(draw(63))
+}
+func Rand_Uint32(r *rand.Rand) uint32 {
+	use(r)
+	return uint32(draw(32))
+}
+func Rand_Uint64(r *rand.Rand) uint64 {
+	use(r)
+	return draw(64)
+}
+func Rand_Int32(r *rand.Rand) int32 {
+	use(r)
+	return int32(draw(31))
+}
+func Rand_Int(r *rand.Rand) int {
+	use(r)
+	return int(draw(63))
+}
+func Rand_Uint(r *rand.Rand) uint {
+	use(r)
+	return uint(draw(64))
+}
+
+// The methods for numbers below a limit, and Perm and Shuffle, use these.
+func Rand_inner_uint64n(r *rand.Rand, n uint64) uint64 {
+	use(r)
+	return below(n)
+}
+
+func Rand_inner_uint32n(r *rand.Rand, n uint32) uint32 {
+	use(r)
+	return uint32(below(uint64(n)))
+}
+
+func Rand_Float64(r *rand.Rand) float64 {
+	use(r)
+	return part()
+}
+
+func Rand_Float32(r *rand.Rand) float32 {
+	use(r)
+	return part32()
+}
+
+func NormFloat64() float64 { return atomicPickFloat(-3, 0, 3) }
+func ExpFloat64() float64  { return atomicPickFloat(0, 1, 5) }
+
+func Rand_NormFloat64(r *rand.Rand) float64 {
+	use(r)
+	return NormFloat64()
+}
+
+func Rand_ExpFloat64(r *rand.Rand) float64 {
+	use(r)
+	return ExpFloat64()
+}

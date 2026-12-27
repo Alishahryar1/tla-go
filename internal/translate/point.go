@@ -27,6 +27,8 @@ type Point struct {
 	key   show     // shows a key of the map in a loop, or an item of a pool
 	val   show     // shows the value of a panic
 	clock bool     // whether it reads the clock
+
+	random bool // whether it picks a random number
 }
 
 // show returns the text of a value, given memory.
@@ -58,6 +60,8 @@ func (p Point) Did(which tlc.Value, mem Memory) string {
 	switch {
 	case p.clock:
 		return p.Text + ": " + formatMoment("start", which)
+	case p.random:
+		return p.Text + p.picked(mem, which)
 	case p.Op == Select:
 		if taken := which.Int(); taken >= 0 {
 			return "select: " + p.cases[taken]
@@ -251,7 +255,7 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 	}
 
 	if place.Op == Write {
-		place.Text = "write the target of errors.As"
+		place.Text = shimWrite(instr.Parent())
 	}
 
 	if place.Op == MapNext {
@@ -284,6 +288,7 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 		place.Text = shimText(name)
 		place.Idle = name == "atomicFire"
 		place.clock = strings.HasPrefix(name, "atomicReadClock")
+		c.describeRandom(place, call)
 	}
 }
 
