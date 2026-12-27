@@ -18,12 +18,27 @@ import (
 type explainer struct {
 	spec   *translate.Spec
 	latest map[int]token.Position // of each goroutine, at first where it was started
+	mem    []tlc.Value            // in the state that it has got to
+}
+
+// follow changes the memory like the step after state.
+func (e *explainer) follow(state tlc.State) {
+	for _, change := range state["changes"].Items() {
+		cell := change.Items()
+
+		addr := cell[0].Int()
+		for len(e.mem) < addr {
+			e.mem = append(e.mem, tlc.NewValue(nil))
+		}
+
+		e.mem[addr-1] = cell[1]
+	}
 }
 
 // explain describes the rule that found broke, how the program got there and what
 // was about to happen then.
 func explain(spec *translate.Spec, found *tlc.Result) *Violation {
-	expl := explainer{spec, map[int]token.Position{}}
+	expl := &explainer{spec, map[int]token.Position{}, found.Trace[0]["mem"].Items()}
 	last := found.Trace[len(found.Trace)-1]
 	kind, rule := broken(spec, found)
 
@@ -31,6 +46,7 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 
 	for i, state := range found.Trace[1:] {
 		before := found.Trace[i]
+		expl.follow(before)
 
 		done := expl.steps(before, state)
 		if !expl.initializing(before) || expl.initializing(last) || pcOf(state["action"]) == spec.Begin {
@@ -68,19 +84,19 @@ func framesOf(state tlc.State, goroutine int) []tlc.Value {
 	return state["stacks"].Items()[goroutine-1].Items()
 }
 
-func (e explainer) pointOf(frame tlc.Value) translate.Point {
+func (e *explainer) pointOf(frame tlc.Value) translate.Point {
 	return e.spec.Points[frame.Field("pc").Text()]
 }
 
 // initializing reports whether the packages are not initialized yet.
-func (e explainer) initializing(state tlc.State) bool {
+func (e *explainer) initializing(state tlc.State) bool {
 	frames := framesOf(state, 1)
 
 	return len(frames) > 0 && frames[0].Field("pc").Text() == e.spec.Begin
 }
 
 // position returns where a goroutine is, given its call stack.
-func (e explainer) position(goroutine int, frames []tlc.Value) token.Position {
+func (e *explainer) position(goroutine int, frames []tlc.Value) token.Position {
 	for _, frame := range slices.Backward(frames) {
 		if point := e.pointOf(frame); point.Pos.IsValid() {
 			return point.Pos
@@ -90,17 +106,17 @@ func (e explainer) position(goroutine int, frames []tlc.Value) token.Position {
 	return e.latest[goroutine]
 }
 
-func (e explainer) step(goroutine int, point translate.Point, action string, state tlc.State) Step {
+func (e *explainer) step(goroutine int, point translate.Point, action string) Step {
 	return Step{
 		Goroutine: goroutine, Func: point.Func, Pos: point.Pos, Action: action,
-		Vars: e.spec.Vars(state["mem"].Items()),
+		Vars: e.spec.Vars(e.mem),
 	}
 }
 
 // steps describes what happened between two states: nothing to show for local
 // code, and otherwise a step and the panic that it led to, if any.
-func (e explainer) steps(before, after tlc.State) []Step {
-	action, mem := after["action"].Items(), after["mem"].Items()
+func (e *explainer) steps(before, after tlc.State) []Step {
+	action := after["action"].Items()
 	goroutine, which, receiver := action[0].Int(), action[2], action[len(action)-1].Int()
 	frames := framesOf(before, goroutine)
 	pos := e.position(goroutine, frames)
@@ -113,13 +129,13 @@ func (e explainer) steps(before, after tlc.State) []Step {
 	var steps []Step
 
 	point := e.spec.Points[pcOf(after["action"])]
-	if text := point.Did(which, mem); text != "" {
+	if text := point.Did(which, e.mem); text != "" {
 		if receiver > 0 {
 			text += fmt.Sprintf(" (to goroutine %d)", receiver)
 		}
 
 		point.Pos = pos
-		steps = append(steps, e.step(goroutine, point, text, after))
+		steps = append(steps, e.step(goroutine, point, text))
 	}
 
 	// The step may have gone on to code that panics.
@@ -129,14 +145,14 @@ func (e explainer) steps(before, after tlc.State) []Step {
 			origin.Pos = pos
 		}
 
-		steps = append(steps, e.step(goroutine, origin, origin.Panics(panicked.val, mem), after))
+		steps = append(steps, e.step(goroutine, origin, origin.Panics(panicked.val, e.mem)))
 	}
 
 	return steps
 }
 
 // pending describes what each goroutine is about to do.
-func (e explainer) pending(state tlc.State) []Step {
+func (e *explainer) pending(state tlc.State) []Step {
 	var steps []Step
 
 	for index := range state["stacks"].Items() {
@@ -155,7 +171,7 @@ func (e explainer) pending(state tlc.State) []Step {
 		}
 
 		point.Pos = e.position(goroutine, frames)
-		steps = append(steps, e.step(goroutine, point, point.Next(top, state["mem"].Items()), state))
+		steps = append(steps, e.step(goroutine, point, point.Next(top, e.mem)))
 	}
 
 	return steps

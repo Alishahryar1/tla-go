@@ -184,7 +184,7 @@ func (m *module) addSteps() {
 func (m *module) addInvariants(invariants []*ssa.Function) map[string]string {
 	names := make(map[string]string, len(invariants))
 
-	fmt.Fprintf(&m.config, "INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n",
+	fmt.Fprintf(&m.config, "INIT Init\nNEXT Next\nVIEW View\nALIAS Shown\nINVARIANTS\n  %s\n  %s\n  %s\n",
 		NoPanic, NoBadUnlock, NoDataRace)
 
 	for i, function := range invariants {
@@ -209,6 +209,14 @@ const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 VARIABLES stacks, mem, action
 
 vars == <<stacks, mem, action>>
+
+\* What a trace has of each state. Memory only grows, and a step changes little of it.
+\* So the first state has all of it, and each state has the cells that the next step
+\* changes, with their new values.
+Shown ==
+  [stacks |-> stacks, action |-> action,
+   mem |-> IF TLCGet("level") = 1 THEN mem ELSE <<>>,
+   changes |-> {<<i, mem'[i]>> : i \in {i \in 1..Len(mem') : i > Len(mem) \/ mem[i] # mem'[i]}}]
 
 `
 
