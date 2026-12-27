@@ -209,14 +209,6 @@ var s = "abc"
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); for range s { x++ } }
--- changing a map in an invariant --
-//want unsupported: an invariant that does more
-var m = map[int]int{}
-//tla:invariant
-func inv() bool { m[1] = 1; return true }
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); x = 1 }
 -- indexing a string --
 //want unsupported: on string
 var s = "abc"
@@ -241,14 +233,6 @@ var b []int
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); defer copy(b, b) }
--- append in an invariant --
-//want unsupported: an invariant that does more
-var b []int
-//tla:invariant
-func inv() bool { return len(append(b, 1)) == 1 }
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); x = 1 }
 -- defer in an invariant --
 //want unsupported: defer in an invariant
 func f() bool { defer func() {}(); return true }
@@ -343,14 +327,6 @@ var m sync.Map
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); n := m; n.Store(1, 2) }
--- storing in a sync.Map in an invariant --
-//want unsupported: an invariant that does more than read variables
-var m sync.Map
-//tla:invariant
-func inv() bool { m.Store(1, 2); return true }
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock();  }
 -- copied RWMutex --
 //want unsupported: copying a sync.RWMutex
 var rw sync.RWMutex

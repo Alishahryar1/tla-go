@@ -1,0 +1,108 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var x int
+//tla:model
+func model() { mu.Lock(); x = 1; mu.Unlock() }
+-- sum in a function literal --
+//want invariant
+//tla:invariant
+func inv() bool { n := 0; add := func(v int) { n += v }; add(x); add(x); return n < 2 }
+-- sum in a function literal, holds --
+//want ok
+//tla:invariant
+func inv() bool { n := 0; add := func(v int) { n += v }; add(x); add(x); return n < 3 }
+-- package variable through a pointer --
+//want ErrWrite
+func set(p *int) { *p = 2 }
+//tla:invariant
+func inv() bool { set(&x); return true }
+-- field through a pointer --
+//want ErrWrite
+type s struct{ a, b int }
+var v = &s{}
+//tla:invariant
+func inv() bool { v.b = 1; return true }
+-- element of a package variable --
+//want ErrWrite
+var b = []int{1, 2}
+//tla:invariant
+func inv() bool { c := b; c[1] = 3; return true }
+-- append in place --
+//want ErrWrite
+var b = make([]int, 1, 4)
+//tla:invariant
+func inv() bool { return len(append(b, 1)) == 2 }
+-- append of nothing in place --
+//want ok
+var b = make([]int, 1, 4)
+var none []int
+//tla:invariant
+func inv() bool { return len(append(b, none...)) == 1 }
+-- append to new memory --
+//want ok
+var b []int
+//tla:invariant
+func inv() bool { return len(append(b, 1)) == 1 }
+-- copy to a package variable --
+//want ErrWrite
+var b = []int{1, 2}
+//tla:invariant
+func inv() bool { return copy(b, []int{3}) == 1 }
+-- clear of a package variable --
+//want ErrWrite
+var b = []int{1, 2}
+//tla:invariant
+func inv() bool { clear(b); return true }
+-- map of the package --
+//want ErrWrite
+var m = map[int]int{}
+//tla:invariant
+func inv() bool { m[1] = 1; return true }
+-- delete from a map of the package --
+//want ErrWrite
+var m = map[int]int{1: 1}
+//tla:invariant
+func inv() bool { delete(m, 1); return true }
+-- clear of a map of the package --
+//want ErrWrite
+var m = map[int]int{1: 1}
+//tla:invariant
+func inv() bool { clear(m); return true }
+-- variable of a goroutine --
+//want ErrWrite
+var bump func()
+func init() { n := 0; bump = func() { n++ } }
+//tla:invariant
+func inv() bool { bump(); return true }
+-- nil map --
+//want ErrPanic
+var m map[int]int
+//tla:invariant
+func inv() bool { m[1] = 1; return true }
+-- nil pointer --
+//want ErrPanic
+var p *int
+//tla:invariant
+func inv() bool { *p = 1; return true }
+-- package variable --
+//want unsupported: an invariant that does more
+//tla:invariant
+func inv() bool { x = 2; return true }
+-- field of a package variable --
+//want unsupported: an invariant that does more
+var v struct{ a [2]int }
+//tla:invariant
+func inv() bool { v.a[1] = 2; return true }
+-- sync.Map of the package --
+//want ErrWrite
+var m sync.Map
+//tla:invariant
+func inv() bool { m.Store(1, 2); return true }
+-- package variable in a loop --
+//want unsupported: an invariant that does more
+//tla:invariant
+func inv() bool { add := func() { x++ }; for range 2 { add() }; return true }

@@ -69,6 +69,9 @@ var (
 	// ErrPanic means that an invariant panics.
 	ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
 
+	// ErrWrite means that an invariant changes memory that it did not make.
+	ErrWrite = errors.New("an invariant changes something other than its own variables")
+
 	// ErrFormat means that how fmt formats a value is not known.
 	ErrFormat = errors.New("a value that is formatted with %v, %s or %T is not supported there " +
 		"(for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
@@ -183,6 +186,7 @@ func reason(err error) error {
 		{"Overflow when computing", ErrRange},
 		{translate.RangeError, ErrRange},
 		{translate.PanicError, ErrPanic},
+		{translate.WriteError, ErrWrite},
 		{translate.FormatError, ErrFormat},
 		{"StackOverflowError", ErrEndless},
 	} {

@@ -332,7 +332,8 @@ func (c *compiler) bulk(cur *run, call *ssa.Call) (string, []string) {
 		return c.copyTo(cur, call, target, elemType)
 	}
 
-	text := cur.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", cur.mem, target, target, tuple(zeros(elemType))))
+	text := cur.ownWriteTo(target, target+"[2] > 0")
+	text += cur.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", cur.mem, target, target, tuple(zeros(elemType))))
 
 	return text, []string{elemAccess(target+"[1]", target+"[2]", elemType, true)}
 }
@@ -348,6 +349,7 @@ func (c *compiler) copyTo(cur *run, call *ssa.Call, target string, typ types.Typ
 	accesses := []string{elemAccess(target+"[1]", num, typ, true), elemAccess(from+"[1]", num, typ, false)}
 
 	text, num := cur.let("copied", num)
+	text += cur.ownWriteTo(target, num+" > 0")
 	text += c.bind(cur, call, c.fromInt(num))
 
 	return text + cur.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
@@ -362,12 +364,14 @@ func (c *compiler) appendTo(cur *run, call *ssa.Call, target string, typ types.T
 			fmt.Sprintf("%s * %d", num, size(typ)), true, false),
 		access(target+"[1]", fmt.Sprintf("%s[2] * %d", target, size(typ)), false, false)))
 
-	text, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", cur.mem, target, num, cells,
+	text := cur.ownWriteTo(target, num+" > 0", fmt.Sprintf("%s[2] + %s <= %s[3]", target, num, target))
+
+	made, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", cur.mem, target, num, cells,
 		tuple(zeros(typ)), types.SizesFor("gc", "amd64").Sizeof(typ), boolean(hasPointers(typ))))
-	text += c.bind(cur, call, grown+".val")
+	text += made + c.bind(cur, call, grown+".val")
 
 	mem := grown + ".mem"
-	if kinds := c.uses.clock.cellKinds(typ); c.uses.clock.ages() && anyKind(kinds) {
+	if kinds := c.uses.clock.cellKinds(typ); c.uses.clock.ages() && cur.mode == stepping && anyKind(kinds) {
 		mem = fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s.mem ELSE Track(%s.mem, %s.val[1], %s, %s.val[3])",
 			target, num, target, grown, grown, grown, layout(kinds), grown)
 	}

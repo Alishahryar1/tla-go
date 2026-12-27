@@ -131,11 +131,11 @@ func (c *compiler) execMap(cur *run, here spot, oper Op, args []ssa.Value) (stri
 	dict := c.operand(cur, args[0], pos)
 
 	hidden := private(args[0]) || cur.fresh[dict]
-	if !hidden && !oper.isOneOf(MapGet, MapLen) {
-		c.onlyInSteps(cur, pos)
-	}
-
 	checks := c.checkMapUse(cur, here, oper, args, dict)
+
+	if !hidden && !oper.isOneOf(MapGet, MapLen) {
+		checks += cur.ownWriteAt(dict)
+	}
 
 	if hidden || !cur.shares() {
 		text, _ := c.useMap(cur, here.instr, "")

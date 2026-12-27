@@ -1,0 +1,42 @@
+Functions: captured counter nestedLiterals pointers viaParameter fields elements twoLiterals recursiveSum appends appendsInLoop appendsShared appendsWithRoom appendsNothing copies copiesNothing clears maps mapInLiteral mapsNil mapOfSlices linked collects structs swapsElements inOrder
+-- programs --
+type pair struct { a, b int }
+type node struct { v int; next *node }
+
+var b = []int{3, 1, 2, 5}
+var roomy = make([]int, 2, 8)
+var empty []int
+var m = map[string]int{"a": 1, "b": 2}
+var noMap map[string]int
+var p = pair{1, 2}
+
+func captured() int { n := 0; add := func(v int) { n += v }; for _, v := range b { add(v) }; return n }
+func newCounter() func() int { n := 0; return func() int { n++; return n } }
+func counter() int { f, g := newCounter(), newCounter(); f(); f(); g(); return f()*10 + g() }
+func nestedLiterals() int { n := 1; f := func() { g := func() { n *= 3 }; g(); g() }; f(); n++; f(); return n }
+func set(p *int, v int) { *p = v }
+func pointers() int { x := 1; p := &x; set(p, 5); q := &p; **q += 2; return x }
+func fill(s []int, v int) { for i := range s { s[i] = v + i } }
+func viaParameter() int { s := make([]int, 3); fill(s, 4); return s[0]*100 + s[1]*10 + s[2] }
+func fields() int { s := p; f := func() { s.b = s.a + 5 }; f(); return s.a*10 + s.b }
+func elements() int { var seen [6]bool; mark := func(i int) { seen[i] = true }; for _, v := range b { mark(v) }; n := 0; for _, s := range seen { n *= 2; if s { n++ } }; return n }
+func twoLiterals() int { n := 0; up, down := func() { n += 3 }, func() { n-- }; for range 4 { up(); down() }; return n }
+func recursiveSum() int { n := 0; each(b, func(v int) bool { n = n*10 + v; return v != 2 }); return n }
+func each(s []int, f func(int) bool) { for _, v := range s { if !f(v) { return } } }
+func appends() int { var s []int; s = append(s, 1, 2); s = append(s, 3); return len(s)*100 + s[0]*10 + s[2] }
+func appendsInLoop() int { var s []int; for _, v := range b { if v > 1 { s = append(s, v) } }; n := 0; for _, v := range s { n = n*10 + v }; return n + cap(s) }
+func appendsShared() int { s := append(b, 7); s[0] = 9; return b[0]*100 + s[0]*10 + s[4] }
+func appendsWithRoom() int { s := append(roomy[:2:2], 4); return len(s)*10 + s[2] + len(roomy) }
+func appendsNothing() int { return len(append(roomy, empty...)) }
+func copies() int { s := make([]int, 3); n := copy(s, b[1:]); s[0]++; return n*1000 + s[0]*100 + s[2]*10 + b[1] }
+func copiesNothing() int { return copy(roomy, empty) + 1 }
+func clears() int { s := append([]int(nil), b...); clear(s[1:]); clear(empty); return s[0]*10 + s[1] + s[3] }
+func maps() int { c := map[int]int{}; for _, v := range b { c[v%2]++ }; delete(c, 0); return len(c)*10 + c[1] }
+func mapInLiteral() int { c := map[int]bool{}; add := func(v int) { c[v] = true }; add(1); add(2); add(1); return len(c) }
+func mapsNil() int { delete(noMap, "a"); clear(noMap); return len(noMap) + 1 }
+func mapOfSlices() int { c := map[int][]int{}; for _, v := range b { c[v%2] = append(c[v%2], v) }; return len(c[1])*10 + len(c[0]) }
+func linked() int { var l *node; for _, v := range b { l = &node{v, l} }; n := 0; for ; l != nil; l = l.next { n = n*10 + l.v }; return n }
+func collects() int { var s []string; keep := func(v string) { s = append(s, v) }; if m["a"] == 1 { keep("x") }; keep("y"); return len(s) }
+func structs() int { s := []pair{{1, 2}, {3, 4}}; for i := range s { s[i].a += s[i].b }; q := &s[1]; q.b = 9; return s[0].a*100 + s[1].a*10 + s[1].b }
+func swapsElements() int { s := append([]int{}, b...); swap := func(i, j int) { s[i], s[j] = s[j], s[i] }; swap(0, 3); return s[0]*10 + s[3] }
+func inOrder() int { s := append([]int{}, b...); for i := range s { for j := i; j > 0 && s[j-1] > s[j]; j-- { s[j-1], s[j] = s[j], s[j-1] } }; n := 0; for _, v := range s { n = n*10 + v }; return n }

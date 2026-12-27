@@ -183,7 +183,7 @@ func TestRules(t *testing.T) {
 					results, err := check.Check(t.Context(), prog.write(t), options(t))
 
 					switch want.result {
-					case "error", "unsupported", "ErrRange", "ErrPanic", "ErrFormat", "ErrEndless":
+					case "error", "unsupported", "ErrRange", "ErrPanic", "ErrFormat", "ErrEndless", "ErrWrite":
 						want.expectError(t, err)
 					default:
 						if err != nil {
@@ -208,6 +208,7 @@ func (w wish) expectError(t *testing.T, err error) {
 	kinds := map[string]error{
 		"ErrRange": check.ErrRange, "ErrPanic": check.ErrPanic,
 		"ErrFormat": check.ErrFormat, "ErrEndless": check.ErrEndless,
+		"ErrWrite": check.ErrWrite,
 	}
 
 	kind := kinds[w.result]

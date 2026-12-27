@@ -38,7 +38,7 @@ func model() { d := time.Duration(1<<63 - 1); if d > 0 { x = 1 } }
 //tla:model
 func model() { d := time.Second; p := (*int64)(&d); *p = 1 }
 -- stop in an invariant --
-//want error: an invariant that does more than read variables
+//want ErrWrite
 //tla:model
 func model() { t = time.NewTimer(1) }
 var t = time.NewTimer(1)

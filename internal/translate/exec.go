@@ -8,6 +8,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 
@@ -21,6 +22,10 @@ const PanicError = "tla-go: panic outside a goroutine"
 // FormatError is in TLC's output when a value has been formatted that has no
 // model as text.
 const FormatError = "tla-go: value without a model as text"
+
+// WriteError is in TLC's output when an invariant would have changed memory that
+// it did not make.
+const WriteError = "tla-go: an invariant changes what is not its own"
 
 const nilPointer = "nil pointer dereference"
 
@@ -458,12 +463,12 @@ func (c *compiler) execComm(cur *run, here spot, oper Op) (string, bool) {
 // execBulk translates an operation on many elements.
 func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool) {
 	pos := c.pos(here.instr)
-	c.onlyInSteps(cur, pos)
+	shares := func(arg ssa.Value) bool {
+		return spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
+	}
 
-	for _, arg := range args {
-		if spreadOf(arg) == nil && !private(arg) && !isShim(here.block.Parent()) && !cur.fresh[c.operand(cur, arg, pos)] {
-			return c.stop(cur, shared, here), true
-		}
+	if cur.mode == stepping && !isShim(here.block.Parent()) && slices.ContainsFunc(args, shares) {
+		return c.stop(cur, shared, here), true
 	}
 
 	text, _ := c.bulk(cur, as[ssa.Call](here.instr))
@@ -486,10 +491,13 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 			return text + c.bind(cur, inst, load(cur.mem, expr, elem(addr.Type()))), false
 		}
 	case *ssa.Store:
-		c.checkStore(cur, inst, expr)
+		c.checkCopy(inst.Val, pos)
 
-		if c.hidden(cur, here, addr, expr) {
-			return text + cur.setMem(store(cur.mem, expr, inst.Val.Type(), c.operand(cur, inst.Val, pos))), false
+		if cur.mode != stepping || c.hidden(cur, here, addr, expr) {
+			text += c.ownWrite(cur, addr, expr, pos)
+			val := c.operand(cur, inst.Val, pos)
+
+			return text + cur.setMem(store(cur.mem, expr, inst.Val.Type(), val)), false
 		}
 	case *ssa.Call:
 		if oper == AtomicLoad && cur.mode != stepping {
@@ -593,13 +601,53 @@ func (c *compiler) nilCheck(cur *run, here spot, val ssa.Value, expr string) str
 	return c.crashIf(cur, here, expr+" = 0", nilPointer)
 }
 
-// checkStore fails if inst, which writes to the address expr, is not supported.
-func (c *compiler) checkStore(cur *run, inst *ssa.Store, expr string) {
-	pos := c.pos(inst)
-	c.checkCopy(inst.Val, pos)
-
-	if !private(inst.Addr) && !cur.fresh[expr] {
+// ownWrite returns text that fails if an invariant writes to memory that it did not
+// make. The memory at expr, the value of addr, may be known only to TLC.
+func (c *compiler) ownWrite(cur *run, addr ssa.Value, expr string, pos token.Pos) string {
+	if ofGlobal(addr) {
 		c.onlyInSteps(cur, pos)
+	}
+
+	if private(addr) {
+		return ""
+	}
+
+	return cur.ownWriteAt(expr)
+}
+
+// ownWriteAt returns text that fails if an invariant writes to memory at addr that it
+// did not make. It writes only if all conds hold. The rest of the invariant must follow.
+func (r *run) ownWriteAt(addr string, conds ...string) string {
+	if r.mode == stepping || r.fresh[addr] {
+		return ""
+	}
+
+	// What an invariant makes comes after the memory of the state.
+	conds = append(conds, addr+" \\in 1..Len(mem)")
+
+	return fmt.Sprintf("IF %s\nTHEN Assert(FALSE, %q)\nELSE ", strings.Join(conds, " /\\ "), WriteError)
+}
+
+// ownWriteTo is ownWriteAt for the elements of a slice.
+func (r *run) ownWriteTo(slice string, conds ...string) string {
+	if r.fresh[slice] {
+		return ""
+	}
+
+	return r.ownWriteAt(slice+"[1]", conds...)
+}
+
+// ofGlobal reports whether addr is the address of a package variable or a part of it.
+func ofGlobal(addr ssa.Value) bool {
+	switch node := addr.(type) {
+	case *ssa.Global:
+		return true
+	case *ssa.FieldAddr:
+		return ofGlobal(node.X)
+	case *ssa.IndexAddr:
+		return ofGlobal(node.X)
+	default:
+		return false
 	}
 }
 
