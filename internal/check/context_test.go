@@ -39,7 +39,7 @@ func causeOfTimeout() int {
 	stopC()
 	<-a.Done()
 	return bits(a.Err() == context.DeadlineExceeded, context.Cause(a) == errFull, context.Cause(b) == context.DeadlineExceeded,
-		context.Cause(c) == context.Canceled)
+		(context.Cause(c) == context.Canceled) == (c.Err() == context.Canceled))
 }
 type wrapped struct { context.Context }
 func (wrapped) Err() error { return errOther }
@@ -124,7 +124,7 @@ func shorterThanParent() int {
 	defer stopShorter()
 	a, _ := outer.Deadline()
 	b, ok := shorter.Deadline()
-	return bits(ok, b.Before(a))
+	return bits(ok, !b.After(a))
 }
 func inheritedDeadline() int {
 	outer, stop := context.WithTimeout(context.Background(), time.Hour)

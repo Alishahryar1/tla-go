@@ -66,15 +66,15 @@ func ticks() (n int) {
 	t := time.NewTicker(time.Millisecond)
 	<-t.C; <-t.C
 	if time.Since(start) >= 2*time.Millisecond { n = 1 }
-	t.Reset(3 * time.Millisecond)
 	start = time.Now()
+	t.Reset(3 * time.Millisecond)
 	<-t.C
-	if time.Since(start) > 0 { n += 2 }
+	if time.Since(start) >= 3*time.Millisecond { n += 2 }
 	t.Stop()
 	return n
 }
 func resetAfterFunc() int {
-	done := make(chan bool)
+	done := make(chan bool, 2) // if the hour is over before Reset, f runs twice
 	start := time.Now()
 	f := time.AfterFunc(time.Hour, func() { done <- time.Since(start) >= time.Millisecond })
 	f.Reset(time.Millisecond)

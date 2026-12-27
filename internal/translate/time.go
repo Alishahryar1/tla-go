@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"go/version"
+	"slices"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -166,8 +167,8 @@ func hasOldTimers(m *packages.Module) bool {
 	return m != nil && (m.GoVersion == "" || version.Compare("go"+m.GoVersion, "go1.23") < 0)
 }
 
-// timerCall translates a call of one of the functions that the replacement of
-// package time leaves to the translator.
+// timerCall translates a call of one of the functions that the replacements of
+// package time and of sync.Map leave to the translator.
 func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
 	var arg string
 	if len(in.Call.Args) > 0 {
@@ -180,6 +181,9 @@ func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
 	switch name {
 	case "timerOf", "tickerOf", "asTimer", "asTicker":
 		return set(arg), true
+	case "itemsOf":
+		b, m := in.Block(), in.Call.Args[0]
+		return c.nilCheck(r, b, slices.Index(b.Instrs, ssa.Instruction(in)), nil, m, arg) + set(arg), true
 	case "keepsValues":
 		return set(map[bool]string{true: "TRUE", false: "FALSE"}[c.pkg.oldTimers]), true
 	case "fill":

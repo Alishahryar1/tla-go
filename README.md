@@ -118,7 +118,7 @@ package could not be checked.
 
 | Area        | Supported                                                                                                                 | Not yet                          |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
-| Concurrency | Goroutines, channels, `select`, `sync/atomic`, and all of `sync` but what is on the right                                 | `sync.Cond`, `sync.Map`          |
+| Concurrency | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                  |                                  |
 | Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                   | Floating-point numbers           |
 | Strings     | Storing, joining and comparing with `==` and `!=`                                                                         | Everything else                  |
 | Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
@@ -142,7 +142,8 @@ affect the model.
 ## Good to know
 
 - **Invariants** may call functions and use loops, for example to check every
-  element of a slice. They cannot change anything except their own variables.
+  element of a slice. They cannot change anything except their own variables, and
+  not even those if a function literal uses them too.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.
@@ -179,6 +180,8 @@ affect the model.
   panics lack details such as the index, so do not compare those.
 - **Stack traces** have no real content: `runtime.Callers` and `debug.Stack` return
   a placeholder.
+- **`Signal`** of a `sync.Cond` wakes the goroutine that has waited longest. That is
+  what Go does, though its documentation does not promise it.
 - **`sync.Pool`** may return any of its items or a new one each time, as Go promises
   nothing else. This finds items that are not reset, or are used after `Put`.
 - **Finalizers** never run. Go does not promise to run them, but a bug that needs

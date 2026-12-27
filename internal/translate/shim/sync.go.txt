@@ -74,6 +74,117 @@ func Pool_Put(p *sync.Pool, x any) {
 	}
 }
 
+// join adds the goroutine to those that wait for c, and wait waits until it is
+// none of them. The translator knows them, and signal and wakeAll, which remove
+// the first or all.
+func join(c *sync.Cond)
+func wait(c *sync.Cond)
+func signal(c *sync.Cond)
+func wakeAll(c *sync.Cond)
+
+func NewCond(l sync.Locker) *sync.Cond { return &sync.Cond{L: l} }
+
+func Cond_Wait(c *sync.Cond) {
+	join(c)
+	c.L.Unlock()
+	wait(c)
+	c.L.Lock()
+}
+
+func Cond_Signal(c *sync.Cond)    { signal(c) }
+func Cond_Broadcast(c *sync.Cond) { wakeAll(c) }
+
+// items are the entries of a Map. The translator knows itemsOf, which only
+// changes the type, and that using them is no data race.
+type items map[any]any
+
+func itemsOf(m *sync.Map) items
+
+func atomicLoad(m *sync.Map, key any) (value any, ok bool) {
+	value, ok = itemsOf(m)[key]
+	return value, ok
+}
+
+func atomicStore(m *sync.Map, key, value any) { itemsOf(m)[key] = value }
+
+func atomicLoadOrStore(m *sync.Map, key, value any) (actual any, loaded bool) {
+	all := itemsOf(m)
+	if old, ok := all[key]; ok {
+		return old, true
+	}
+	all[key] = value
+	return value, false
+}
+
+func atomicLoadAndDelete(m *sync.Map, key any) (value any, loaded bool) {
+	all := itemsOf(m)
+	value, loaded = all[key]
+	delete(all, key)
+	return value, loaded
+}
+
+func atomicDelete(m *sync.Map, key any) { delete(itemsOf(m), key) }
+
+func atomicSwap(m *sync.Map, key, value any) (previous any, loaded bool) {
+	all := itemsOf(m)
+	previous, loaded = all[key]
+	all[key] = value
+	return previous, loaded
+}
+
+func atomicCompareAndSwap(m *sync.Map, key, old, new any) bool {
+	all := itemsOf(m)
+	if now, ok := all[key]; !ok || now != old {
+		return false
+	}
+	all[key] = new
+	return true
+}
+
+func atomicCompareAndDelete(m *sync.Map, key, old any) bool {
+	all := itemsOf(m)
+	if now, ok := all[key]; !ok || now != old {
+		return false
+	}
+	delete(all, key)
+	return true
+}
+
+func atomicClear(m *sync.Map) { clear(itemsOf(m)) }
+
+func Map_Load(m *sync.Map, key any) (value any, ok bool) { return atomicLoad(m, key) }
+func Map_Store(m *sync.Map, key, value any)              { atomicStore(m, key, value) }
+func Map_Delete(m *sync.Map, key any)                    { atomicDelete(m, key) }
+func Map_Clear(m *sync.Map)                              { atomicClear(m) }
+
+func Map_LoadOrStore(m *sync.Map, key, value any) (actual any, loaded bool) {
+	return atomicLoadOrStore(m, key, value)
+}
+
+func Map_LoadAndDelete(m *sync.Map, key any) (value any, loaded bool) {
+	return atomicLoadAndDelete(m, key)
+}
+
+func Map_Swap(m *sync.Map, key, value any) (previous any, loaded bool) {
+	return atomicSwap(m, key, value)
+}
+
+func Map_CompareAndSwap(m *sync.Map, key, old, new any) (swapped bool) {
+	return atomicCompareAndSwap(m, key, old, new)
+}
+
+func Map_CompareAndDelete(m *sync.Map, key, old any) (deleted bool) {
+	return atomicCompareAndDelete(m, key, old)
+}
+
+func Map_Range(m *sync.Map, f func(key, value any) bool) {
+	for key, value := range itemsOf(m) {
+		if !f(key, value) {
+			break
+		}
+	}
+}
+
 // The translator knows the methods of locks and wait groups. These are for calls
 // through an interface and in go statements.
 

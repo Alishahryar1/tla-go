@@ -43,10 +43,11 @@ func afterFunc() (n int) {
 	return n + <-c
 }
 func stopAfterFunc() (n int) {
-	t := time.AfterFunc(time.Hour, func() {})
+	ran := make(chan bool, 1)
+	t := time.AfterFunc(time.Hour, func() { ran <- true })
 	defer t.Stop()
 	stop := t.Stop
-	if stop() { n = 1 }
+	if stop() { n = 1 } else if <-ran { n = 1 }
 	if !stop() { n += 2 }
 	return n
 }

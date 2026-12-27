@@ -21,11 +21,24 @@ var poolItems = types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage("
 
 func isPoolItems(t types.Type) bool { return isSync(t, "items") }
 
-// poolStruct returns the struct t, or if it is a sync.Pool, one in which the
-// first field is the items and all others but New take no cells.
-func poolStruct(t types.Type) *types.Struct {
+// A sync.Cond has a cell for the goroutines that wait, first come first served,
+// and those for its field L. Go gives out numbers instead, which only grow, so
+// that a program that waits again and again would never repeat a state.
+
+// condWaiters is the type of the cell for the goroutines that wait.
+var condWaiters = types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage("sync", "sync"), "waiters", nil), types.NewStruct(nil, nil), nil)
+
+func isCondWaiters(t types.Type) bool { return isSync(t, "waiters") }
+
+// fieldsOf returns the struct t, or if it is a sync.Pool or sync.Cond, one in
+// which the first field is its state and all others but New and L take no cells.
+func fieldsOf(t types.Type) *types.Struct {
 	st := t.Underlying().(*types.Struct)
-	if !isPool(t) {
+	state := poolItems
+	switch {
+	case isCond(t):
+		state = condWaiters
+	case !isPool(t):
 		return st
 	}
 	var fields []*types.Var
@@ -33,8 +46,8 @@ func poolStruct(t types.Type) *types.Struct {
 		f := st.Field(i)
 		typ := f.Type()
 		if i == 0 {
-			typ = poolItems
-		} else if f.Name() != "New" {
+			typ = state
+		} else if f.Name() != "New" && f.Name() != "L" {
 			typ = types.NewStruct(nil, nil)
 		}
 		fields = append(fields, types.NewField(f.Pos(), f.Pkg(), f.Name(), typ, false))

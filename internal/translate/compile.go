@@ -71,6 +71,10 @@ const (
 	OnceEnd
 	PoolTake
 	PoolGive
+	CondJoin
+	CondWait
+	CondSignal
+	CondBroadcast
 	Append
 	Copy
 	Clear
@@ -440,7 +444,7 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 	case *ssa.FieldAddr:
 		x := arg(in.X)
 		check := c.nilCheck(r, b, i, nil, in.X, x)
-		off := offset(poolStruct(elem(in.X.Type())), in.Field)
+		off := offset(fieldsOf(elem(in.X.Type())), in.Field)
 		text, _ := set(in, fmt.Sprintf("%s + %d", x, off))
 		if r.fresh[x] {
 			r.fresh[r.top().env[in]] = true
@@ -1138,8 +1142,11 @@ func (c *compiler) point(key pointKey) *point {
 		if key.kind != crash {
 			p.Text = ""
 		}
-		if p.Op == Write {
+		switch p.Op {
+		case Write:
 			p.Text = "write the target of errors.As"
+		case MapNext:
+			p.Text = "Range of a sync.Map"
 		}
 		if call, ok := instr.(ssa.CallInstruction); ok && isSyncMethod(call.Common()) { // through an interface
 			t := elem(call.Common().StaticCallee().Signature.Recv().Type())
@@ -1148,7 +1155,7 @@ func (c *compiler) point(key pointKey) *point {
 				p.Text += " (waiting for readers)"
 			}
 		}
-		if slices.Contains([]Op{Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive}, p.Op) {
+		if slices.Contains([]Op{Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive, CondJoin, CondWait, CondSignal, CondBroadcast}, p.Op) {
 			name := instr.(ssa.CallInstruction).Common().StaticCallee().Name()
 			p.key = c.uses.formatItem // for PoolTake
 			p.Text, p.Idle, p.clock = shimText[name], name == "atomicFire", strings.HasPrefix(name, "atomicReadClock")
@@ -1230,6 +1237,10 @@ var syncMethods = map[string]Op{
 	shimPath + "sync.end":      OnceEnd,
 	shimPath + "sync.take":     PoolTake,
 	shimPath + "sync.give":     PoolGive,
+	shimPath + "sync.join":     CondJoin,
+	shimPath + "sync.wait":     CondWait,
+	shimPath + "sync.signal":   CondSignal,
+	shimPath + "sync.wakeAll":  CondBroadcast,
 }
 
 // isSyncMethod reports whether call is of a method that is an operation itself.
@@ -1359,6 +1370,9 @@ func (c *compiler) step(p *point) step {
 					s.picks = "Moments(mem, {})"
 				}
 			}
+			if args := instr.(*ssa.Call).Call.Args; len(args) > 0 && isPointer(args[0].Type()) && isSyncMap(elem(args[0].Type())) {
+				s.accesses = []string{access(c.operand(r, args[0], pos), "1", true, true)}
+			}
 			s.next = c.runAtomic(r, b, i)
 			return s
 		case Append, Copy, Clear:
@@ -1368,7 +1382,7 @@ func (c *compiler) step(p *point) step {
 			return s
 		case MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext:
 			if next, ok := instr.(*ssa.Next); ok {
-				s.picks = fmt.Sprintf("Picks(mem, %s)", c.operand(r, next.Iter, pos))
+				s.picks = c.picks(r, next)
 			}
 			text, access := c.useMap(r, instr, "pick")
 			s.accesses = []string{access}
@@ -1481,6 +1495,14 @@ func (c *compiler) step(p *point) step {
 	case PoolGive:
 		x := c.operand(r, instr.(*ssa.Call).Call.Args[1], pos)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = WithItem(@, %s)]", s.addr, x))
+	case CondJoin:
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = Append(@, g)]", s.addr))
+	case CondWait:
+		s.guard = fmt.Sprintf("\\A i \\in DOMAIN mem[%s] : mem[%s][i] # g", s.addr, s.addr)
+	case CondSignal:
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = SubSeq(@, 2, Len(@))]", s.addr))
+	case CondBroadcast:
+		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = <<>>]", s.addr))
 	case Spawn:
 		call := instr.(*ssa.Go)
 		callee, args := c.evaluate(r, call)
@@ -1497,7 +1519,7 @@ func (c *compiler) step(p *point) step {
 			effect = add(c.count(r, instr.(*ssa.Call).Call.Args[1], pos))
 		}
 	case MapDelete: // deferred
-		s.accesses = []string{mapAccess(s.addr, true)}
+		s.accesses = []string{mapAccess(s.addr, true, false)}
 		effect = r.setMem(fmt.Sprintf("DeleteEntry(mem, %s, Last(f.defers)[3])", s.addr))
 	case Done:
 		effect = add("(-1)")
