@@ -1,0 +1,93 @@
+-- header --
+package p
+
+import "sync"
+
+var rw sync.RWMutex
+var wg sync.WaitGroup
+var x, y int
+func write() { rw.Lock(); x++; y++; rw.Unlock() }
+func read() { rw.RLock(); if x != y { panic("half of a write") }; rw.RUnlock() }
+-- readers and writers --
+//want ok
+//tla:model
+func model() { go write(); go write(); go read(); read() }
+-- readers together --
+//want ok
+func meet() { rw.RLock(); wg.Done(); wg.Wait(); rw.RUnlock() }
+//tla:model
+func model() { wg.Add(2); go meet(); go meet() }
+-- writers never together --
+//want deadlock: lock rw
+func meet() { rw.Lock(); wg.Done(); wg.Wait(); rw.Unlock() }
+//tla:model
+func model() { wg.Add(2); go meet(); go meet() }
+-- writer never with a reader --
+//want deadlock: read-lock rw
+//tla:model
+func model() { wg.Add(2); go func() { rw.Lock(); wg.Done(); wg.Wait(); rw.Unlock() }(); rw.RLock(); wg.Done(); wg.Wait(); rw.RUnlock() }
+-- write under a read lock --
+//want data race: write x
+func inc() { rw.RLock(); x++; rw.RUnlock() }
+//tla:model
+func model() { go inc(); go inc() }
+-- write without a lock --
+//want data race: x
+//tla:model
+func model() { go read(); x++ }
+-- read lock twice --
+//want ok
+func twice() { rw.RLock(); rw.RLock(); rw.RUnlock(); rw.RUnlock() }
+//tla:model
+func model() { go twice(); go twice() }
+-- read lock twice with a writer --
+//want deadlock: lock rw (waiting for readers)
+func twice() { rw.RLock(); rw.RLock(); rw.RUnlock(); rw.RUnlock() }
+//tla:model
+func model() { go twice(); write() }
+-- upgrade --
+//want deadlock: lock rw (waiting for readers)
+//tla:model
+func model() { rw.RLock(); rw.Lock() }
+-- checked under another lock --
+//want invariant: write x
+func add() { rw.RLock(); ok := x == 0; rw.RUnlock(); if ok { write() } }
+//tla:model
+func model() { go add(); go add() }
+//tla:invariant
+func once() bool { return x <= 1 }
+-- read unlock by another goroutine --
+//want ok
+//tla:model
+func model() { rw.RLock(); go func() { rw.RUnlock() }(); rw.Lock(); x = 1; rw.Unlock() }
+-- deferred lock that waits --
+//want ok
+func late() { defer rw.Unlock(); defer rw.Lock(); y = 1 }
+//tla:model
+func model() { go late(); rw.RLock(); rw.RUnlock(); write2() }
+func write2() { rw.Lock(); x++; rw.Unlock() }
+-- deferred lock never gets it --
+//want deadlock: lock rw (deferred, waiting for readers)
+func late() { defer rw.Unlock(); defer rw.Lock() }
+//tla:model
+func model() { rw.RLock(); go late() }
+-- read unlock of unlocked --
+//want unlock of unlocked mutex: read-unlock rw
+//tla:model
+func model() { rw.RLock(); rw.RUnlock(); rw.RUnlock() }
+-- read unlock of a write lock --
+//want unlock of unlocked mutex: read-unlock rw
+//tla:model
+func model() { rw.Lock(); rw.RUnlock() }
+-- unlock of a read lock --
+//want unlock of unlocked mutex: unlock rw
+//tla:model
+func model() { rw.RLock(); rw.Unlock() }
+-- unlock of unlocked --
+//want unlock of unlocked mutex: unlock rw (deferred)
+//tla:model
+func model() { defer rw.Unlock(); write() }
+-- nil --
+//want panic: nil pointer
+//tla:model
+func model() { var p *sync.RWMutex; p.RLock() }

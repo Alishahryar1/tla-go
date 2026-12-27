@@ -1,0 +1,158 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x, y int
+var c = make(chan int)
+var buf = make(chan int, 1)
+-- send without receiver --
+//want deadlock: send c
+//tla:model
+func model() { c <- 1 }
+-- receive without sender --
+//want deadlock: receive from buf
+//tla:model
+func model() { <-buf }
+-- full buffer --
+//want deadlock: send buf
+//tla:model
+func model() { buf <- 1; buf <- 2 }
+-- nil channel --
+//want deadlock: send none
+var none chan int
+//tla:model
+func model() { none <- 1 }
+-- empty select --
+//want deadlock: select
+//tla:model
+func model() { select {} }
+-- range without close --
+//want deadlock: receive from c
+//tla:model
+func model() { go func() { c <- 1 }(); for v := range c { x = v } }
+-- leak after the first result --
+//want deadlock: send c
+//tla:model
+func model() { for i := range 2 { go func() { c <- i }() }; <-c }
+-- no leak with a buffer --
+//want ok
+//tla:model
+func model() { r := make(chan int, 2); for i := range 2 { go func() { r <- i }() }; <-r }
+-- send while holding a lock --
+//want deadlock: lock mu
+//tla:model
+func model() { go func() { mu.Lock(); c <- 1; mu.Unlock() }(); mu.Lock(); <-c; mu.Unlock() }
+-- send on closed --
+//want panic: send on closed channel
+//tla:model
+func model() { go func() { buf <- 1 }(); close(buf) }
+-- blocked send on closed --
+//want panic: send on closed channel
+//tla:model
+func model() { go func() { c <- 1 }(); close(c) }
+-- select send on closed --
+//want panic: send on closed channel
+//tla:model
+func model() { close(buf); select { case buf <- 1: case <-c: } }
+-- closed twice --
+//want panic: close of closed channel
+//tla:model
+func model() { defer close(c); close(c) }
+-- close of nil --
+//want panic: close of nil channel
+var none chan int
+//tla:model
+func model() { close(none) }
+-- buffered handoff --
+//want ok
+//tla:model
+func model() { go func() { x = 1; buf <- 1 }(); <-buf; x = 2 }
+-- write after send --
+//want data race: write x
+//tla:model
+func model() { go func() { <-buf; x = 1 }(); buf <- 1; x = 2 }
+-- unbuffered receive orders the sender --
+//want ok
+//tla:model
+func model() { go func() { x = 1; <-c }(); c <- 1; x = 2 }
+-- buffered receive does not --
+//want data race: write x
+//tla:model
+func model() { go func() { x = 1; <-buf }(); buf <- 1; x = 2 }
+-- semaphore of one --
+//want ok
+//tla:model
+func model() { for range 3 { go func() { buf <- 1; x++; <-buf }() } }
+//tla:invariant
+func bounded() bool { return x <= 3 }
+-- semaphore of two --
+//want data race: x
+var sem = make(chan struct{}, 2)
+//tla:model
+func model() { for range 2 { go func() { sem <- struct{}{}; x++; <-sem }() } }
+-- wait group --
+//want ok
+//tla:model
+func model() { for range 2 { wg.Add(1); go func() { defer wg.Done(); mu.Lock(); x++; mu.Unlock() }() }; wg.Wait(); y = x }
+//tla:invariant
+func all() bool { return y == 0 || y == 2 }
+-- add inside the goroutine --
+//want invariant: wait for wg
+//tla:model
+func model() { for range 2 { go func() { wg.Add(1); defer wg.Done(); mu.Lock(); x++; mu.Unlock() }() }; wg.Wait(); mu.Lock(); y = x + 1; mu.Unlock() }
+//tla:invariant
+func all() bool { return y == 0 || y == 3 }
+-- missing done --
+//want deadlock: wait for wg
+//tla:model
+func model() { wg.Add(2); go func() { wg.Done() }(); wg.Wait() }
+-- no goroutine talks to itself --
+//want deadlock: select {send c, receive from c}
+//tla:model
+func model() { select { case c <- 1: case <-c: } }
+-- full buffer with a receiver elsewhere --
+//want ok
+//tla:model
+func model() { buf <- 1; go func() { x = <-buf; y = <-buf }(); buf <- 2 }
+//tla:invariant
+func inOrder() bool { return x != 2 && y != 1 }
+-- closed but not empty --
+//want ok
+//tla:model
+func model() { buf <- 5; close(buf); x, ok := <-buf; if !ok || x != 5 { panic("lost") } }
+-- negative size --
+//want panic: makechan: size out of range
+//tla:model
+func model() { n := x - 1; <-make(chan int, n) }
+-- nil wait group --
+//want panic: nil pointer
+var w *sync.WaitGroup
+//tla:model
+func model() { w.Add(1) }
+-- panic in a wait group goroutine --
+//want panic: boom
+//tla:model
+func model() { wg.Go(func() { panic("boom") }); wg.Wait() }
+-- done before the work --
+//want data race: write x
+//tla:model
+func model() { wg.Add(1); go func() { wg.Done(); x = 1 }(); wg.Wait(); x = 2 }
+-- value sent by pointer --
+//want data race: write
+//tla:model
+func model() { p := make(chan *int, 1); n := new(int); go func() { *<-p = 1 }(); p <- n; *n = 2 }
+-- negative counter --
+//want panic: negative WaitGroup counter
+//tla:model
+func model() { wg.Add(1); wg.Done(); wg.Done() }
+-- wait group orders memory --
+//want ok
+//tla:model
+func model() { wg.Go(func() { x = 1 }); wg.Wait(); x = 2 }
+-- wait group does not order the goroutines --
+//want data race: write x
+//tla:model
+func model() { wg.Go(func() { x = 1 }); wg.Go(func() { x = 2 }); wg.Wait() }

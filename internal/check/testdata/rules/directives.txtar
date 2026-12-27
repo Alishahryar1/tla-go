@@ -1,0 +1,40 @@
+-- header --
+package p
+-- compile error --
+//want error: undefined: x
+//tla:model
+func f() { x = 1 }
+-- impure --
+//want error: more than read variables
+var x int
+
+//tla:model
+func f() {}
+
+//tla:invariant
+func g() bool { x = 1; return true }
+-- invariant type --
+//want error: must look like func() bool
+//tla:model
+func f() {}
+
+//tla:invariant
+func g() int { return 1 }
+-- model args --
+//want error: must look like func()
+//tla:model
+func f(n int) {}
+-- no model --
+//want error: no //tla:model
+func f() {}
+-- not on function --
+//want error: not in the doc comment
+//tla:invariant
+var x int
+
+//tla:model
+func f() {}
+-- typo --
+//want error: unknown directive
+//tla:modle
+func f() {}

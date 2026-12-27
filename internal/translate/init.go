@@ -3,10 +3,13 @@ package translate
 import (
 	"fmt"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
+
+	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // initFrames returns the frames that initialize the packages, the last one to
@@ -16,58 +19,69 @@ import (
 // is not supported, such as a call to regexp.MustCompile. That code is skipped,
 // but only if nothing connects it to the variables in use; see relevance.
 func (c *compiler) initFrames() []string {
+	pkgs := c.initialized()
+
+	inits := make([]*ssa.Function, len(pkgs))
+	for i, pkg := range pkgs {
+		inits[i] = pkg.Func("init")
+	}
+
+	rel := c.newRelevance(inits)
+	for _, init := range inits {
+		c.inits[init] = rel
+	}
+
+	var frames []string
+
+	for i, init := range inits {
+		for _, name := range slices.Sorted(maps.Keys(pkgs[i].Members)) {
+			if global, ok := pkgs[i].Members[name].(*ssa.Global); ok && rel.has(global) {
+				c.global(global, global.Pos())
+			}
+		}
+
+		if slices.ContainsFunc(init.Blocks, func(block *ssa.BasicBlock) bool {
+			return slices.ContainsFunc(block.Instrs, func(instr ssa.Instruction) bool { return rel.has(instr) })
+		}) {
+			frames = append(frames, c.record(c.point(startOf(init.Blocks[0]).key(local)), newFrame(init), ""))
+		}
+	}
+
+	return frames
+}
+
+// initialized returns the packages that are initialized, the last one first.
+func (c *compiler) initialized() []*ssa.Package {
 	pkgs := []*ssa.Package{c.pkg.ssa}
+
 	if len(c.pkg.followed) > 0 {
-		order := c.pkg.imports().initOrder()
-		slices.Reverse(order)
-		for _, path := range order {
+		for _, path := range slices.Backward(c.pkg.imports().initOrder()) {
 			if pkg := c.pkg.followed[path]; pkg != nil {
 				pkgs = append(pkgs, pkg)
 			}
 		}
 	}
-	for _, path := range shimmed {
+
+	for _, path := range shimmed() {
 		if shim := c.pkg.shims[path]; shim != nil {
 			pkgs = append(pkgs, shim)
 		}
 	}
-	var frames []string
-	var inits []*ssa.Function
-	for _, pkg := range pkgs {
-		inits = append(inits, pkg.Func("init"))
-	}
-	rel := c.newRelevance(inits)
-	for _, init := range inits {
-		c.inits[init] = rel
-	}
-	for i, pkg := range pkgs {
-		init := inits[i]
-		for _, m := range pkg.Members {
-			if g, ok := m.(*ssa.Global); ok && rel.has(g) {
-				c.global(g, g.Pos())
-			}
-		}
-		needed := false
-		for _, b := range init.Blocks {
-			needed = needed || slices.ContainsFunc(b.Instrs, func(in ssa.Instruction) bool { return rel.has(in) })
-		}
-		if needed {
-			f := newRun(stepping, "", "").push(init)
-			frames = append(frames, c.record(c.point(pointKey{kind: local, block: init.Blocks[0]}), f, ""))
-		}
-	}
-	return frames
+
+	return pkgs
 }
 
 // zeroMemory returns the memory before initialization.
 func (c *compiler) zeroMemory() string {
 	var cells []string
-	for _, g := range c.uses.globals {
-		cells = append(cells, zeros(elem(g.Type()))...)
+	for _, global := range c.uses.globals {
+		cells = append(cells, zeros(elem(global.Type()))...)
 	}
+
 	if c.uses.clock.used {
 		cells = append(cells, "NewClock")
 	}
+
 	return tuple(cells)
 }
 
@@ -93,206 +107,287 @@ type code struct{ fn *ssa.Function }
 // outside marks other packages, which can keep a callback and call it later.
 type outside struct{}
 
-// isolated are the functions of replaced packages that affect nothing but their
-// arguments and result, and may run functions among their arguments.
-var isolated = []string{"New", "OnceFunc", "Once_Do", "Now", "Since", "Until"}
-
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
-	prog := c.pkg.ssa.Prog
 	rel := &relevance{parent: map[any]any{}, used: slices.Clone(c.uses.globals)}
-	var calls, external []ssa.Instruction
-	type reference struct {
-		from ssa.Instruction
-		fn   *ssa.Function
-	}
-	var references []reference
-
-	ours := func(fn *ssa.Function) bool { return len(fn.Blocks) > 0 }
-	visited := map[*ssa.Function]bool{}
-	var visit func(fn *ssa.Function) // adds the code of a function that may run
-	visit = func(fn *ssa.Function) {
-		if visited[fn] {
-			return
-		}
-		visited[fn] = true
-		for _, b := range fn.Blocks {
-			for _, instr := range b.Instrs {
-				if _, ok := instr.(*ssa.DebugRef); ok {
-					continue
-				}
-				if !slices.Contains(inits, fn) { // a function runs as a whole
-					rel.join(code{fn}, instr)
-				}
-				var callee *ssa.Function
-				if call, ok := instr.(ssa.CallInstruction); ok {
-					calls = append(calls, instr)
-					callee, _ = c.pkg.callee(call.Common())
-					if callee != nil && isShim(callee) && (len(callee.Blocks) == 0 || slices.Contains(isolated, callee.Name()) || isSyncMethod(call.Common())) {
-						// What it does with its arguments is no reason to connect
-						// it to its other calls, or to calls of other packages.
-					} else if callee != nil && ours(callee) {
-						rel.join(instr, code{callee})
-						visit(callee)
-					} else if _, builtin := call.Common().Value.(*ssa.Builtin); !builtin {
-						external = append(external, instr)
-					}
-				}
-				for _, op := range instr.Operands(nil) {
-					switch v := (*op).(type) {
-					case nil, *ssa.Const, *ssa.Builtin:
-					case *ssa.Global:
-						rel.join(instr, c.pkg.variable(v))
-					case *ssa.Function:
-						if v = c.pkg.function(v); v != callee && ours(v) {
-							references = append(references, reference{instr, v})
-						}
-					default:
-						rel.join(instr, v)
-					}
-				}
-				if m, ok := instr.(*ssa.MakeInterface); ok {
-					methods := prog.MethodSets.MethodSet(m.X.Type())
-					for i := range methods.Len() {
-						if v := prog.MethodValue(methods.At(i)); v != nil && ours(v) {
-							references = append(references, reference{instr, v})
-						}
-					}
-				}
-			}
-			// Code that runs only under a condition depends on it.
-			if len(b.Preds) == 1 {
-				from := b.Preds[0].Instrs
-				if cond, ok := from[len(from)-1].(*ssa.If); ok {
-					for _, instr := range b.Instrs {
-						rel.join(cond, instr)
-					}
-				}
-			}
-		}
+	trace := &tracer{
+		c: c, rel: rel, inits: inits, visited: map[*ssa.Function]bool{},
+		calls: nil, external: nil, references: nil,
 	}
 
 	for _, init := range inits {
-		visit(init)
+		trace.visit(init)
 	}
 
-	// A reference matters once anything in its group makes a call, and a call
-	// to another package may run whatever that package was given before.
-	for changed := true; changed; {
-		changed = false
-		calling := map[any]bool{}
-		for _, call := range calls {
-			calling[rel.find(call)] = true
-		}
-		given := map[any]bool{}
-		for _, ref := range references {
-			if calling[rel.find(ref.from)] {
-				changed = rel.join(ref.from, code{ref.fn}) || !visited[ref.fn] || changed
-				visit(ref.fn)
-				given[rel.find(ref.from)] = true
-			}
-		}
-		callback := false
-		for _, call := range external {
-			callback = callback || given[rel.find(call)]
-		}
-		if callback {
-			for _, call := range external {
-				changed = rel.join(outside{}, call) || changed
-			}
-		}
+	for trace.connectReferences() { // which can find new ones
 	}
+
 	return rel
 }
 
-func (rel *relevance) find(n any) any {
+func (rel *relevance) find(node any) any {
 	for {
-		p, ok := rel.parent[n]
+		parent, ok := rel.parent[node]
 		if !ok {
-			return n
+			return node
 		}
-		n = p
+
+		node = parent
 	}
 }
 
-// join puts a and b in one group and reports whether they were in two.
-func (rel *relevance) join(a, b any) bool {
-	a, b = rel.find(a), rel.find(b)
-	if a != b {
-		rel.parent[a] = b
+// join puts two nodes in one group and reports whether they were in two.
+func (rel *relevance) join(one, other any) bool {
+	one, other = rel.find(one), rel.find(other)
+	if one != other {
+		rel.parent[one] = other
 	}
-	return a != b
+
+	return one != other
 }
 
-// has reports whether n is in the group of a variable in use.
-func (rel *relevance) has(n any) bool {
-	n = rel.find(n)
-	return slices.ContainsFunc(rel.used, func(g *ssa.Global) bool { return rel.find(g) == n })
+// has reports whether node is in the group of a variable in use.
+func (rel *relevance) has(node any) bool {
+	node = rel.find(node)
+
+	return slices.ContainsFunc(rel.used, func(global *ssa.Global) bool { return rel.find(global) == node })
 }
 
-// skips reports whether r is in a package initializer itself, at a value or
-// instruction that is not relevant.
-func (c *compiler) skips(r *run, n any) bool {
-	rel := c.inits[r.top().fn]
-	return rel != nil && !rel.has(n)
+// tracer finds the groups.
+type tracer struct {
+	c          *compiler
+	rel        *relevance
+	inits      []*ssa.Function
+	visited    map[*ssa.Function]bool // whose code may run
+	calls      []ssa.Instruction
+	external   []ssa.Instruction // the calls that may run code of other packages
+	references []reference
+}
+
+// reference is a use of a function as a value.
+type reference struct {
+	from ssa.Instruction
+	fn   *ssa.Function
+}
+
+func hasCode(function *ssa.Function) bool { return len(function.Blocks) > 0 }
+
+// visit adds the code of a function that may run.
+func (t *tracer) visit(function *ssa.Function) {
+	if t.visited[function] {
+		return
+	}
+
+	t.visited[function] = true
+	whole := !slices.Contains(t.inits, function) // a function runs as a whole
+
+	for _, block := range function.Blocks {
+		for _, instr := range block.Instrs {
+			if isDebug(instr) {
+				continue
+			}
+
+			if whole {
+				t.rel.join(code{function}, instr)
+			}
+
+			t.connectOperands(instr, t.connectCall(instr))
+
+			if boxed, ok := instr.(*ssa.MakeInterface); ok {
+				t.referToMethods(boxed)
+			}
+		}
+
+		t.connectCondition(block)
+	}
+}
+
+// connectCall connects instr, if it is a call, to the code that it runs, and returns
+// the callee.
+func (t *tracer) connectCall(instr ssa.Instruction) *ssa.Function {
+	call, ok := instr.(ssa.CallInstruction)
+	if !ok {
+		return nil
+	}
+
+	t.calls = append(t.calls, instr)
+
+	callee, _ := t.c.pkg.callee(call.Common())
+	_, builtin := call.Common().Value.(*ssa.Builtin)
+
+	switch {
+	case callee != nil && (isIsolated(callee) || isShim(callee) && isSyncMethod(call.Common())):
+		// What it does with its arguments is no reason to connect
+		// it to its other calls, or to calls of other packages.
+	case callee != nil && hasCode(callee):
+		t.rel.join(instr, code{callee})
+		t.visit(callee)
+	case !builtin:
+		t.external = append(t.external, instr)
+	}
+
+	return callee
+}
+
+// isIsolated reports whether function is one of a replaced package that affects
+// nothing but its arguments and result. It may run functions among its arguments.
+func isIsolated(function *ssa.Function) bool {
+	return isShim(function) && (!hasCode(function) ||
+		slices.Contains([]string{"New", "OnceFunc", "Once_Do", readsClock, "Since", "Until"}, function.Name()))
+}
+
+func (t *tracer) connectOperands(instr ssa.Instruction, callee *ssa.Function) {
+	for _, operand := range instr.Operands(nil) {
+		switch val := (*operand).(type) {
+		case nil, *ssa.Const, *ssa.Builtin:
+		case *ssa.Global:
+			t.rel.join(instr, t.c.pkg.variable(val))
+		case *ssa.Function:
+			if function := t.c.pkg.function(val); function != callee {
+				t.refer(instr, function)
+			}
+		default:
+			t.rel.join(instr, val)
+		}
+	}
+}
+
+func (t *tracer) refer(from ssa.Instruction, function *ssa.Function) {
+	if hasCode(function) {
+		t.references = append(t.references, reference{from, function})
+	}
+}
+
+func (t *tracer) referToMethods(boxed *ssa.MakeInterface) {
+	prog := t.c.pkg.ssa.Prog
+	for method := range prog.MethodSets.MethodSet(boxed.X.Type()).Methods() {
+		if function := prog.MethodValue(method); function != nil {
+			t.refer(boxed, function)
+		}
+	}
+}
+
+// connectCondition connects code that runs only under a condition to it.
+func (t *tracer) connectCondition(block *ssa.BasicBlock) {
+	if len(block.Preds) != 1 {
+		return
+	}
+
+	before := block.Preds[0].Instrs
+	if cond, ok := before[len(before)-1].(*ssa.If); ok {
+		for _, instr := range block.Instrs {
+			t.rel.join(cond, instr)
+		}
+	}
+}
+
+// connectReferences reports whether it has connected anything. A reference matters
+// once anything in its group makes a call, and a call to another package may run
+// whatever that package was given before.
+func (t *tracer) connectReferences() bool {
+	calling := map[any]bool{}
+	for _, call := range t.calls {
+		calling[t.rel.find(call)] = true
+	}
+
+	changed, given := false, map[any]bool{}
+
+	for _, ref := range t.references {
+		if calling[t.rel.find(ref.from)] {
+			changed = t.rel.join(ref.from, code{ref.fn}) || !t.visited[ref.fn] || changed
+			t.visit(ref.fn)
+			given[t.rel.find(ref.from)] = true
+		}
+	}
+
+	if slices.ContainsFunc(t.external, func(call ssa.Instruction) bool { return given[t.rel.find(call)] }) {
+		for _, call := range t.external {
+			changed = t.rel.join(outside{}, call) || changed
+		}
+	}
+
+	return changed
+}
+
+// skips reports whether the code is in a package initializer itself, at a value or
+// instruction, node, that is not relevant.
+func (c *compiler) skips(cur *run, node any) bool {
+	rel := c.inits[cur.top().fn]
+
+	return rel != nil && !rel.has(node)
 }
 
 // showVars returns a function that shows the package variables, except those of
 // the standard library, in a memory that TLC reported.
-func (c *compiler) showVars() func(mem []any) map[string]string {
+func (c *compiler) showVars() func(mem []tlc.Value) map[string]string {
 	type variable struct {
 		name string
 		addr int
 		typ  types.Type
 	}
+
 	var vars []variable
+
 	addr := 1
-	for _, g := range c.uses.globals {
-		t := elem(g.Type())
-		path := g.Pkg.Pkg.Path()
-		if g.Pkg == c.pkg.ssa || c.pkg.followed[path] != nil && !c.pkg.graph.standard(path) {
-			vars = append(vars, variable{c.pkg.qualified(g.Pkg, g.Name()), addr, t})
+
+	for _, global := range c.uses.globals {
+		typ := elem(global.Type())
+
+		path := global.Pkg.Pkg.Path()
+		if global.Pkg == c.pkg.ssa || c.pkg.followed[path] != nil && !c.pkg.graph.standard(path) {
+			vars = append(vars, variable{c.pkg.qualified(global.Pkg, global.Name()), addr, typ})
 		}
-		addr += size(t)
+
+		addr += size(typ)
 	}
-	return func(mem []any) map[string]string {
-		out := map[string]string{}
-		for _, v := range vars {
-			if s := c.uses.format(mem, mem[v.addr-1:], v.typ, 2); s != "" {
-				out[v.name] = s
+
+	return func(mem []tlc.Value) map[string]string {
+		out := make(map[string]string, len(vars))
+
+		for _, shown := range vars {
+			if text := c.uses.format(mem, mem[shown.addr-1:], shown.typ, shownDepth); text != "" {
+				out[shown.name] = text
 			}
 		}
+
 		return out
 	}
 }
 
 // addresses defines the address of each package variable.
 func (c *compiler) addresses() string {
-	var out string
+	var out strings.Builder
+
 	addr := 1
-	for _, g := range c.uses.globals {
-		out += fmt.Sprintf("%s == %d\n", c.name(g), addr)
-		addr += size(elem(g.Type()))
+	for _, global := range c.uses.globals {
+		fmt.Fprintf(&out, "%s == %d\n", c.name(global), addr)
+		addr += size(elem(global.Type()))
 	}
-	return out + c.uses.clock.definitions(addr) + "KnownKinds == " + c.globalKinds() + "\n"
+
+	return out.String() + c.uses.clock.definitions(addr) + "KnownKinds == " + c.globalKinds() + "\n"
 }
 
 // globalKinds returns the kinds of the cells of the package variables, or none if
 // ages are not used.
 func (c *compiler) globalKinds() string {
 	kinds := []int{0}
+
 	if c.uses.clock.ages() {
-		for _, g := range c.uses.globals {
-			kinds = append(kinds, c.uses.clock.cellKinds(elem(g.Type()))...)
+		for _, global := range c.uses.globals {
+			kinds = append(kinds, c.uses.clock.cellKinds(elem(global.Type()))...)
 		}
 	}
+
 	var cells []string
-	for addr, k := range kinds {
-		if k != 0 {
-			cells = append(cells, fmt.Sprintf("%d :> %d", addr, k))
+
+	for addr, kind := range kinds {
+		if kind != 0 {
+			cells = append(cells, fmt.Sprintf("%d :> %d", addr, kind))
 		}
 	}
+
 	if len(cells) == 0 {
-		return "<<>>"
+		return emptyTuple
 	}
+
 	return strings.Join(cells, " @@ ")
 }

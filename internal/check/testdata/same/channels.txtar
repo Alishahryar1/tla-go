@@ -1,0 +1,201 @@
+These return the same result in Go however their goroutines are scheduled, so the model
+must reach that result on every path.
+Functions: capacities buffered closed rangeChan handoff signalByClose pipeline requestReply waitGroup waitGroupGo selectDefault selectNil selectBoth selectSend chanOfChan structs sizes workerPool deferred methodValues selectLoop selectMeetsSelect fields pingPong
+-- programs --
+func capacities() int {
+	var none chan int
+	c := make(chan int, 5)
+	c <- 1
+	close(c)
+	n := 3
+	return cap(none)*1000 + cap(c)*100 + cap(make(chan bool))*10 + cap(make(chan string, n))
+}
+type job struct { n int; reply chan<- int }
+
+func buffered() int {
+	c := make(chan int, 3)
+	c <- 1; c <- 2; c <- 3
+	return <-c*100 + <-c*10 + <-c
+}
+func closed() int {
+	c := make(chan int, 2)
+	c <- 7
+	close(c)
+	a, ok1 := <-c
+	b, ok2 := <-c
+	n := a*10 + b
+	if ok1 { n += 100 }
+	if ok2 { n += 1000 }
+	return n
+}
+func rangeChan() (s int) {
+	c := make(chan int)
+	go func() { defer close(c); for i := range 4 { c <- i } }()
+	for v := range c { s = s*10 + v }
+	return s
+}
+func handoff() int {
+	n, done := 0, make(chan struct{})
+	go func() { n = 5; done <- struct{}{} }()
+	<-done
+	return n
+}
+func signalByClose() int {
+	n, ready := 0, make(chan bool)
+	go func() { n = 6; close(ready) }()
+	<-ready
+	return n
+}
+func pipeline() int {
+	a, b := make(chan int), make(chan int, 1)
+	go gen(a, 3)
+	go twiceAll(a, b)
+	s := 0
+	for v := range b { s = s*10 + v }
+	return s
+}
+func gen(out chan<- int, n int) { for i := range n { out <- i + 1 }; close(out) }
+func twiceAll(in <-chan int, out chan<- int) { defer close(out); for v := range in { out <- v * 2 } }
+func requestReply() int {
+	jobs := make(chan job)
+	go func() { for j := range jobs { j.reply <- j.n * j.n } }()
+	r := make(chan int)
+	jobs <- job{3, r}
+	a := <-r
+	jobs <- job{4, r}
+	defer close(jobs)
+	return a*100 + <-r
+}
+func waitGroup() int {
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	s := 0
+	for i := range 3 {
+		wg.Add(1)
+		go func() { defer wg.Done(); mu.Lock(); defer mu.Unlock(); s += i + 1 }()
+	}
+	wg.Wait()
+	return s
+}
+func waitGroupGo() int {
+	var wg sync.WaitGroup
+	c := make(chan int, 2)
+	wg.Go(func() { c <- 3 })
+	wg.Go(func() { c <- 4 })
+	wg.Wait()
+	return <-c + <-c
+}
+func selectDefault() int {
+	c := make(chan int, 1)
+	n := 0
+	for range 2 {
+		select { case c <- 5: n += 1; default: n += 10 }
+	}
+	select { case v := <-c: n += v * 100; default: n += 1000 }
+	select { case v, ok := <-c: if ok { n += v }; n += 2000; default: n += 4000 }
+	return n
+}
+func selectNil() int {
+	var never chan int
+	c, d := make(chan int, 1), make(chan bool, 1)
+	c <- 8
+	select { case v := <-never: return v; case never <- 1: return 1; case v := <-c: d <- v == 8 }
+	select { case v := <-c: return v; case b, ok := <-d: if b && ok { return 9 } }
+	return 0
+}
+func selectBoth() (s int) {
+	a, b := make(chan int), make(chan bool)
+	go func() { a <- 1 }()
+	go func() { b <- true }()
+	for range 2 {
+		select { case v := <-a: s += v; case v := <-b: if v { s += 10 } }
+	}
+	return s
+}
+func selectSend() int {
+	a, b, got := make(chan int), make(chan int), make(chan int)
+	go func() { select { case v := <-a: got <- v; case v := <-b: got <- v } }()
+	select { case a <- 4: case b <- 4: }
+	return <-got
+}
+func chanOfChan() int {
+	cc := make(chan chan int, 1)
+	c := make(chan int, 1)
+	cc <- c
+	(<-cc) <- 6
+	if cc == nil || c == nil { return 0 }
+	return <-c
+}
+type pair struct { a int; ok bool }
+func structs() int {
+	c := make(chan pair, 1)
+	c <- pair{4, true}
+	close(c)
+	p := <-c
+	q, ok := <-c
+	if p.ok && !q.ok && !ok { return p.a*10 + q.a }
+	return -1
+}
+func sizes() int {
+	n := 0
+	for i := range 3 {
+		c := make(chan int, i)
+		for full := false; !full; { select { case c <- 1: n++; default: full = true } }
+		n *= 10
+	}
+	return n
+}
+func workerPool() int {
+	jobs, results := make(chan int), make(chan int, 1)
+	var wg sync.WaitGroup
+	for range 2 { wg.Go(func() { for j := range jobs { results <- j * j } }) }
+	go func() { for i := range 3 { jobs <- i + 1 }; close(jobs); wg.Wait(); close(results) }()
+	s := 0
+	for r := range results { s += r }
+	return s
+}
+func deferred() (n int) {
+	var wg sync.WaitGroup
+	c := make(chan int, 1)
+	func() { defer wg.Wait(); defer wg.Add(-1); defer close(c); wg.Add(1); c <- 3 }()
+	for v := range c { n += v }
+	return n
+}
+type server struct { wg sync.WaitGroup; out chan int; n int }
+func (s *server) run() { defer func() { s.out <- s.n }(); s.n++ }
+func methodValues() int {
+	s := &server{out: make(chan int, 1), n: 4}
+	s.wg.Go(s.run)
+	s.wg.Wait()
+	return <-s.out
+}
+func selectLoop() (s int) {
+	data, quit := make(chan int), make(chan struct{})
+	go func() { for i := range 3 { data <- i }; close(quit) }()
+	for {
+		select {
+		case v := <-data: s = s*10 + v + 1
+		case <-quit: return s
+		}
+	}
+}
+func selectMeetsSelect() int {
+	a, b, r := make(chan int), make(chan int), make(chan int)
+	go func() { select { case v := <-a: r <- v; case b <- 2: r <- 2 } }()
+	select { case a <- 2: case v := <-b: if v != 2 { return 0 } }
+	return <-r
+}
+type node struct { in chan int; next *node }
+func fields() int {
+	last := &node{in: make(chan int, 1)}
+	first := &node{make(chan int), last}
+	go func(n *node) { n.next.in <- <-n.in + 1 }(first)
+	first.in <- 6
+	return <-first.next.in
+}
+func pingPong() int {
+	c, n := make(chan int), 0
+	go func() { for range 3 { v := <-c; c <- v + 1 } }()
+	for range 3 { c <- n; n = <-c }
+	return n
+}

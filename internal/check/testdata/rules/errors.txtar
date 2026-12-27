@@ -1,0 +1,62 @@
+-- header --
+package p
+
+import ("errors"; "fmt")
+
+type codeError struct { code int }
+func (e *codeError) Error() string { if e.code == 0 { return "none" }; return "code" }
+var found = &codeError{}
+var x int
+var err = fmt.Errorf("x: %w", &codeError{3})
+var base = errors.New("base")
+-- race on the target --
+//want data race: write the target of errors.As
+//tla:model
+func model() { go errors.As(err, &found); errors.As(err, &found) }
+-- race with the target --
+//want data race: write found
+//tla:model
+func model() { go func() { errors.As(err, &found) }(); found = nil }
+-- targets of their own --
+//want ok
+//tla:model
+func model() { for range 2 { go func() { var c *codeError; if !errors.As(err, &c) || c.code != 3 { panic("not found") } }() } }
+-- race in an Error method --
+//want data race: found.code
+//tla:model
+func model() { go func() { found.code = 1 }(); _ = fmt.Errorf("a: %v", found) }
+-- nil target --
+//want panic: target must be a non-nil pointer
+//tla:model
+func model() { var c **codeError; errors.As(err, c) }
+-- race in the arguments of a text --
+//want data race: read found.code
+//tla:model
+func model() { go func() { found.code = 1 }(); _ = fmt.Sprintf("%d", found.code) }
+-- race in a String method --
+//want data race: read c.n
+type counter struct { n int }
+func (c *counter) String() string { return fmt.Sprintf("n=%d", c.n) }
+var shared = &counter{}
+//tla:model
+func model() { go func() { shared.n++ }(); _ = fmt.Sprintf("%v", shared) }
+-- text in an invariant --
+//want invariant: write x
+//tla:model
+func model() { x = 1; x = 2 }
+//tla:invariant
+func small() bool { return fmt.Sprintf("x=%d", x) != "x=2" }
+-- wrapped error in an invariant --
+//want ok
+var last error
+//tla:model
+func model() { last = fmt.Errorf("a: %w", base) }
+//tla:invariant
+func known() bool { return last == nil || errors.Is(last, base) }
+-- type of an error in an invariant --
+//want invariant: write last
+var last error
+//tla:model
+func model() { last = base; last = err }
+//tla:invariant
+func never() bool { _, ok := errors.AsType[*codeError](last); return !ok }

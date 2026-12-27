@@ -1,0 +1,53 @@
+-- header --
+package p
+
+import ("context"; "time")
+
+var _, _ = context.TODO, time.Second
+var x int
+-- comparing times --
+//want error: comparing values of type time.Time
+//tla:model
+func model() { t := time.NewTimer(1); a := <-t.C; if a == (time.Time{}) { x = 1 } }
+-- comparing structs with times --
+//want error: comparing values of type
+//tla:model
+func model() { a := struct{ at time.Time }{<-time.After(1)}; b := a; if a == b { x = 1 } }
+-- times in interfaces --
+//want error: a time.Time in an interface
+//tla:model
+func model() { var i any = <-time.After(1); if i == nil { x = 1 } }
+-- times as keys --
+//want error: comparing values of type time.Time
+//tla:model
+func model() { m := map[time.Time]int{}; m[<-time.After(1)] = 1 }
+-- copied struct with a timer --
+//want error: copying a 
+//tla:model
+func model() { f := func() *struct { n int; t time.Timer } { return nil }; s := *f(); x = s.n }
+-- copied timer --
+//want error: copying a time.Timer
+//tla:model
+func model() { t := *time.NewTimer(1); t.Stop() }
+-- too long --
+//want error: the constant
+//tla:model
+func model() { d := time.Duration(1<<63 - 1); if d > 0 { x = 1 } }
+-- duration as a number in place --
+//want error: converting *time.Duration to *int64
+//tla:model
+func model() { d := time.Second; p := (*int64)(&d); *p = 1 }
+-- stop in an invariant --
+//want error: an invariant that does more than read variables
+//tla:model
+func model() { t = time.NewTimer(1) }
+var t = time.NewTimer(1)
+//tla:invariant
+func inv() bool { return t.Stop() || true }
+-- cancel in an invariant --
+//want error: an invariant that does more than read variables
+//tla:model
+func model() { x = 1 }
+var ctx, cancel = context.WithCancel(context.Background())
+//tla:invariant
+func inv() bool { cancel(); return true }

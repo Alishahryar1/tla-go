@@ -1,0 +1,109 @@
+The smallest integer that TLC has is the only one without an opposite there.
+-- header --
+package p
+-- by zero --
+//want panic: integer divide by zero
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { x = 1 / x }
+-- remainder by zero --
+//want panic: integer divide by zero
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { x = 1 % x }
+-- duration by zero --
+//want panic: integer divide by zero
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { d := time.Duration(x); if time.Second/d > 0 { x = 1 } }
+-- zero divided --
+//want ok
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { x = x / 3 + x % 3 }
+-- checked before --
+//want ok
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { if x != 0 && 1/x > 0 { x = 2 } }
+-- zero only when a goroutine is late --
+//want panic: integer divide by zero
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+var n = 1
+//tla:model
+func model() { go func() { mu.Lock(); n = 0; mu.Unlock() }(); mu.Lock(); x = 6 / n; mu.Unlock() }
+-- in an invariant --
+//want ok
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { for range 4 { x += 2 } }
+//tla:invariant
+func even() bool { return x%2 == 0 && x/2 <= 4 }
+-- broken invariant --
+//want invariant: write x
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = time.Second
+//tla:model
+func model() { for range 4 { x -= 3 } }
+//tla:invariant
+func even() bool { return x%4 != -1 }
+-- division out of range --
+//want panic: right
+var x = -2147483647
+//tla:model
+func model() { x--; x /= -1; if x == 2147483648 { panic("right") } }

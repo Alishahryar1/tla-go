@@ -50,145 +50,241 @@ func (e *UnsupportedError) Error() string {
 
 // Load loads the package in dir and finds its models and invariants.
 func Load(dir string) (*Package, error) {
-	p := &Package{dir: dir}
-	return p, p.load(nil)
+	pkg := new(Package)
+	pkg.dir = dir
+
+	return pkg, pkg.load(nil)
 }
 
 // load loads the package from its directory, and the packages at paths, which
 // share its types.
 func (p *Package) load(paths []string) error {
-	cfg := &packages.Config{Mode: packages.LoadSyntax | packages.NeedModule, Dir: p.dir}
-	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
+	pkgs, err := p.loadSyntax(paths)
 	if err != nil {
-		return fmt.Errorf("loading %s: %w", p.dir, err)
-	}
-	if len(pkgs) != 1+len(paths) {
-		return fmt.Errorf("loading %s: found %d packages, want %d", p.dir, len(pkgs), 1+len(paths))
-	}
-	main := slices.IndexFunc(pkgs, func(pkg *packages.Package) bool { return !slices.Contains(paths, pkg.PkgPath) })
-	pkgs[0], pkgs[main] = pkgs[main], pkgs[0]
-	var errs []error
-	for _, pkg := range pkgs {
-		for _, e := range pkg.Errors {
-			errs = append(errs, e)
-		}
-	}
-	if len(errs) > 0 {
-		return errors.Join(errs...)
+		return err
 	}
 
 	// GlobalDebug keeps the source position of variable reads.
 	prog, ssaPkgs := ssautil.Packages(pkgs, ssa.GlobalDebug|ssa.BareInits|ssa.InstantiateGenerics)
 	if slices.Contains(ssaPkgs, nil) {
-		return fmt.Errorf("loading %s: could not build SSA", p.dir)
+		return fmt.Errorf("loading %s: %w", p.dir, errNoSSA)
 	}
-	*p = Package{dir: p.dir, graph: p.graph, fset: prog.Fset, ssa: ssaPkgs[0],
-		oldTimers: hasOldTimers(pkgs[0].Module), followed: map[string]*ssa.Package{}, library: map[string]bool{}, set: map[types.Object]string{}}
+
+	*p = Package{
+		dir:        p.dir,
+		fset:       prog.Fset,
+		ssa:        ssaPkgs[0],
+		Models:     nil,
+		Invariants: nil,
+		shims:      nil,
+		calls:      nil,
+		graph:      p.graph,
+		followed:   map[string]*ssa.Package{},
+		library:    map[string]bool{},
+		set:        map[types.Object]string{},
+		oldTimers:  hasOldTimers(pkgs[0].Module),
+	}
+
 	imports := map[string]*types.Package{}
-	for i, pkg := range pkgs {
+
+	for index, pkg := range pkgs {
 		for path, imported := range pkg.Imports {
 			imports[path] = imported.Types
 		}
+
 		for _, file := range pkg.Syntax {
 			p.addSet(file, pkg)
 		}
-		if i == 0 {
-			continue
-		}
-		p.followed[pkg.PkgPath] = ssaPkgs[i]
-		if p.graph.standard(pkg.PkgPath) {
-			for _, file := range pkg.CompiledGoFiles {
-				p.library[file] = true
-			}
+
+		if index > 0 {
+			p.follow(pkg, ssaPkgs[index])
 		}
 	}
-	if err := p.addShims(imports, newGenerator(pkgs)); err != nil {
+
+	err = p.addShims(imports, newGenerator(pkgs))
+	if err != nil {
 		return err
 	}
+
 	prog.Build()
 
-	for _, file := range pkgs[0].Syntax {
-		if err := p.addDirectives(file, pkgs[0].TypesInfo); err != nil {
-			return err
+	return p.findDirectives(pkgs[0])
+}
+
+// loadSyntax returns the package in the directory and then those at paths.
+func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
+	cfg := new(packages.Config)
+	cfg.Mode = packages.LoadSyntax | packages.NeedModule
+	cfg.Dir = p.dir
+
+	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
+	if err != nil {
+		return nil, fmt.Errorf("loading %s: %w", p.dir, err)
+	}
+
+	if len(pkgs) != 1+len(paths) {
+		return nil, fmt.Errorf("loading %s: %w: %d instead of %d", p.dir, errPackages, len(pkgs), 1+len(paths))
+	}
+
+	main := slices.IndexFunc(pkgs, func(pkg *packages.Package) bool { return !slices.Contains(paths, pkg.PkgPath) })
+	pkgs[0], pkgs[main] = pkgs[main], pkgs[0]
+
+	var errs []error
+
+	for _, pkg := range pkgs {
+		for _, err := range pkg.Errors {
+			errs = append(errs, err)
 		}
 	}
-	if len(p.Models) == 0 {
-		return fmt.Errorf("%s has no //tla:model function", p.dir)
+
+	return pkgs, errors.Join(errs...)
+}
+
+// follow makes the code of pkg part of models.
+func (p *Package) follow(pkg *packages.Package, translated *ssa.Package) {
+	p.followed[pkg.PkgPath] = translated
+
+	if p.graph.standard(pkg.PkgPath) {
+		for _, file := range pkg.CompiledGoFiles {
+			p.library[file] = true
+		}
 	}
-	return nil
 }
 
 // addSet finds the variables in file that the compiler or the linker sets.
 func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
 	for _, group := range file.Comments {
-		for _, c := range group.List {
-			words := strings.Fields(c.Text)
-			switch {
-			case words[0] == "//go:linkname" && len(words) > 1:
-				if v, ok := pkg.Types.Scope().Lookup(words[1]).(*types.Var); ok {
-					p.set[v] = words[0]
+		for _, comment := range group.List {
+			words := strings.Fields(comment.Text)
+
+			switch directive := words[0]; {
+			case directive == "//go:linkname" && len(words) > 1:
+				if variable, ok := pkg.Types.Scope().Lookup(words[1]).(*types.Var); ok {
+					p.set[variable] = directive
 				}
-			case words[0] == "//go:embed": // for the next variable
-				var next *ast.ValueSpec
-				ast.Inspect(file, func(n ast.Node) bool {
-					if v, ok := n.(*ast.ValueSpec); ok && next == nil && v.Pos() > c.Pos() {
-						next = v
-					}
-					return next == nil
-				})
-				if next != nil {
-					for _, name := range next.Names {
-						p.set[pkg.TypesInfo.Defs[name]] = words[0]
-					}
+			case directive == "//go:embed":
+				for _, name := range nextVariables(file, comment.Pos()) {
+					p.set[pkg.TypesInfo.Defs[name]] = directive
 				}
 			}
 		}
 	}
 }
 
-func (p *Package) addDirectives(file *ast.File, info *types.Info) error {
-	attached := map[*ast.Comment]bool{}
-	for _, decl := range file.Decls {
-		fd, ok := decl.(*ast.FuncDecl)
-		if !ok || fd.Doc == nil {
-			continue
+// nextVariables returns the names in the first declaration of variables after pos.
+func nextVariables(file *ast.File, pos token.Pos) []*ast.Ident {
+	var names []*ast.Ident
+
+	ast.Inspect(file, func(node ast.Node) bool {
+		if spec, ok := node.(*ast.ValueSpec); ok && names == nil && spec.Pos() > pos {
+			names = spec.Names
 		}
-		for _, c := range fd.Doc.List {
-			name, ok := strings.CutPrefix(c.Text, "//tla:")
-			if !ok {
+
+		return names == nil
+	})
+
+	return names
+}
+
+// directivePrefix is what the directives of tla-go start with.
+const directivePrefix = "//tla:"
+
+// findDirectives finds the models and invariants in pkg.
+func (p *Package) findDirectives(pkg *packages.Package) error {
+	for _, file := range pkg.Syntax {
+		attached := map[*ast.Comment]bool{}
+
+		for _, decl := range file.Decls {
+			function, ok := decl.(*ast.FuncDecl)
+			if !ok || function.Doc == nil {
 				continue
 			}
-			attached[c] = true
-			obj := info.Defs[fd.Name].(*types.Func)
-			sig := obj.Signature()
-			plain := sig.Recv() == nil && sig.TypeParams().Len() == 0 && sig.Params().Len() == 0
-			switch strings.TrimSpace(name) {
-			case "model":
-				if !plain || sig.Results().Len() != 0 {
-					return p.errorf(fd.Pos(), "//tla:model function %s must look like func()", fd.Name.Name)
+
+			for _, comment := range function.Doc.List {
+				if !strings.HasPrefix(comment.Text, directivePrefix) {
+					continue
 				}
-				p.Models = append(p.Models, p.ssa.Prog.FuncValue(obj))
-			case "invariant":
-				if !plain || sig.Results().Len() != 1 || !types.Identical(sig.Results().At(0).Type(), types.Typ[types.Bool]) {
-					return p.errorf(fd.Pos(), "//tla:invariant function %s must look like func() bool", fd.Name.Name)
+
+				attached[comment] = true
+
+				err := p.addDirective(comment, function, as[types.Func](pkg.TypesInfo.Defs[function.Name]))
+				if err != nil {
+					return err
 				}
-				p.Invariants = append(p.Invariants, p.ssa.Prog.FuncValue(obj))
-			default:
-				return p.errorf(c.Pos(), "unknown directive %s", c.Text)
 			}
 		}
-	}
-	// A directive that is not on a function would otherwise do nothing, silently.
-	for _, group := range file.Comments {
-		for _, c := range group.List {
-			if strings.HasPrefix(c.Text, "//tla:") && !attached[c] {
-				return p.errorf(c.Pos(), "%s is not in the doc comment of a function", c.Text)
-			}
+
+		err := p.checkAttached(file, attached)
+		if err != nil {
+			return err
 		}
 	}
+
+	if len(p.Models) == 0 {
+		return fmt.Errorf("%s %w", p.dir, errNoModel)
+	}
+
 	return nil
 }
 
-func (p *Package) errorf(pos token.Pos, format string, args ...any) error {
-	return fmt.Errorf("%s: %s", p.fset.Position(pos), fmt.Sprintf(format, args...))
+// addDirective adds the function with the directive.
+func (p *Package) addDirective(directive *ast.Comment, decl *ast.FuncDecl, function *types.Func) error {
+	name := strings.TrimSpace(strings.TrimPrefix(directive.Text, directivePrefix))
+	sig, results := function.Signature(), function.Signature().Results()
+	plain := sig.Recv() == nil && sig.TypeParams().Len() == 0 && sig.Params().Len() == 0
+
+	var form string
+
+	switch name {
+	case "model":
+		p.Models = append(p.Models, p.ssa.Prog.FuncValue(function))
+		plain = plain && results.Len() == 0
+		form = "func()"
+	case "invariant":
+		p.Invariants = append(p.Invariants, p.ssa.Prog.FuncValue(function))
+		plain = plain && results.Len() == 1 && types.Identical(results.At(0).Type(), types.Typ[types.Bool])
+		form = "func() bool"
+	default:
+		return &DirectiveError{p.fset.Position(directive.Pos()), "unknown directive " + directive.Text}
+	}
+
+	if !plain {
+		return &DirectiveError{
+			p.fset.Position(decl.Pos()),
+			fmt.Sprintf("%s%s function %s must look like %s", directivePrefix, name, function.Name(), form),
+		}
+	}
+
+	return nil
 }
+
+// checkAttached fails if file has a directive that is not on a function. It would
+// otherwise do nothing, silently.
+func (p *Package) checkAttached(file *ast.File, attached map[*ast.Comment]bool) error {
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			if strings.HasPrefix(comment.Text, directivePrefix) && !attached[comment] {
+				return &DirectiveError{
+					p.fset.Position(comment.Pos()), comment.Text + " is not in the doc comment of a function",
+				}
+			}
+		}
+	}
+
+	return nil
+}
+
+// DirectiveError reports a directive that is not used as it should be.
+type DirectiveError struct {
+	Pos  token.Position
+	What string
+}
+
+func (e *DirectiveError) Error() string { return fmt.Sprintf("%s: %s", e.Pos, e.What) }
+
+// Reasons why a package cannot be loaded.
+var (
+	errNoModel  = errors.New("has no //tla:model function")
+	errNoSSA    = errors.New("could not build SSA")
+	errPackages = errors.New("found another number of packages than expected")
+)

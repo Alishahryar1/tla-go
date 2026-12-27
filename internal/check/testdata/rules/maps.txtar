@@ -1,0 +1,114 @@
+-- header --
+package p
+
+import "sync"
+
+type key struct{ v any }
+var mu sync.Mutex
+var m = map[string]int{"a": 1}
+var none map[string]int
+var anys = map[any]int{}
+var list any = []int{1}
+var x int
+-- two writes --
+//want data race: write m["b"]
+//tla:model
+func model() { go func() { m["a"] = 2 }(); m["b"] = 3 }
+-- read and write --
+//want data race: read m["b"]
+//tla:model
+func model() { go func() { m["a"] = 2 }(); x = m["b"] }
+-- two reads --
+//want ok
+//tla:model
+func model() { go func() { _ = m["a"] }(); x = m["a"] + len(m); for range m { x++ } }
+-- delete --
+//want data race: delete m["a"]
+//tla:model
+func model() { go delete2(); x = m["a"] }
+func delete2() { delete(m, "a") }
+-- deferred delete --
+//want data race: delete m["a"] (deferred)
+//tla:model
+func model() { go func() { defer delete(m, "a") }(); x = m["a"] }
+-- clear --
+//want data race: clear m
+//tla:model
+func model() { go func() { clear(m) }(); x = m["a"] }
+-- length --
+//want data race: read len(m)
+//tla:model
+func model() { go func() { m["b"] = 1 }(); x = len(m) }
+-- range --
+//want data race: range over m
+//tla:model
+func model() { go func() { m["b"] = 1 }(); for range m { } }
+-- nil maps do not race --
+//want ok
+//tla:model
+func model() { go func() { delete(none, "a"); clear(none) }(); _ = none["a"]; x = len(none) }
+-- different maps --
+//want ok
+//tla:model
+func model() { a, b := map[int]int{}, map[int]int{}; done := make(chan bool); go func() { a[1] = 1; done <- true }(); b[1] = 1; <-done; if len(a)+len(b) != 2 { panic("lost") } }
+-- with a mutex --
+//want ok
+func add(k string) { mu.Lock(); defer mu.Unlock(); m[k]++ }
+//tla:model
+func model() { go add("a"); add("a") }
+//tla:invariant
+func small() bool { return m["a"] <= 3 }
+-- check and act --
+//want invariant: write m[k]
+func once(k string) { mu.Lock(); _, ok := m[k]; mu.Unlock(); if !ok { mu.Lock(); m[k]++; mu.Unlock() } }
+//tla:model
+func model() { go once("b"); once("b") }
+//tla:invariant
+func single() bool { return m["b"] <= 1 }
+-- write to nil --
+//want panic: assignment to entry in nil map
+//tla:model
+func model() { none["a"] = 1 }
+-- unhashable key --
+//want panic: hash of unhashable type
+//tla:model
+func model() { anys[list] = 1 }
+-- unhashable key in a struct --
+//want panic: hash of unhashable type
+//tla:model
+func model() { s := map[key]int{}; x = s[key{list}] }
+-- unhashable key in a boxed struct --
+//want panic: hash of unhashable type
+//tla:model
+func model() { x = anys[key{key{list}}] }
+-- unhashable key of a nil map --
+//want panic: hash of unhashable type
+//tla:model
+func model() { var n map[any]int; delete(n, list) }
+-- deferred unhashable key --
+//want panic: hash of unhashable type
+//tla:model
+func model() { defer delete(anys, list); x = 1 }
+-- hashable keys --
+//want ok
+//tla:model
+func model() { anys[key{1}] = 1; anys[key{key{2}}] = 1; anys[&list] = 1; if len(anys) != 3 { panic("lost") } }
+-- function that is not in the map --
+//want panic: nil
+var hooks = map[string]func(){"a": func() {}}
+//tla:model
+func model() { hooks["a"](); hooks["b"]() }
+-- range that lets go of the lock --
+//want panic: range over m: "a"
+//tla:model
+func model() {
+	m["b"] = 2
+	go func() { mu.Lock(); delete(m, "a"); mu.Unlock() }()
+	mu.Lock()
+	for k := range m { mu.Unlock(); mu.Lock(); if _, ok := m[k]; !ok { panic("gone") } }
+	mu.Unlock()
+}
+-- endless server --
+//want ok
+//tla:model
+func model() { for { mu.Lock(); for k := range m { if k == "a" { break } }; for range m { }; mu.Unlock() } }

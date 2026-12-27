@@ -29,7 +29,12 @@ Cells(m, addr, n) == IF n = 0 THEN <<>> ELSE SubSeq(m, addr, addr + n - 1)
 Zeros(n, zero) == [i \in 1..n * Len(zero) |-> zero[((i - 1) % Len(zero)) + 1]]
 
 \* The sizes in which Go allocates memory.
-SizeClasses == <<8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320, 352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 1792, 2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192, 9472, 9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576, 27264, 28672, 32768>>
+SizeClasses ==
+  <<8, 16, 24, 32, 48, 64, 80, 96, 112, 128, 144, 160, 176, 192, 208, 224, 240, 256, 288, 320,
+    352, 384, 416, 448, 480, 512, 576, 640, 704, 768, 896, 1024, 1152, 1280, 1408, 1536, 1792,
+    2048, 2304, 2688, 3072, 3200, 3456, 4096, 4864, 5376, 6144, 6528, 6784, 6912, 8192, 9472,
+    9728, 10240, 10880, 12288, 13568, 14336, 16384, 18432, 19072, 20480, 21760, 24576, 27264,
+    28672, 32768>>
 RoundUp(bytes, pointers) ==
   LET header == IF pointers /\ bytes > 512 THEN 8 ELSE 0
       fits(i) == SizeClasses[i] >= bytes + header
@@ -55,257 +60,344 @@ AppendTo(m, s, n, cells, zero, bytes, pointers) ==
            mem |-> m \o Cells(m, s[1], s[2] * size) \o cells \o Zeros(cap - len, zero)]
 `
 
-func isSlice(t types.Type) bool {
-	_, ok := t.Underlying().(*types.Slice)
+func isSlice(typ types.Type) bool {
+	_, ok := typ.Underlying().(*types.Slice)
+
 	return ok
 }
 
-func arrayOf(t types.Type) (*types.Array, bool) {
-	a, ok := t.Underlying().(*types.Array)
-	return a, ok
+func arrayOf(typ types.Type) (*types.Array, bool) {
+	array, ok := typ.Underlying().(*types.Array)
+
+	return array, ok
 }
 
-// aggregate reports whether a value of type t is a sequence of cells.
-func aggregate(t types.Type) bool {
-	_, isStruct := structOf(t)
-	_, isArray := arrayOf(t)
+// aggregate reports whether a value of type typ is a sequence of cells.
+func aggregate(typ types.Type) bool {
+	_, isStruct := structOf(typ)
+	_, isArray := arrayOf(typ)
+
 	return isStruct || isArray
 }
 
-func hasPointers(t types.Type) bool {
-	if e := atomicElem(t); e != nil {
-		return hasPointers(e)
+func hasPointers(typ types.Type) bool {
+	if inner := atomicElem(typ); inner != nil {
+		return hasPointers(inner)
 	}
-	if st, ok := structOf(t); ok {
-		for f := range st.Fields() {
-			if hasPointers(f.Type()) {
+
+	if structure, ok := structOf(typ); ok {
+		for field := range structure.Fields() {
+			if hasPointers(field.Type()) {
 				return true
 			}
 		}
+
 		return false
 	}
-	if a, ok := arrayOf(t); ok {
-		return a.Len() > 0 && hasPointers(a.Elem())
+
+	if array, ok := arrayOf(typ); ok {
+		return array.Len() > 0 && hasPointers(array.Elem())
 	}
-	return !isNumber(t) && !isBool(t) && !isMutex(t) && !isRWMutex(t) && !isOnce(t)
+
+	return !isAny(typ, isNumber, isBool, isMutex, isRWMutex, isOnce)
 }
 
 // indexed returns the element type and the TLA+ address of the first element
-// and number of elements of x, a slice or a pointer to an array.
-func indexed(t types.Type, x string) (elemType types.Type, addr, length string) {
-	if s, ok := t.Underlying().(*types.Slice); ok {
-		return s.Elem(), x + "[1]", x + "[2]"
+// and number of elements of expr, a slice or a pointer to an array.
+func indexed(typ types.Type, expr string) (types.Type, string, string) {
+	if list, ok := typ.Underlying().(*types.Slice); ok {
+		return list.Elem(), expr + "[1]", expr + "[2]"
 	}
-	a, _ := arrayOf(elem(t))
-	return a.Elem(), x, fmt.Sprint(a.Len())
+
+	array, _ := arrayOf(elem(typ))
+
+	return array.Elem(), expr, arrayLen(array)
 }
 
-// must returns text that crashes unless cond holds. The rest of the step must
-// follow it.
-func (c *compiler) must(r *run, b *ssa.BasicBlock, i int, cond, why string) string {
-	return fmt.Sprintf("IF ~(%s)\nTHEN %s\nELSE ", cond, c.crash(r, b, i, nil, why))
-}
+func arrayLen(array *types.Array) string { return strconv.FormatInt(array.Len(), decimal) }
 
-func (c *compiler) boundsCheck(r *run, b *ssa.BasicBlock, i int, index ssa.Value, n, length string) string {
-	if size, err := strconv.ParseInt(length, 10, 64); err == nil && isBetween(index, 0, size-1) { // of an array
+// boundsCheck returns text that crashes unless num, the value of index, is less
+// than length. The rest of the step must follow it.
+func (c *compiler) boundsCheck(cur *run, here spot, index ssa.Value, num, length string) string {
+	size, err := strconv.Atoi(length)
+	if err == nil && isBetween(index, 0, int64(size)-1) { // of an array
 		return ""
 	}
-	return c.must(r, b, i, fmt.Sprintf("0 <= %s /\\ %s < %s", n, n, length), "index out of range")
+
+	return c.must(cur, here, fmt.Sprintf("0 <= %s /\\ %s < %s", num, num, length), "index out of range")
 }
 
-func (c *compiler) indexAddr(r *run, b *ssa.BasicBlock, i int, in *ssa.IndexAddr) string {
-	x, n := c.operand(r, in.X, c.pos(in)), c.count(r, in.Index, c.pos(in))
+func (c *compiler) indexAddr(cur *run, here spot, inst *ssa.IndexAddr) string {
+	expr, num := c.operand(cur, inst.X, c.pos(inst)), c.count(cur, inst.Index, c.pos(inst))
+
 	var check string
-	if isPointer(in.X.Type()) {
-		check = c.nilCheck(r, b, i, nil, in.X, x)
+	if isPointer(inst.X.Type()) {
+		check = c.nilCheck(cur, here, inst.X, expr)
 	}
-	elemType, addr, length := indexed(in.X.Type(), x)
-	check += c.boundsCheck(r, b, i, in.Index, n, length)
-	text := c.bind(r, r.top(), in, fmt.Sprintf("%s + %s * %d", addr, n, size(elemType)))
-	r.fresh[r.top().env[in]] = r.fresh[x]
+
+	elemType, addr, length := indexed(inst.X.Type(), expr)
+	check += c.boundsCheck(cur, here, inst.Index, num, length)
+	text := c.bind(cur, inst, fmt.Sprintf("%s + %s * %d", addr, num, size(elemType)))
+	cur.fresh[cur.top().env[inst]] = cur.fresh[expr]
+
 	return check + text
 }
 
-// index translates x[n] where x is an array that is not in memory.
-func (c *compiler) index(r *run, b *ssa.BasicBlock, i int, in *ssa.Index) string {
-	a, ok := arrayOf(in.X.Type())
+// index translates array[num] where the array is not in memory.
+func (c *compiler) index(cur *run, here spot, inst *ssa.Index) string {
+	array, ok := arrayOf(inst.X.Type())
 	if !ok {
-		c.unsupported(c.pos(in), "the [] operator on %s", in.X.Type())
+		c.unsupportedf(c.pos(inst), "the [] operator on %s", inst.X.Type())
 	}
-	c.checkType(in.Type(), c.pos(in))
-	x, n := c.operand(r, in.X, c.pos(in)), c.count(r, in.Index, c.pos(in))
-	text, first := r.let("first", fmt.Sprintf("1 + %s * %d", n, size(a.Elem())))
-	return c.boundsCheck(r, b, i, in.Index, n, fmt.Sprint(a.Len())) + text +
-		c.bind(r, r.top(), in, load(x, first, in.Type()))
+
+	c.checkType(inst.Type(), c.pos(inst))
+	expr, num := c.operand(cur, inst.X, c.pos(inst)), c.count(cur, inst.Index, c.pos(inst))
+	text, first := cur.let("first", fmt.Sprintf("1 + %s * %d", num, size(array.Elem())))
+
+	return c.boundsCheck(cur, here, inst.Index, num, arrayLen(array)) + text +
+		c.bind(cur, inst, load(expr, first, inst.Type()))
 }
 
-func (c *compiler) slice(r *run, b *ssa.BasicBlock, i int, in *ssa.Slice) string {
-	if isString(in.X.Type()) {
-		c.unsupported(c.pos(in), "the [:] operator on %s", in.X.Type())
+func (c *compiler) slice(cur *run, here spot, inst *ssa.Slice) string {
+	if isString(inst.X.Type()) {
+		c.unsupportedf(c.pos(inst), "the [:] operator on %s", inst.X.Type())
 	}
-	x := c.operand(r, in.X, c.pos(in))
-	elemType, addr, length := indexed(in.X.Type(), x)
-	capacity, check, why := length, "", "slice bounds out of range"
-	if isPointer(in.X.Type()) {
-		check = c.nilCheck(r, b, i, nil, in.X, x)
-		if a, ok := in.X.(*ssa.Alloc); ok && a.Comment == "makeslice" {
+
+	expr := c.operand(cur, inst.X, c.pos(inst))
+	elemType, addr, length := indexed(inst.X.Type(), expr)
+
+	var check string
+
+	capacity, why := expr+"[3]", "slice bounds out of range"
+	if isPointer(inst.X.Type()) {
+		check, capacity = c.nilCheck(cur, here, inst.X, expr), length
+		if array, ok := inst.X.(*ssa.Alloc); ok && array.Comment == "makeslice" {
 			why = "makeslice: len out of range"
 		}
-	} else {
-		capacity = x + "[3]"
 	}
-	low, high, limit := "0", length, capacity
-	bounds := []string{"0"} // which must not decrease
-	for _, v := range []struct {
-		val  ssa.Value
-		text *string
-	}{{in.Low, &low}, {in.High, &high}, {in.Max, &limit}} {
-		if v.val != nil {
-			*v.text = c.count(r, v.val, c.pos(in))
-			bounds = append(bounds, *v.text)
-		}
+
+	bounds := sliceBounds{low: "0", high: length, limit: capacity, valid: ""}
+	c.setBounds(cur, inst, &bounds)
+
+	if bounds.valid != "" {
+		check += c.must(cur, here, bounds.valid, why)
 	}
-	if len(bounds) > 1 {
-		if in.High == nil {
-			bounds = append(bounds, length)
-		} else {
-			bounds = append(bounds, capacity)
-		}
-		var conds []string
-		for k := range bounds[1:] {
-			conds = append(conds, bounds[k]+" <= "+bounds[k+1])
-		}
-		check += c.must(r, b, i, strings.Join(conds, " /\\ "), why)
-	}
-	text := c.bind(r, r.top(), in, fmt.Sprintf("<<%s + %s * %d, %s - %s, %s - %s>>",
-		addr, low, size(elemType), high, low, limit, low))
-	r.fresh[r.top().env[in]] = r.fresh[x]
+
+	text := c.bind(cur, inst, fmt.Sprintf("<<%s + %s * %d, %s - %s, %s - %s>>",
+		addr, bounds.low, size(elemType), bounds.high, bounds.low, bounds.limit, bounds.low))
+	cur.fresh[cur.top().env[inst]] = cur.fresh[expr]
+
 	return check + text
 }
 
-func (c *compiler) makeSlice(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeSlice) string {
-	n, capacity := c.count(r, in.Len, c.pos(in)), c.count(r, in.Cap, c.pos(in))
-	check := c.must(r, b, i, "0 <= "+n, "makeslice: len out of range")
-	if in.Len != in.Cap {
-		check += c.must(r, b, i, n+" <= "+capacity, "makeslice: cap out of range")
+// sliceBounds are those of a slice expression, and when they are valid, if that is
+// not known.
+type sliceBounds struct{ low, high, limit, valid string }
+
+// setBounds sets the bounds that the slice expression has. The others are given.
+func (c *compiler) setBounds(cur *run, inst *ssa.Slice, given *sliceBounds) {
+	last := given.limit
+	if inst.High == nil {
+		last = given.high
 	}
-	text := c.bind(r, r.top(), in, fmt.Sprintf("<<Len(%s) + 1, %s, %s>>", r.mem, n, capacity))
-	r.fresh[r.top().env[in]] = true
-	elemType := in.Type().Underlying().(*types.Slice).Elem()
-	text += r.setMem(fmt.Sprintf("%s \\o Zeros(%s, %s)", r.mem, capacity, tuple(zeros(elemType))))
-	return check + text + c.track(r, r.top().env[in]+"[1]", elemType, capacity)
+
+	increasing := []string{"0"}
+
+	for _, bound := range [...]struct {
+		val  ssa.Value
+		text *string
+	}{{inst.Low, &given.low}, {inst.High, &given.high}, {inst.Max, &given.limit}} {
+		if bound.val != nil {
+			*bound.text = c.count(cur, bound.val, c.pos(inst))
+			increasing = append(increasing, *bound.text)
+		}
+	}
+
+	if len(increasing) == 1 {
+		return
+	}
+
+	conds := make([]string, len(increasing))
+	for i, bound := range increasing[1:] {
+		conds[i] = increasing[i] + " <= " + bound
+	}
+
+	conds[len(conds)-1] = increasing[len(increasing)-1] + " <= " + last
+	given.valid = strings.Join(conds, " /\\ ")
 }
 
-func (c *compiler) sliceToArray(r *run, b *ssa.BasicBlock, i int, in *ssa.SliceToArrayPointer) string {
-	x := c.operand(r, in.X, c.pos(in))
-	a, _ := arrayOf(elem(in.Type()))
-	return c.must(r, b, i, fmt.Sprintf("%d <= %s[2]", a.Len(), x), "cannot convert slice to a longer array") +
-		c.bind(r, r.top(), in, x+"[1]")
+func (c *compiler) makeSlice(cur *run, here spot, inst *ssa.MakeSlice) string {
+	num, capacity := c.count(cur, inst.Len, c.pos(inst)), c.count(cur, inst.Cap, c.pos(inst))
+
+	check := c.must(cur, here, "0 <= "+num, "makeslice: len out of range")
+	if inst.Len != inst.Cap {
+		check += c.must(cur, here, num+" <= "+capacity, "makeslice: cap out of range")
+	}
+
+	text := c.bind(cur, inst, fmt.Sprintf("<<Len(%s) + 1, %s, %s>>", cur.mem, num, capacity))
+	cur.fresh[cur.top().env[inst]] = true
+	elemType := sliceType(inst.Type()).Elem()
+	text += cur.setMem(fmt.Sprintf("%s \\o Zeros(%s, %s)", cur.mem, capacity, tuple(zeros(elemType))))
+
+	return check + text + c.track(cur, cur.top().env[inst]+"[1]", elemType, capacity)
 }
 
-// length returns the value of len(x) or cap(x), if it is supported.
-func (c *compiler) length(r *run, in *ssa.Call) (string, bool) {
-	b, ok := in.Call.Value.(*ssa.Builtin)
-	if !ok || b.Name() != "len" && b.Name() != "cap" {
+func (c *compiler) sliceToArray(cur *run, here spot, inst *ssa.SliceToArrayPointer) string {
+	expr := c.operand(cur, inst.X, c.pos(inst))
+	array, _ := arrayOf(elem(inst.Type()))
+
+	return c.must(cur, here, fmt.Sprintf("%d <= %s[2]", array.Len(), expr), "cannot convert slice to a longer array") +
+		c.bind(cur, inst, expr+"[1]")
+}
+
+// length returns the value of a call of len or cap, if it is supported.
+func (c *compiler) length(cur *run, call *ssa.Call) (string, bool) {
+	builtin, ok := call.Call.Value.(*ssa.Builtin)
+	if !ok || builtin.Name() != builtinLen && builtin.Name() != builtinCap {
 		return "", false
 	}
-	x := in.Call.Args[0]
-	switch t := x.Type().Underlying().(type) {
+
+	val, isCap := call.Call.Args[0], builtin.Name() == builtinCap
+	switch typ := val.Type().Underlying().(type) {
 	case *types.Slice:
-		return c.operand(r, x, c.pos(in)) + map[string]string{"len": "[2]", "cap": "[3]"}[b.Name()], true
-	case *types.Array:
-		return fmt.Sprint(t.Len()), true
-	case *types.Pointer:
-		a, _ := arrayOf(t.Elem())
-		return fmt.Sprint(a.Len()), true
-	case *types.Chan:
-		ch := c.operand(r, x, c.pos(in))
-		if b.Name() == "cap" { // which never changes
-			return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE %s[%s].cap)", ch, r.mem, ch), true
+		part := "[2]"
+		if isCap {
+			part = "[3]"
 		}
-		return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE Len(%s[%s].buf))", ch, r.mem, ch), true
+
+		return c.operand(cur, val, c.pos(call)) + part, true
+	case *types.Array:
+		return arrayLen(typ), true
+	case *types.Pointer:
+		array, _ := arrayOf(typ.Elem())
+
+		return arrayLen(array), true
+	case *types.Chan:
+		return chanLength(cur.mem, c.operand(cur, val, c.pos(call)), isCap), true
+	default:
+		return "", false
 	}
-	return "", false
+}
+
+// chanLength returns the length of a channel, or its capacity, which never changes.
+func chanLength(mem, channel string, isCap bool) string {
+	if isCap {
+		return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE %s[%s].cap)", channel, mem, channel)
+	}
+
+	return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE Len(%s[%s].buf))", channel, mem, channel)
 }
 
 // bulkOp returns whether call is an append, copy or clear, which work on many
 // elements in one step. That hides nothing: another goroutine could only notice
 // the parts of it through a data race.
 func bulkOp(call *ssa.CallCommon) Op {
-	if b, ok := call.Value.(*ssa.Builtin); ok {
-		switch {
-		case b.Name() == "append":
-			return Append
-		case b.Name() == "copy":
-			return Copy
-		case b.Name() == "clear" && isSlice(call.Args[0].Type()):
-			return Clear
-		}
+	builtin, ok := call.Value.(*ssa.Builtin)
+	if !ok {
+		return None
 	}
-	return None
+
+	switch name := builtin.Name(); {
+	case name == builtinAppend:
+		return Append
+	case name == builtinCopy:
+		return Copy
+	case name == builtinClear && isSlice(call.Args[0].Type()):
+		return Clear
+	default:
+		return None
+	}
 }
 
 // bulk translates an append, copy or clear, and also returns the accesses it
 // makes, in terms of its operands.
-func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
-	pos := c.pos(in)
-	args := in.Call.Args
-	for _, a := range args {
-		if !isSlice(a.Type()) {
-			c.unsupported(pos, "the builtin %s with %s", in.Call.Value.Name(), a.Type())
+func (c *compiler) bulk(cur *run, call *ssa.Call) (string, []string) {
+	pos, args := c.pos(call), call.Call.Args
+
+	for _, arg := range args {
+		if !isSlice(arg.Type()) {
+			c.unsupportedf(pos, "the builtin %s with %s", call.Call.Value.Name(), arg.Type())
 		}
 	}
-	elemType := args[0].Type().Underlying().(*types.Slice).Elem()
+
+	elemType := sliceType(args[0].Type()).Elem()
 	c.checkType(elemType, pos)
-	k, zero := size(elemType), tuple(zeros(elemType))
-	add := func(addr, n string, write bool) {
-		accesses = append(accesses, access(addr, fmt.Sprintf("(%s) * %d", n, k), write, false))
+
+	target, oper := c.operand(cur, args[0], pos), bulkOp(&call.Call)
+	if oper == Append {
+		return c.appendTo(cur, call, target, elemType)
 	}
-	s := c.operand(r, args[0], pos)
-	switch bulkOp(&in.Call) {
-	case Append:
-		var n, cells string
-		if vals := spreadOf(args[1]); vals != nil {
-			n = fmt.Sprint(len(vals))
-			var parts []string
-			for _, v := range vals {
-				parts = append(parts, c.operand(r, v, pos))
-			}
-			if cells = tuple(parts); aggregate(elemType) {
-				cells = strings.Join(parts, " \\o ")
-			}
-		} else {
-			t := c.operand(r, args[1], pos)
-			n, cells = t+"[2]", fmt.Sprintf("Cells(%s, %s[1], %s[2] * %d)", r.mem, t, t, k)
-			add(t+"[1]", n, false)
-		}
-		accesses = append(accesses, fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s ELSE %s", s, n, s,
-			access(fmt.Sprintf("%s[1] + %s[2] * %d", s, s, k), fmt.Sprintf("%s * %d", n, k), true, false),
-			access(s+"[1]", fmt.Sprintf("%s[2] * %d", s, k), false, false)))
-		bytes := types.SizesFor("gc", "amd64").Sizeof(elemType)
-		var grown string
-		text, grown = r.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", r.mem, s, n, cells, zero,
-			bytes, strings.ToUpper(fmt.Sprint(hasPointers(elemType)))))
-		text += c.bind(r, r.top(), in, grown+".val")
-		mem := grown + ".mem"
-		if kinds := c.uses.clock.cellKinds(elemType); c.uses.clock.ages() && anyKind(kinds) {
-			mem = fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s.mem ELSE Track(%s.mem, %s.val[1], %s, %s.val[3])",
-				s, n, s, grown, grown, grown, layout(kinds), grown)
-		}
-		return text + r.setMem(mem), accesses
-	case Copy:
-		from := c.operand(r, args[1], pos)
-		n := fmt.Sprintf("Min(%s[2], %s[2])", s, from)
-		add(s+"[1]", n, true)
-		add(from+"[1]", n, false)
-		text, n = r.let("copied", n)
-		text += c.bind(r, r.top(), in, c.fromInt(n))
-		return text + r.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
-			r.mem, s, r.mem, from, n, k)), accesses
-	default: // Clear
-		add(s+"[1]", s+"[2]", true)
-		return r.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", r.mem, s, s, zero)), accesses
+
+	if oper == Copy {
+		return c.copyTo(cur, call, target, elemType)
 	}
+
+	text := cur.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", cur.mem, target, target, tuple(zeros(elemType))))
+
+	return text, []string{elemAccess(target+"[1]", target+"[2]", elemType, true)}
+}
+
+// elemAccess returns an access to num elements from addr on.
+func elemAccess(addr, num string, typ types.Type, write bool) string {
+	return access(addr, fmt.Sprintf("(%s) * %d", num, size(typ)), write, false)
+}
+
+func (c *compiler) copyTo(cur *run, call *ssa.Call, target string, typ types.Type) (string, []string) {
+	from := c.operand(cur, call.Call.Args[1], c.pos(call))
+	num := fmt.Sprintf("Min(%s[2], %s[2])", target, from)
+	accesses := []string{elemAccess(target+"[1]", num, typ, true), elemAccess(from+"[1]", num, typ, false)}
+
+	text, num := cur.let("copied", num)
+	text += c.bind(cur, call, c.fromInt(num))
+
+	return text + cur.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
+		cur.mem, target, cur.mem, from, num, size(typ))), accesses
+}
+
+func (c *compiler) appendTo(cur *run, call *ssa.Call, target string, typ types.Type) (string, []string) {
+	num, cells, accesses := c.appended(cur, call, typ)
+
+	accesses = append(accesses, fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s ELSE %s", target, num, target,
+		access(fmt.Sprintf("%s[1] + %s[2] * %d", target, target, size(typ)),
+			fmt.Sprintf("%s * %d", num, size(typ)), true, false),
+		access(target+"[1]", fmt.Sprintf("%s[2] * %d", target, size(typ)), false, false)))
+
+	text, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", cur.mem, target, num, cells,
+		tuple(zeros(typ)), types.SizesFor("gc", "amd64").Sizeof(typ), boolean(hasPointers(typ))))
+	text += c.bind(cur, call, grown+".val")
+
+	mem := grown + ".mem"
+	if kinds := c.uses.clock.cellKinds(typ); c.uses.clock.ages() && anyKind(kinds) {
+		mem = fmt.Sprintf("IF %s[2] + %s <= %s[3] THEN %s.mem ELSE Track(%s.mem, %s.val[1], %s, %s.val[3])",
+			target, num, target, grown, grown, grown, layout(kinds), grown)
+	}
+
+	return text + cur.setMem(mem), accesses
+}
+
+// appended returns the number of elements that an append adds, their cells, and the
+// accesses that it takes to read them.
+func (c *compiler) appended(cur *run, call *ssa.Call, typ types.Type) (string, string, []string) {
+	arg, pos := call.Call.Args[1], c.pos(call)
+
+	if vals := spreadOf(arg); vals != nil {
+		cells := make([]string, len(vals))
+		for i, val := range vals {
+			cells[i] = c.operand(cur, val, pos)
+		}
+
+		if aggregate(typ) {
+			return strconv.Itoa(len(vals)), strings.Join(cells, " \\o "), nil
+		}
+
+		return strconv.Itoa(len(vals)), tuple(cells), nil
+	}
+
+	from := c.operand(cur, arg, pos)
+	num := from + "[2]"
+
+	return num, fmt.Sprintf("Cells(%s, %s[1], %s * %d)", cur.mem, from, num, size(typ)),
+		[]string{elemAccess(from+"[1]", num, typ, false)}
 }
 
 // The compiler turns append(s, x, y) into append(s, tmp[:]...), where tmp is a
@@ -313,62 +405,97 @@ func (c *compiler) bulk(r *run, in *ssa.Call) (text string, accesses []string) {
 // makes more states, so the model takes the values themselves and leaves out
 // all instructions that deal with the array. The same goes for fmt.Sprintf.
 
-// spreadOf returns x and y if v is such a tmp[:].
-func spreadOf(v ssa.Value) []ssa.Value {
-	s, ok := v.(*ssa.Slice)
-	if !ok {
+// spreadOf returns x and y if val is such a tmp[:].
+func spreadOf(val ssa.Value) []ssa.Value {
+	sliced, isSliced := val.(*ssa.Slice)
+	if !isSliced {
 		return nil
 	}
-	array, ok := s.X.(*ssa.Alloc)
-	if !ok || array.Comment != "varargs" {
+
+	array, isAlloc := sliced.X.(*ssa.Alloc)
+	if !isAlloc || !isSpread(array) {
 		return nil
 	}
-	for _, use := range *s.Referrers() {
-		if call, ok := use.(*ssa.Call); !ok || bulkOp(&call.Call) != Append && !isFormat(&call.Call) || call.Call.Args[0] == v {
+
+	for _, use := range *sliced.Referrers() {
+		if !spreads(use, val) {
 			return nil
 		}
 	}
-	a, _ := arrayOf(elem(array.Type()))
-	vals := make([]ssa.Value, a.Len())
+
+	typ, _ := arrayOf(elem(array.Type()))
+	vals := make([]ssa.Value, typ.Len())
+
 	for _, use := range *array.Referrers() {
-		if use == s {
+		if use == sliced {
 			continue
 		}
-		addr, ok := use.(*ssa.IndexAddr)
-		if !ok || len(*addr.Referrers()) != 1 {
+
+		index, store := elemStore(use)
+		if store == nil {
 			return nil
 		}
-		k, isConst := addr.Index.(*ssa.Const)
-		store, isStore := (*addr.Referrers())[0].(*ssa.Store)
-		if !isConst || !isStore || store.Addr != addr {
-			return nil
-		}
-		n, _ := constant.Int64Val(k.Value)
-		vals[n] = store.Val
+
+		vals[index] = store.Val
 	}
+
 	if slices.Contains(vals, nil) {
 		return nil
 	}
+
 	return vals
+}
+
+// elemStore returns the index of the element of an array that use sets and the
+// instruction that does so, or nil if use does anything else.
+func elemStore(use ssa.Instruction) (int64, *ssa.Store) {
+	addr, isAddr := use.(*ssa.IndexAddr)
+	if !isAddr || len(*addr.Referrers()) != 1 {
+		return 0, nil
+	}
+
+	store, isStore := (*addr.Referrers())[0].(*ssa.Store)
+	known, isConst := addr.Index.(*ssa.Const)
+
+	if !isStore || !isConst || store.Addr != addr {
+		return 0, nil
+	}
+
+	index, _ := constant.Int64Val(known.Value)
+
+	return index, store
+}
+
+// isSpread reports whether the compiler made the array for a variadic call.
+func isSpread(array *ssa.Alloc) bool { return array.Comment == "varargs" }
+
+// spreads reports whether use passes val, a tmp[:], to append or fmt.Sprintf.
+func spreads(use ssa.Instruction, val ssa.Value) bool {
+	call, ok := use.(*ssa.Call)
+
+	return ok && (bulkOp(&call.Call) == Append || isFormat(&call.Call)) && call.Call.Args[0] != val
 }
 
 // leftOut reports whether instr deals with an array that the model leaves out.
 func leftOut(instr ssa.Instruction) bool {
-	v, _ := instr.(ssa.Value)
+	val, _ := instr.(ssa.Value)
 	if store, ok := instr.(*ssa.Store); ok {
-		v = store.Addr
+		val = store.Addr
 	}
-	if addr, ok := v.(*ssa.IndexAddr); ok {
-		v = addr.X
+
+	if addr, ok := val.(*ssa.IndexAddr); ok {
+		val = addr.X
 	}
-	if array, ok := v.(*ssa.Alloc); ok && array.Comment == "varargs" {
+
+	if array, ok := val.(*ssa.Alloc); ok && isSpread(array) {
 		for _, use := range *array.Referrers() {
-			if s, ok := use.(*ssa.Slice); ok {
-				v = s
+			if sliced, ok := use.(*ssa.Slice); ok {
+				val = sliced
 			}
 		}
 	}
-	return v != nil && spreadOf(v) != nil
+
+	return val != nil && spreadOf(val) != nil
 }
 
 // operands returns the values that instr needs in the model.
@@ -376,16 +503,20 @@ func operands(instr ssa.Instruction) []ssa.Value {
 	if leftOut(instr) {
 		return nil
 	}
+
 	var vals []ssa.Value
-	for _, op := range instr.Operands(nil) {
-		if *op == nil {
+
+	for _, operand := range instr.Operands(nil) {
+		if *operand == nil {
 			continue
 		}
-		if spread := spreadOf(*op); spread != nil {
+
+		if spread := spreadOf(*operand); spread != nil {
 			vals = append(vals, spread...)
 		} else {
-			vals = append(vals, *op)
+			vals = append(vals, *operand)
 		}
 	}
+
 	return vals
 }

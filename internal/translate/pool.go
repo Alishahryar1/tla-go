@@ -3,8 +3,6 @@ package translate
 import (
 	"go/token"
 	"go/types"
-	"slices"
-	"strings"
 )
 
 // A sync.Pool has a cell for its items and one for its field New. The items are
@@ -16,55 +14,47 @@ const poolOperators = `WithItem(items, x) == items \cup {<<x, 1 + Cardinality({e
 Takeable(items) == {e \in items : <<e[1], e[2] + 1>> \notin items} \cup {<<<<0, 0>>, 0>>}
 `
 
-// poolItems is the type of the cell for the items.
-var poolItems = types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage("sync", "sync"), "items", nil), types.NewStruct(nil, nil), nil)
-
-func isPoolItems(t types.Type) bool { return isSync(t, "items") }
+func isPoolItems(typ types.Type) bool { return isSync(typ, "items") }
 
 // A sync.Cond has a cell for the goroutines that wait, first come first served,
 // and those for its field L. Go gives out numbers instead, which only grow, so
 // that a program that waits again and again would never repeat a state.
 
-// condWaiters is the type of the cell for the goroutines that wait.
-var condWaiters = types.NewNamed(types.NewTypeName(token.NoPos, types.NewPackage("sync", "sync"), "waiters", nil), types.NewStruct(nil, nil), nil)
+func isCondWaiters(typ types.Type) bool { return isSync(typ, "waiters") }
 
-func isCondWaiters(t types.Type) bool { return isSync(t, "waiters") }
-
-// fieldsOf returns the struct t, or if it is a sync.Pool or sync.Cond, one in
+// fieldsOf returns the struct typ, or if it is a sync.Pool or sync.Cond, one in
 // which the first field is its state and all others but New and L take no cells.
-func fieldsOf(t types.Type) *types.Struct {
-	st := t.Underlying().(*types.Struct)
-	state := poolItems
+func fieldsOf(typ types.Type) *types.Struct {
+	structure := structType(typ)
+
+	var state string
+
 	switch {
-	case isCond(t):
-		state = condWaiters
-	case !isPool(t):
-		return st
+	case isPool(typ):
+		state = "items"
+	case isCond(typ):
+		state = "waiters"
+	default:
+		return structure
 	}
-	var fields []*types.Var
-	for i := range st.NumFields() {
-		f := st.Field(i)
-		typ := f.Type()
-		if i == 0 {
-			typ = state
-		} else if f.Name() != "New" && f.Name() != "L" {
-			typ = types.NewStruct(nil, nil)
+
+	pkg := types.NewPackage(pathSync, pathSync)
+	none := types.NewStruct(nil, nil)
+	first := types.NewNamed(types.NewTypeName(token.NoPos, pkg, state, nil), none, nil)
+
+	fields := make([]*types.Var, structure.NumFields())
+	for index := range fields {
+		field := structure.Field(index)
+
+		kept := field.Type()
+		if index == 0 {
+			kept = first
+		} else if field.Name() != "New" && field.Name() != "L" {
+			kept = none
 		}
-		fields = append(fields, types.NewField(f.Pos(), f.Pkg(), f.Name(), typ, false))
+
+		fields[index] = types.NewField(field.Pos(), field.Pkg(), field.Name(), kept, false)
 	}
+
 	return types.NewStruct(fields, nil)
-}
-
-// formatPool shows the items of a pool.
-func (u *usage) formatPool(mem, items []any) string {
-	var out []string
-	for _, item := range items {
-		out = append(out, u.formatItem(mem, item.([]any)[0]))
-	}
-	slices.Sort(out)
-	return "[" + strings.Join(out, " ") + "]"
-}
-
-func (u *usage) formatItem(mem []any, item any) string {
-	return u.formatValue(mem, item, types.NewInterfaceType(nil, nil), 1)
 }

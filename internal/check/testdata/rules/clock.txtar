@@ -1,0 +1,191 @@
+-- header --
+package p
+
+import ("context"; "sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ = context.Background
+var _ = time.Second
+-- a deadline can pass --
+//want invariant: read the clock: start+5m0.000000001s
+type entry struct { expires time.Time; ok bool }
+var ttl = 5 * time.Minute
+var e entry
+func put() { mu.Lock(); defer mu.Unlock(); e = entry{time.Now().Add(ttl), true} }
+func get() bool { mu.Lock(); defer mu.Unlock(); return e.ok && !time.Now().After(e.expires) }
+//tla:model
+func model() { put(); if !get() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a deadline can still be ahead --
+//want invariant: read the clock: start
+type entry struct { expires time.Time; ok bool }
+var ttl = 5 * time.Minute
+var e entry
+func put() { mu.Lock(); defer mu.Unlock(); e = entry{time.Now().Add(ttl), true} }
+func get() bool { mu.Lock(); defer mu.Unlock(); return e.ok && !time.Now().After(e.expires) }
+//tla:model
+func model() { put(); if get() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- checked twice --
+//want invariant: read the clock
+type entry struct { expires time.Time; ok bool }
+var ttl = 5 * time.Minute
+var e entry
+func put() { mu.Lock(); defer mu.Unlock(); e = entry{time.Now().Add(ttl), true} }
+func get() bool { mu.Lock(); defer mu.Unlock(); return e.ok && !time.Now().After(e.expires) }
+//tla:model
+func model() { put(); if get() && !get() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the clock does not go back --
+//want ok
+type entry struct { expires time.Time; ok bool }
+var ttl = 5 * time.Minute
+var e entry
+func put() { mu.Lock(); defer mu.Unlock(); e = entry{time.Now().Add(ttl), true} }
+func get() bool { mu.Lock(); defer mu.Unlock(); return e.ok && !time.Now().After(e.expires) }
+//tla:model
+func model() { put(); if !get() && get() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- exactly at a deadline --
+//want invariant: start+1s
+//tla:model
+func model() { d := time.Now().Add(time.Second); now := time.Now(); if !now.Before(d) && !now.After(d) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- longer than a limit --
+//want invariant: start+1m0.000000001s
+var last time.Time
+//tla:model
+func model() { last = time.Now(); if time.Since(last) > time.Minute { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- longer than a limit that is worked out --
+//want invariant: start+3m0.000000001s
+var last time.Time
+var minutes = 3
+//tla:model
+func model() { limit := time.Duration(minutes) * time.Minute; last = time.Now(); if time.Since(last) > limit { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- longer than a limit, twice --
+//want invariant
+//tla:model
+func model() { a := time.Now(); long := time.Since(a) > time.Minute; b := time.Now(); if long && time.Since(b) > time.Hour && b.Sub(a) < time.Hour { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- older than a cutoff --
+//want invariant: start+1m0.000000001s
+var last time.Time
+//tla:model
+func model() { last = time.Now(); cutoff := time.Now().Add(-time.Minute); if last.Before(cutoff) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- exactly a limit --
+//want invariant: start+1m0s
+//tla:model
+func model() { last := time.Now(); if time.Since(last) == time.Minute { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- between two deadlines --
+//want invariant
+//tla:model
+func model() { a := time.Now().Add(time.Second); b := time.Now().Add(time.Minute); now := time.Now(); if now.After(a) && now.Before(b) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the same moment twice --
+//want panic: integer divide by zero
+//tla:model
+func model() { a := time.Now(); b := time.Now(); x = 6 / int(b.Sub(a)) }
+-- a later moment --
+//want invariant: start+1ns
+//tla:model
+func model() { a := time.Now(); if time.Now().After(a) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a moment before the last --
+//want invariant: start+1ns
+//tla:model
+func model() { go func() { t := time.Now(); mu.Lock(); if at.After(t) { x = 1 }; at = t; mu.Unlock() }(); t := time.Now(); mu.Lock(); if at.After(t) { x = 1 }; at = t; mu.Unlock() }
+var at time.Time
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- read while holding a lock --
+//want ok
+var at time.Time
+func set() { mu.Lock(); defer mu.Unlock(); t := time.Now(); if at.After(t) { x = 1 }; at = t }
+//tla:model
+func model() { go set(); set() }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a sleep lasts long enough --
+//want ok
+//tla:model
+func model() { t := time.Now(); time.Sleep(time.Second); if time.Since(t) < time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- sleeps at the same time --
+//want invariant: start+1s
+//tla:model
+func model() { d := make(chan bool); t := time.Now(); go func() { time.Sleep(time.Second); d <- true }(); time.Sleep(time.Second); <-d; if time.Since(t) == time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a timeout does not come early --
+//want ok
+//tla:model
+func model() { t := time.Now(); select { case <-time.After(time.Second): if time.Since(t) < time.Second { x = 1 }; case <-c: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- exactly at a deadline that is worked out --
+//want invariant: start+8.571428571s
+var ttl = time.Minute
+//tla:model
+func model() { d := time.Now().Add(ttl / 7); if time.Now().Equal(d) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a late timer does not turn the clock back --
+//want ok
+//tla:model
+func model() { r := time.NewTimer(time.Second); t := time.Now(); <-r.C; if time.Now().Before(t) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a reset timer lasts its new time --
+//want ok
+//tla:model
+func model() { t := time.Now(); r := time.NewTimer(time.Second); r.Reset(time.Minute); <-r.C; if time.Since(t) < time.Minute { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a reset ticker ticks at its new pace --
+//want invariant
+//tla:model
+func model() { r := time.NewTicker(time.Hour); r.Reset(time.Second); t := time.Now(); <-r.C; <-r.C; if d := time.Since(t); d > time.Second && d <= 2*time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a context does not time out early --
+//want ok
+//tla:model
+func model() { t := time.Now(); ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); <-ctx.Done(); if time.Since(t) < time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a race on a time --
+//want data race: write at
+var at time.Time
+//tla:model
+func model() { go func() { at = time.Now() }(); at = time.Now() }
+-- polling until a deadline --
+//want ok
+//tla:model
+func model() { end := time.Now().Add(time.Second); for !time.Now().After(end) { mu.Lock(); x = 1 - x; mu.Unlock() } }
+-- compared in an invariant --
+//want ok
+var from, to time.Time
+//tla:model
+func model() { t := time.Now(); mu.Lock(); from, to = t, t.Add(time.Second); mu.Unlock() }
+//tla:invariant
+func short() bool { return to.IsZero() || to.Sub(from) <= time.Second && !to.Add(1).Before(from) }

@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -165,31 +166,37 @@ const (
 // program has fixed moments. It can only get those from integers, and one that it
 // compares with a Unix time makes the reach too long.
 func (u *clockUse) ages() bool {
-	return u.used && !u.mixed && (!u.fromInts || len(u.units) > 0) && u.reach() < lifetime && u.grid() >= int64(time.Microsecond)
+	return u.used && !u.mixed && (!u.fromInts || len(u.units) > 0) && u.reach() < lifetime &&
+		u.grid() >= int64(time.Microsecond)
 }
 
 // reach returns the sum of the durations in the code, in seconds and rounded up.
-func (u *clockUse) reach() (sum int64) {
-	for _, d := range u.nanos {
-		sum += d/second + 1
+func (u *clockUse) reach() int64 {
+	var sum int64
+	for _, nanos := range u.nanos {
+		sum += nanos/second + 1
 	}
+
 	return sum
 }
 
 // kind returns the number of the kind with these parts.
 func (u *clockUse) kind(name string, parts ...int) int {
-	text := fmt.Sprintf("<<%q", name)
-	for _, p := range parts {
-		text += fmt.Sprintf(", %d", p)
+	items := append(make([]string, 0, 1+len(parts)), strconv.Quote(name))
+	for _, part := range parts {
+		items = append(items, strconv.Itoa(part))
 	}
-	text += ">>"
-	for i, k := range u.kinds {
-		if k == text {
-			return i + 1
-		}
+
+	text := tuple(items)
+
+	index := slices.Index(u.kinds, text)
+	if index < 0 {
+		u.kinds = append(u.kinds, text)
+
+		return len(u.kinds)
 	}
-	u.kinds = append(u.kinds, text)
-	return len(u.kinds)
+
+	return index + 1
 }
 
 // all returns the kind of a sequence whose elements have the given kinds.
@@ -197,242 +204,309 @@ func (u *clockUse) all(kinds []int) int {
 	if !anyKind(kinds) {
 		return 0
 	}
+
 	return u.kind("all", kinds...)
 }
 
 func anyKind(kinds []int) bool {
-	for _, k := range kinds {
-		if k != 0 {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(kinds, func(kind int) bool { return kind != 0 })
 }
 
-// cellKinds returns the kinds of the cells of a value of type t.
-func (u *clockUse) cellKinds(t types.Type) []int {
-	if st, ok := structOf(t); ok {
-		var kinds []int
-		state := 0
-		for f := range st.Fields() {
-			if f.Pkg() != nil && f.Pkg().Path() == shimPath+"time" {
-				switch f.Name() {
-				case "state":
-					state = len(kinds)
-				case "due":
-					kinds = append(kinds, u.kind("due", len(kinds)-state))
-					continue
-				}
+// cellKinds returns the kinds of the cells of a value of type typ.
+func (u *clockUse) cellKinds(typ types.Type) []int {
+	if structure, ok := structOf(typ); ok {
+		return u.fieldKinds(structure)
+	}
+
+	if array, ok := arrayOf(typ); ok {
+		return slices.Repeat(u.cellKinds(array.Elem()), int(array.Len()))
+	}
+
+	if inner := atomicElem(typ); inner != nil {
+		return u.cellKinds(inner)
+	}
+
+	return []int{u.cellKind(typ)}
+}
+
+func (u *clockUse) fieldKinds(structure *types.Struct) []int {
+	var kinds []int
+
+	state := 0 // the offset of the state of a timer
+
+	for field := range structure.Fields() {
+		if field.Pkg() != nil && field.Pkg().Path() == shimPath+pathTime {
+			if field.Name() == "state" {
+				state = len(kinds)
 			}
-			kinds = append(kinds, u.cellKinds(f.Type())...)
+
+			if field.Name() == "due" {
+				kinds = append(kinds, u.kind("due", len(kinds)-state))
+
+				continue
+			}
 		}
-		return kinds
+
+		kinds = append(kinds, u.cellKinds(field.Type())...)
 	}
-	if a, ok := arrayOf(t); ok {
-		var kinds []int
-		elems := u.cellKinds(a.Elem())
-		for range a.Len() {
-			kinds = append(kinds, elems...)
-		}
-		return kinds
-	}
-	if e := atomicElem(t); e != nil {
-		return u.cellKinds(e)
-	}
-	switch {
-	case isMoment(t):
-		return []int{u.kind("time")}
-	case len(u.units) > 0 && isPoolItems(t):
-		return []int{u.kind("pool", u.kind("any"))}
-	case len(u.units) > 0 && isSyncMap(t):
-		return []int{u.kind("map", u.kind("any"), u.kind("any"))}
-	case len(u.units) > 0 && types.IsInterface(t):
-		return []int{u.kind("any")}
-	case len(u.units) > 0 && isNumber(t) && !isDuration(t) && isWide(t):
-		return []int{u.kind("integer")}
-	}
-	return make([]int, size(t))
+
+	return kinds
 }
 
-// valueKind returns the kind of a value of type t in a local variable.
-func (u *clockUse) valueKind(t types.Type) int {
-	if tuple, ok := t.(*types.Tuple); ok {
-		var kinds []int
-		for v := range tuple.Variables() {
-			kinds = append(kinds, u.valueKind(v.Type()))
-		}
-		return u.all(kinds)
-	}
-	if _, ok := t.Underlying().(*types.Basic); !ok && !aggregate(t) && size(t) != 1 {
+// cellKind does it for a type that takes one cell.
+func (u *clockUse) cellKind(typ types.Type) int {
+	switch {
+	case isMoment(typ):
+		return u.kind("time")
+	case len(u.units) == 0: // only integers that are times can be in the others
+		return 0
+	case isPoolItems(typ):
+		return u.kind("pool", u.kind("any"))
+	case isSyncMap(typ):
+		return u.kind("map", u.kind("any"), u.kind("any"))
+	case types.IsInterface(typ):
+		return u.kind("any")
+	case isInt(typ) && isWide(typ):
+		return u.kind("integer")
+	default:
 		return 0
 	}
-	if kinds := u.cellKinds(t); aggregate(t) {
-		return u.all(kinds)
-	} else if len(kinds) == 1 {
-		return kinds[0]
-	}
-	return 0
 }
 
-// localKind returns the kind of the local value v.
-func (c *compiler) localKind(v ssa.Value) int {
-	u := &c.uses.clock
-	switch v := v.(type) {
+// valueKind returns the kind of a value of type typ in a local variable.
+func (u *clockUse) valueKind(typ types.Type) int {
+	if tuple, ok := typ.(*types.Tuple); ok {
+		kinds := make([]int, tuple.Len())
+		for i := range kinds {
+			kinds[i] = u.valueKind(tuple.At(i).Type())
+		}
+
+		return u.all(kinds)
+	}
+
+	kinds := u.cellKinds(typ)
+	if aggregate(typ) {
+		return u.all(kinds)
+	}
+
+	return kinds[0]
+}
+
+// localKind returns the kind of the local value val.
+func (c *compiler) localKind(val ssa.Value) int {
+	use := &c.uses.clock
+
+	switch node := val.(type) {
 	case *ssa.Range:
 		return 0
 	case *ssa.Next: // which has no key and value at the end of the loop
-		if u.valueKind(v.Type()) != 0 {
-			u.mixed = true
+		if use.valueKind(node.Type()) != 0 {
+			use.mixed = true
 		}
+
 		return 0
 	case *ssa.Call:
-		if fn := v.Call.StaticCallee(); fn != nil && isShim(fn) && (fn.Name() == "deadline" || fn.Name() == "nextTick") {
-			return u.kind("due", 0)
+		function := node.Call.StaticCallee()
+		if function != nil && isShim(function) && (function.Name() == "deadline" || function.Name() == "nextTick") {
+			return use.kind("due", 0)
 		}
 	}
-	return u.valueKind(v.Type())
+
+	return use.valueKind(val.Type())
 }
 
-// track notes the kinds of n values of type t that the code just put at addr.
-func (c *compiler) track(r *run, addr string, t types.Type, n string) string {
-	return c.trackKinds(r, addr, c.uses.clock.cellKinds(t), n)
+// track notes the kinds of count values of type typ that the code just put at addr.
+func (c *compiler) track(cur *run, addr string, typ types.Type, count string) string {
+	return c.trackKinds(cur, addr, c.uses.clock.cellKinds(typ), count)
 }
 
-func (c *compiler) trackKinds(r *run, addr string, kinds []int, n string) string {
-	if !c.uses.clock.ages() || r.mode != stepping || !anyKind(kinds) {
+func (c *compiler) trackKinds(cur *run, addr string, kinds []int, count string) string {
+	if !c.uses.clock.ages() || cur.mode != stepping || !anyKind(kinds) {
 		return ""
 	}
-	return r.setMem(fmt.Sprintf("Track(%s, %s, %s, %s)", r.mem, addr, layout(kinds), n))
+
+	return cur.setMem(fmt.Sprintf("Track(%s, %s, %s, %s)", cur.mem, addr, layout(kinds), count))
 }
 
 // layout returns the kinds of the cells of a value and its size, as Track wants them.
 func layout(kinds []int) string {
 	var out []string
-	for i, k := range kinds {
-		if k != 0 {
-			out = append(out, fmt.Sprintf("<<%d, %d>>", i, k))
+
+	for i, kind := range kinds {
+		if kind != 0 {
+			out = append(out, fmt.Sprintf("<<%d, %d>>", i, kind))
 		}
 	}
+
 	return fmt.Sprintf("{%s}, %d", strings.Join(out, ", "), len(kinds))
 }
 
-func numbers(kinds []int) string {
-	var out []string
-	for _, k := range kinds {
-		out = append(out, fmt.Sprint(k))
-	}
-	return tuple(out)
-}
+func numbers(kinds []int) string { return "<<" + joinNumbers(kinds) + ">>" }
 
-// mixes notes that the program does more with v than one can with a time, if v
+// mixes notes that the program does more with val than one can with a time, if it
 // can be an integer that stands for one.
-func (c *compiler) mixes(v ssa.Value) {
-	if _, ok := v.(*ssa.Const); ok || len(c.uses.clock.units) == 0 || isDuration(v.Type()) || !isWide(v.Type()) {
+func (c *compiler) mixes(val ssa.Value) {
+	if _, ok := val.(*ssa.Const); ok || len(c.uses.clock.units) == 0 || isDuration(val.Type()) || !isWide(val.Type()) {
 		return
 	}
-	if in, ok := v.(ssa.Instruction); ok && isShim(in.Parent()) {
+
+	if instr, ok := val.(ssa.Instruction); ok && isShim(instr.Parent()) {
 		return
 	}
-	if p, ok := v.(*ssa.Parameter); ok && isShim(p.Parent()) {
+
+	if param, ok := val.(*ssa.Parameter); ok && isShim(param.Parent()) {
 		return
 	}
+
 	c.uses.clock.mixed = true
 }
 
-// checkMixing calls mixes if the result of in can depend on a time in another way
+// checkMixing calls mixes if the result of instr can depend on a time in another way
 // than by its distance from others.
-func (c *compiler) checkMixing(in ssa.Instruction) {
-	c.checkGaps(in)
-	switch in := in.(type) {
+func (c *compiler) checkMixing(instr ssa.Instruction) {
+	c.checkGaps(instr)
+
+	switch instr := instr.(type) {
 	case *ssa.Call:
-		if timeMethod(in) == "Add" {
-			c.measureMarker(in.Call.Args[1])
-		}
-		if fn := in.Call.StaticCallee(); fn != nil && !isShim(in.Parent()) &&
-			slices.Contains([]string{"time.Unix", "time.UnixMilli", "time.UnixMicro"}, fn.String()) {
-			c.uses.clock.fromInts = true
-			if !slices.ContainsFunc(in.Call.Args, func(v ssa.Value) bool { _, ok := v.(*ssa.Const); return !ok }) {
-				c.uses.clock.mixed = true
-			}
-		}
+		c.checkCall(instr)
 	case *ssa.BinOp:
-		switch in.Op {
-		case token.ADD, token.SUB:
-			c.measureMarker(in.X)
-			c.measureMarker(in.Y)
-		case token.MUL, token.QUO, token.REM, token.AND, token.OR, token.XOR, token.AND_NOT, token.SHL, token.SHR:
-			if isNumber(in.X.Type()) {
-				c.mixes(in.X)
-				c.mixes(in.Y)
-			}
-		}
+		c.checkOperator(instr)
 	case *ssa.UnOp:
-		if (in.Op == token.SUB || in.Op == token.XOR) && isNumber(in.Type()) {
-			c.mixes(in.X)
+		if (instr.Op == token.SUB || instr.Op == token.XOR) && isNumber(instr.Type()) {
+			c.mixes(instr.X)
 		}
 	case *ssa.Convert:
-		c.checkConversion(in.X, in.Type())
+		c.checkConversion(instr.X, instr.Type())
 	case *ssa.ChangeType:
-		c.checkConversion(in.X, in.Type())
+		c.checkConversion(instr.X, instr.Type())
 	case *ssa.MakeClosure:
-		for _, v := range in.Bindings {
-			if c.uses.clock.used && c.uses.clock.valueKind(v.Type()) != 0 {
-				c.uses.clock.mixed = true
-			}
+		c.checkCaptured(instr)
+	}
+}
+
+// checkOperator does it for an operator with two operands.
+func (c *compiler) checkOperator(instr *ssa.BinOp) {
+	if instr.Op == token.ADD || instr.Op == token.SUB {
+		c.measureMarker(instr.X)
+		c.measureMarker(instr.Y)
+	} else if !isComparison(instr.Op) && isNumber(instr.X.Type()) {
+		c.mixes(instr.X)
+		c.mixes(instr.Y)
+	}
+}
+
+// checkCaptured does it for a function literal that may capture a time.
+func (c *compiler) checkCaptured(instr *ssa.MakeClosure) {
+	for _, val := range instr.Bindings {
+		if c.uses.clock.used && c.uses.clock.valueKind(val.Type()) != 0 {
+			c.uses.clock.mixed = true
 		}
 	}
 }
 
-// checkGaps notes if in lets the program tell how long a gap between two times is,
-// even if it is longer than all durations in the code.
-func (c *compiler) checkGaps(in ssa.Instruction) {
-	u := &c.uses.clock
-	if !u.used || isShim(in.Parent()) {
+// checkCall does it for calls of package time.
+func (c *compiler) checkCall(call *ssa.Call) {
+	if timeMethod(call) == methodAdd {
+		c.measureMarker(call.Call.Args[1])
+	}
+
+	function := call.Call.StaticCallee()
+	if function == nil || isShim(call.Parent()) ||
+		!slices.Contains([]string{"time.Unix", "time.UnixMilli", "time.UnixMicro"}, function.String()) {
 		return
 	}
-	switch in := in.(type) {
-	case *ssa.Call:
-		if timeMethod(in) == "Add" && !isFresh(in.Call.Args[0]) && !onlyCompared(in) {
-			u.exact = true
-		}
-		if isGap(in) {
-			c.checkGap(in)
-		}
-	case *ssa.BinOp:
-		_, constX := in.X.(*ssa.Const)
-		_, constY := in.Y.(*ssa.Const)
-		switch {
-		case isDuration(in.Type()):
-			switch in.Op {
-			case token.ADD, token.SUB, token.MUL, token.SHL:
-				u.exact = true
-			default: // the grid may not divide the result
-				u.mixed = true
-			}
-		case len(u.units) == 0 || !isNumber(in.Type()) || !isWide(in.Type()) || isCount(in, nil):
-		case in.Op == token.SUB && !constX && !constY && !isCount(in.Y, nil):
-			c.checkGap(in)
-		case in.Op == token.ADD || in.Op == token.SUB:
-			// What is added can be a count, which may be more than all durations.
-			if !constX && !constY || !isFresh(in.X) && !isFresh(in.Y) && !onlyCompared(in) {
-				u.exact = true
-			}
-		}
-	case *ssa.Convert:
-		if _, ok := in.X.(*ssa.Const); !ok && isDuration(in.Type()) && !isDuration(in.X.Type()) && !onlyScales(in) {
-			u.mixed = true
-		}
+
+	c.uses.clock.fromInts = true
+	if !slices.ContainsFunc(call.Call.Args, func(arg ssa.Value) bool { return !isConst(arg) }) {
+		c.uses.clock.mixed = true
 	}
 }
 
-// isGap reports whether v is the time between two moments.
-func isGap(v ssa.Value) bool {
-	call, ok := v.(*ssa.Call)
+func isConst(val ssa.Value) bool {
+	_, ok := val.(*ssa.Const)
+
+	return ok
+}
+
+// checkGaps notes if instr lets the program tell how long a gap between two times
+// is, even if it is longer than all durations in the code.
+func (c *compiler) checkGaps(instr ssa.Instruction) {
+	use := &c.uses.clock
+	if !use.used || isShim(instr.Parent()) {
+		return
+	}
+
+	switch instr := instr.(type) {
+	case *ssa.Call:
+		if isGap(instr) {
+			c.checkGap(instr)
+		} else if timeMethod(instr) == methodAdd && keepsOld(instr, instr.Call.Args[0]) {
+			use.exact = true
+		}
+	case *ssa.BinOp:
+		c.checkDistance(instr)
+	case *ssa.Convert:
+		use.mixed = use.mixed || makesDuration(instr)
+	}
+}
+
+// makesDuration reports whether inst converts an integer to a duration, for more than
+// a unit to scale.
+func makesDuration(inst *ssa.Convert) bool {
+	return !isConst(inst.X) && isDuration(inst.Type()) && !isDuration(inst.X.Type()) && !onlyScales(inst)
+}
+
+// checkDistance does it for an operator that can work on durations or times.
+func (c *compiler) checkDistance(instr *ssa.BinOp) {
+	use := &c.uses.clock
+
+	switch typ := instr.Type(); {
+	case isDuration(typ) && slices.Contains([]token.Token{token.ADD, token.SUB, token.MUL, token.SHL}, instr.Op):
+		use.exact = true
+	case isDuration(typ): // the grid may not divide the result
+		use.mixed = true
+	case len(use.units) > 0 && isNumber(typ) && isWide(typ) && !isCount(instr, nil):
+		c.checkSum(instr)
+	}
+}
+
+// checkSum does it for an operator on integers that can be times.
+func (c *compiler) checkSum(instr *ssa.BinOp) {
+	if instr.Op != token.ADD && instr.Op != token.SUB {
+		return
+	}
+
+	known := isConst(instr.X) || isConst(instr.Y)
+
+	switch {
+	case instr.Op == token.SUB && !known && !isCount(instr.Y, nil):
+		c.checkGap(instr)
+	case !known: // what is added can be a count, which may be more than all durations
+		c.uses.clock.exact = true
+	case keepsOld(instr, instr.X) && !isFresh(instr.Y):
+		c.uses.clock.exact = true
+	}
+}
+
+// keepsOld reports whether the program does more than compare val, a time made from
+// one that is not the current time.
+func keepsOld(val, from ssa.Value) bool { return !isFresh(from) && !onlyCompared(val) }
+
+// isGap reports whether val is the time between two moments.
+func isGap(val ssa.Value) bool {
+	call, ok := val.(*ssa.Call)
 	if !ok {
 		return false
 	}
-	fn := call.Call.StaticCallee()
-	return timeMethod(call) == "Sub" || fn != nil && (fn.String() == "time.Since" || fn.String() == "time.Until")
+
+	return timeMethod(call) == methodSub || calls(call, "time.Since") || calls(call, "time.Until")
+}
+
+// calls reports whether call is of the function with that name.
+func calls(call *ssa.Call, name string) bool {
+	function := call.Call.StaticCallee()
+
+	return function != nil && function.String() == name
 }
 
 // checkGap notes if the program does more with gap, the time between two moments,
@@ -443,202 +517,262 @@ func (c *compiler) checkGap(gap ssa.Value) {
 		case *ssa.DebugRef:
 			continue
 		case *ssa.BinOp:
-			other := use.X
-			if other == gap {
-				other = use.Y
-			}
-			if _, isInt := other.(*ssa.BinOp); isComparison(use.Op) && !isGap(other) && !isInt {
-				if _, ok := other.(*ssa.Const); !ok && !isDuration(other.Type()) { // it can be a count
-					c.uses.clock.exact = true
-				}
+			if c.comparesGap(use, gap) {
 				continue
 			}
 		case *ssa.Call:
-			call, ok := gap.(*ssa.Call)
-			if fn := use.Call.StaticCallee(); ok && fn != nil && fn.String() == "time.Sleep" && use.Block() == call.Block() && quiet(call, use) {
+			if sleepsFor(use, gap) {
 				c.uses.clock.exact = true
+
 				continue
 			}
 		}
+
 		c.uses.clock.mixed = true
 	}
 }
 
-func isComparison(op token.Token) bool {
-	return slices.Contains([]token.Token{token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ}, op)
+// comparesGap reports whether inst only compares gap with something that is not the
+// time between two moments.
+func (c *compiler) comparesGap(inst *ssa.BinOp, gap ssa.Value) bool {
+	other := inst.X
+	if other == gap {
+		other = inst.Y
+	}
+
+	if _, isInt := other.(*ssa.BinOp); isInt || !isComparison(inst.Op) || isGap(other) {
+		return false
+	}
+
+	if !isConst(other) && !isDuration(other.Type()) { // it can be a count
+		c.uses.clock.exact = true
+	}
+
+	return true
 }
 
-// onlyCompared reports whether the program only compares v, a time.
-func onlyCompared(v ssa.Value) bool {
-	return !slices.ContainsFunc(*v.Referrers(), func(use ssa.Instruction) bool {
+// sleepsFor reports whether call waits as long as gap, the result of another call,
+// at once.
+func sleepsFor(call *ssa.Call, gap ssa.Value) bool {
+	from, ok := gap.(*ssa.Call)
+
+	return ok && calls(call, "time.Sleep") && call.Block() == from.Block() && quiet(from, call)
+}
+
+// isComparison reports whether oper compares its operands.
+func isComparison(oper token.Token) bool {
+	return slices.Contains([]token.Token{token.EQL, token.NEQ, token.LSS, token.LEQ, token.GTR, token.GEQ}, oper)
+}
+
+// onlyCompared reports whether the program only compares val, a time.
+func onlyCompared(val ssa.Value) bool {
+	return !slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
 		switch use := use.(type) {
 		case *ssa.DebugRef:
 			return false
 		case *ssa.BinOp:
 			return !isComparison(use.Op)
 		case *ssa.Call:
-			return !slices.Contains([]string{"After", "Before", "Compare", "Equal", "IsZero"}, timeMethod(use))
+			return !comparesTimes(timeMethod(use))
+		default:
+			return true
 		}
-		return true
 	})
 }
 
-// onlyScales reports whether the program only multiplies v with constants.
-func onlyScales(v ssa.Value) bool {
-	return !slices.ContainsFunc(*v.Referrers(), func(use ssa.Instruction) bool {
-		in, ok := use.(*ssa.BinOp)
+// onlyScales reports whether the program only multiplies val with constants.
+func onlyScales(val ssa.Value) bool {
+	return !slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
+		inst, ok := use.(*ssa.BinOp)
 		if !ok {
 			return !isDebug(use)
 		}
-		_, constX := in.X.(*ssa.Const)
-		_, constY := in.Y.(*ssa.Const)
-		return in.Op != token.MUL || !constX && !constY
+
+		return inst.Op != token.MUL || !isConst(inst.X) && !isConst(inst.Y)
 	})
 }
 
-// isFresh reports whether v is the current time, or was made from it.
-func isFresh(v ssa.Value) bool {
-	switch v := v.(type) {
+// isFresh reports whether val is the current time, or was made from it.
+func isFresh(val ssa.Value) bool {
+	switch node := val.(type) {
 	case *ssa.Call:
-		if fn := v.Call.StaticCallee(); fn != nil && fn.String() == "time.Now" {
-			return true
-		}
-		return timeMethod(v) != "" && !isDuration(v.Type()) && isFresh(v.Call.Args[0])
+		return calls(node, "time.Now") ||
+			timeMethod(node) != "" && !isDuration(node.Type()) && isFresh(node.Call.Args[0])
 	case *ssa.Convert:
-		return isFresh(v.X)
+		return isFresh(node.X)
 	case *ssa.BinOp:
-		return (v.Op == token.ADD || v.Op == token.SUB) && isFresh(v.X)
+		return (node.Op == token.ADD || node.Op == token.SUB) && isFresh(node.X)
+	default:
+		return false
 	}
-	return false
 }
 
-// isCount reports whether the integer v counts something, so that it is no time.
-func isCount(v ssa.Value, seen []ssa.Value) bool {
-	if slices.Contains(seen, v) {
+// isCount reports whether the integer val counts something, so that it is no time.
+func isCount(val ssa.Value, seen []ssa.Value) bool {
+	if slices.Contains(seen, val) {
 		return true
 	}
-	seen = append(seen, v)
-	switch v := v.(type) {
+
+	seen = append(seen, val)
+
+	switch node := val.(type) {
 	case *ssa.Const:
 		return true
 	case *ssa.BinOp:
-		return (v.Op == token.ADD || v.Op == token.SUB) && isCount(v.X, seen) && isCount(v.Y, seen)
+		return (node.Op == token.ADD || node.Op == token.SUB) && areCounts([]ssa.Value{node.X, node.Y}, seen)
 	case *ssa.Phi:
-		return !slices.ContainsFunc(v.Edges, func(e ssa.Value) bool { return !isCount(e, seen) })
+		return areCounts(node.Edges, seen)
 	case *ssa.Call:
-		if isExtreme(&v.Call) {
-			return !slices.ContainsFunc(v.Call.Args, func(a ssa.Value) bool { return !isCount(a, seen) })
+		if isExtreme(&node.Call) {
+			return areCounts(node.Call.Args, seen)
 		}
-		b, ok := v.Call.Value.(*ssa.Builtin)
-		return ok && (b.Name() == "len" || b.Name() == "cap")
+
+		return isLength(&node.Call)
+	default:
+		return false
 	}
-	return false
 }
 
-// checkConversion does the same for a conversion of v to type t.
-func (c *compiler) checkConversion(v ssa.Value, t types.Type) {
+func areCounts(vals, seen []ssa.Value) bool {
+	return !slices.ContainsFunc(vals, func(val ssa.Value) bool { return !isCount(val, seen) })
+}
+
+// isLength reports whether call is one of len or cap.
+func isLength(call *ssa.CallCommon) bool {
+	builtin, ok := call.Value.(*ssa.Builtin)
+
+	return ok && (builtin.Name() == builtinLen || builtin.Name() == builtinCap)
+}
+
+// checkConversion calls mixes for a conversion of val to a type that cannot hold
+// all of it.
+func (c *compiler) checkConversion(val ssa.Value, typ types.Type) {
 	sizes := types.SizesFor("gc", "amd64")
-	if isNumber(v.Type()) && isNumber(t) && (isDuration(t) || sizes.Sizeof(t) < sizes.Sizeof(v.Type())) {
-		c.mixes(v)
+	if isNumber(val.Type()) && isNumber(typ) &&
+		(isDuration(typ) || sizes.Sizeof(typ) < sizes.Sizeof(val.Type())) {
+		c.mixes(val)
 	}
 }
 
-// measureMarker notes the duration v, which the program adds to something.
-func (c *compiler) measureMarker(v ssa.Value) {
-	if d, ok := v.(*ssa.Const); ok && c.uses.clock.used && isDuration(d.Type()) && isMarker(d) {
-		c.uses.clock.measure(d)
+// measureMarker notes the duration val, which the program adds to something.
+func (c *compiler) measureMarker(val ssa.Value) {
+	known, ok := val.(*ssa.Const)
+	if ok && c.uses.clock.used && isDuration(known.Type()) && isMarker(known) {
+		c.uses.clock.measure(known)
 	}
 }
 
 // ageRules returns the operators for View, once all points are known.
 func (c *compiler) ageRules() string {
-	u := &c.uses.clock
-	if !u.ages() {
+	use := &c.uses.clock
+	if !use.ages() {
 		return "View == <<stacks, mem>>\n\n"
 	}
+
 	var frames []string
-	for _, p := range c.points {
-		var fields []string
-		add := func(name string, kind int) {
-			if kind != 0 {
-				fields = append(fields, fmt.Sprintf("%s |-> %d", name, kind))
-			}
-		}
-		if !p.recorded {
+
+	for _, point := range c.allPoints() {
+		if !point.recorded {
 			continue
 		}
-		for _, v := range c.liveAt(p) {
-			add(c.name(v), c.localKind(v))
-		}
-		if p.defers && anyKind(c.callKinds) {
-			add("defers", u.kind("calls"))
-		}
-		if p.kind == resume {
-			if call, ok := p.block.Instrs[p.index].(*ssa.Call); ok {
-				results := call.Call.Signature().Results()
-				if results.Len() == 1 {
-					add("ret", u.valueKind(results.At(0).Type()))
-				} else {
-					add("ret", u.valueKind(results))
-				}
-			}
-		}
-		if len(fields) > 0 {
-			frames = append(frames, fmt.Sprintf("%s |-> [%s]", p.pc, strings.Join(fields, ", ")))
+
+		if fields := c.fieldKinds(point); len(fields) > 0 {
+			frames = append(frames, fmt.Sprintf("%s |-> [%s]", point.pc, strings.Join(fields, ", ")))
 		}
 	}
+
 	anys := make([]int, len(c.uses.types))
-	for i, t := range c.uses.types {
+	for i, typ := range c.uses.types {
 		if c.uses.boxed[i+1] {
-			anys[i] = u.valueKind(t)
+			anys[i] = use.valueKind(typ)
 		}
 	}
+
 	frameKinds := "[pc \\in {} |-> 0]"
 	if len(frames) > 0 {
 		frameKinds = "[" + strings.Join(frames, ",\n  ") + "]"
 	}
-	return fmt.Sprintf("KindTable == %s\nFrameKinds ==\n  %s\nCallKinds == %s\nAnyKinds == %s\nGrid == %s\nReach == %d\nExact == %s\nPeriodic == %d\n",
-		tuple(u.kinds), frameKinds, numbers(c.callKinds), numbers(anys), durationText(u.grid()), u.reach(),
-		strings.ToUpper(fmt.Sprint(u.exact)), periodic) +
+
+	return fmt.Sprintf("KindTable == %s\nFrameKinds ==\n  %s\nCallKinds == %s\nAnyKinds == %s\n",
+		tuple(use.kinds), frameKinds, numbers(c.callKinds), numbers(anys)) +
+		fmt.Sprintf("Grid == %s\nReach == %d\nExact == %s\nPeriodic == %d\n",
+			durationText(use.grid()), use.reach(), boolean(use.exact), periodic) +
 		c.stampOperators() + ageOperators + "View == AgedView\n\n"
+}
+
+// fieldKinds returns the fields with times of a frame that stopped at place, with
+// their kinds.
+func (c *compiler) fieldKinds(place *point) []string {
+	var fields []string
+
+	add := func(name string, kind int) {
+		if kind != 0 {
+			fields = append(fields, fmt.Sprintf("%s |-> %d", name, kind))
+		}
+	}
+
+	for _, val := range c.liveAt(place) {
+		add(c.name(val), c.localKind(val))
+	}
+
+	if place.defers && anyKind(c.callKinds) {
+		add("defers", c.uses.clock.kind("calls"))
+	}
+
+	if call, ok := place.instr.(*ssa.Call); ok && place.kind == resume {
+		results := call.Call.Signature().Results()
+		if results.Len() == 1 {
+			add("ret", c.uses.clock.valueKind(results.At(0).Type()))
+		} else {
+			add("ret", c.uses.clock.valueKind(results))
+		}
+	}
+
+	return fields
 }
 
 // grid returns the longest duration that divides all those of the program and the
 // units of its times as integers, and that is a number of seconds or divides one.
-func (u *clockUse) grid() (grid int64) {
-	gcd := func(a, b int64) int64 {
-		for b != 0 {
-			a, b = b, a%b
-		}
-		return a
+func (u *clockUse) grid() int64 {
+	var grid int64
+	for _, nanos := range u.nanos {
+		grid = divisor(grid, nanos)
 	}
-	for _, d := range u.nanos {
-		grid = gcd(grid, d)
-	}
+
 	for _, unit := range u.units {
 		if unit > 1 {
-			grid = gcd(grid, unit)
+			grid = divisor(grid, unit)
 		}
 	}
-	switch {
-	case grid == 0:
-		return second
-	case grid%second != 0:
-		return gcd(grid, second)
+
+	if grid == 0 || grid%second != 0 {
+		return divisor(grid, second)
 	}
+
 	return grid
 }
 
-func durationText(n int64) string { return fmt.Sprintf("<<%d, %d>>", n/second, n%second) }
+// divisor returns the greatest common divisor.
+func divisor(a, b int64) int64 {
+	for b != 0 {
+		a, b = b, a%b
+	}
+
+	return a
+}
+
+func durationText(nanos int64) string { return fmt.Sprintf("<<%d, %d>>", nanos/second, nanos%second) }
 
 // stampOperators defines Stamped, which returns the times that an integer can be,
 // and UnitStart, when the current one of the longest units began.
 func (c *compiler) stampOperators() string {
 	units := c.uses.clock.units
+
 	var longest int64
 	for _, unit := range units {
 		longest = max(longest, unit)
 	}
+
 	start := "{}"
 	if longest > 1 {
 		start = fmt.Sprintf("{<<now[1], now[2] - (now[2] %% %d)>>}", longest)
@@ -646,16 +780,21 @@ func (c *compiler) stampOperators() string {
 			start = "{<<now[1], 0>>}"
 		}
 	}
+
 	text := "UnitStart(now) == " + start + "\n"
 	if !c.uses.wide {
 		return text + fmt.Sprintf("NoInteger == 0\nStamped(x) == IF x > %d /\\ x < %d THEN {<<x - %d, 0>>} ELSE {}\n",
 			started-lifetime, started+lifetime, started)
 	}
-	var table []string
-	for _, unit := range units {
+
+	table := make([]string, len(units))
+	for i, unit := range units {
 		per := second / unit
-		table = append(table, tuple([]string{wideInt((started - lifetime) * per), wideInt((started + lifetime) * per), wideInt(unit)}))
+		table[i] = tuple([]string{
+			wideInt((started - lifetime) * per), wideInt((started + lifetime) * per), wideInt(unit),
+		})
 	}
+
 	return text + fmt.Sprintf(`NoInteger == Zero
 Stamped(x) ==
   {AddDuration(WideDuration(WideMul(x, u[3])), <<-%d, 0>>) :

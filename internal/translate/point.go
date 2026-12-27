@@ -1,0 +1,274 @@
+package translate
+
+import (
+	"cmp"
+	"fmt"
+	"go/token"
+	"maps"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/ssa"
+
+	"github.com/Alishahryar1/tla-go/internal/tlc"
+)
+
+// Point is a place where a goroutine can be between two steps.
+type Point struct {
+	Op   Op
+	Func string
+	Pos  token.Position // not valid for code without source of its own
+	Text string         // what the goroutine does next; empty for local code
+
+	Idle bool // a timer that has not fired: a goroutine that is not one in Go
+
+	cases []string // of a select
+	key   show     // shows a key of the map in a loop, or an item of a pool
+	val   show     // shows the value of a panic
+	clock bool     // whether it reads the clock
+}
+
+// show returns the text of a value, given memory.
+type show func(mem []tlc.Value, value tlc.Value) string
+
+// Next returns what a goroutine at p does next, given its frame and memory.
+func (p Point) Next(frame tlc.Value, mem []tlc.Value) string {
+	if p.val != nil {
+		return p.Panics(frame.Field("val"), mem)
+	}
+
+	return p.Text
+}
+
+// Panics returns what happens at p, given the value of the panic and memory.
+func (p Point) Panics(val tlc.Value, mem []tlc.Value) string {
+	if p.val != nil {
+		return p.Text + ": " + p.val(mem, val)
+	}
+
+	return p.Text
+}
+
+// Did returns what a step from p did, given which way it went and memory after
+// it. For a select, that is the case it took, or -1 for the default case. For a
+// loop over a map, it is what came next, for Get of a pool, the item, and for a
+// look at the clock, the moment.
+func (p Point) Did(which tlc.Value, mem []tlc.Value) string {
+	switch {
+	case p.clock:
+		return p.Text + ": " + formatMoment("start", which)
+	case p.Op == Select:
+		if taken := which.Int(); taken >= 0 {
+			return "select: " + p.cases[taken]
+		}
+
+		return "select: default"
+	case p.Op == PoolTake:
+		if item := which.Items()[0]; item.Items()[0].Int() != 0 {
+			return p.Text + ": " + p.key(mem, item)
+		}
+
+		return p.Text + ": empty"
+	case p.Op == MapNext:
+		if pick := which.Items(); pick[0].Bool() {
+			return p.Text + ": " + p.key(mem, pick[1])
+		}
+
+		return p.Text + ": done"
+	default:
+		return p.Text
+	}
+}
+
+type pointKind int
+
+const (
+	shared   pointKind = iota // before a shared operation
+	local                     // before local code, to break up loops and long steps
+	begin                     // before the model, while packages are initialized
+	resume                    // after a call, waiting for its result
+	deferred                  // before a shared operation that was deferred
+	finish                    // after a function that WaitGroup.Go started
+	unwind                    // while a panic runs the deferred calls
+	crash                     // where the program has crashed
+	exit                      // where a goroutine called runtime.Goexit
+)
+
+type pointKey struct {
+	spot
+
+	kind   pointKind
+	queued bool   // for a WriteLock that waits for the readers to finish
+	why    string // for a crash
+}
+
+func (s spot) key(kind pointKind) pointKey {
+	return pointKey{spot: s, kind: kind, queued: false, why: ""}
+}
+
+type point struct {
+	pointKey
+	Point
+
+	number   int
+	pc       string
+	recorded bool // whether a frame can stop here
+	defers   bool // whether that frame has deferred calls
+}
+
+// allPoints returns the points in the order in which they were reached.
+func (c *compiler) allPoints() []*point {
+	return slices.SortedFunc(maps.Values(c.points), func(a, b *point) int { return cmp.Compare(a.number, b.number) })
+}
+
+// point returns the point for a place in the code, queueing its step the first
+// time it is reached.
+func (c *compiler) point(key pointKey) *point {
+	if known := c.points[key]; known != nil {
+		return known
+	}
+
+	instr := key.instr
+	if key.site != nil {
+		instr = key.site
+	}
+
+	place := new(point)
+	place.pointKey = key
+	place.number = len(c.points) + 1
+	place.Func = key.block.Parent().Name()
+	place.Pos = c.pkg.fset.Position(c.pos(instr))
+	place.pc = fmt.Sprintf("%s_%d", clean(place.Func), place.number)
+
+	c.describePoint(place, instr)
+
+	if isShim(key.block.Parent()) {
+		c.describeShim(place, instr)
+	}
+
+	if at := c.pos(instr); c.pkg.inLibrary(at) {
+		place.Pos = noPosition()
+		if place.Text != "" {
+			place.Text += " (" + c.pkg.libraryLine(at) + ")"
+		}
+	}
+
+	c.points[key] = place
+	c.queue = append(c.queue, place)
+
+	return place
+}
+
+// describePoint sets what the goroutine does at place.
+func (c *compiler) describePoint(place *point, instr ssa.Instruction) {
+	switch place.kind {
+	case shared:
+		c.describeShared(place, instr)
+	case deferred:
+		var args []ssa.Value
+
+		place.Op, args = sharedCall(&place.site.Call)
+
+		place.Text = c.pkg.describeOp(place.Op, args) + " (deferred)"
+		if place.queued {
+			place.Text = c.pkg.describeOp(place.Op, args) + " (deferred, waiting for readers)"
+		}
+	case finish:
+		_, args := sharedOp(instr)
+		place.Op, place.Text = Done, c.pkg.describeOp(Done, args)
+	case crash:
+		place.Op, place.Text = Crash, place.why
+	case exit:
+		place.Text = "runtime.Goexit"
+	case local, begin, resume, unwind:
+	}
+}
+
+const queuedText = " (waiting for readers)"
+
+func (c *compiler) describeShared(place *point, instr ssa.Instruction) {
+	oper, args := sharedOp(instr)
+	place.Op = oper
+
+	if oper == Spawn {
+		place.Text = "go " + c.pkg.describeCall(as[ssa.Go](instr).Common())
+
+		return
+	}
+
+	if oper == SpawnDone {
+		callee, _ := c.started(args[1], c.pos(instr))
+		place.Text = fmt.Sprintf("go %s in %s", callee.Name(), c.pkg.describeAddr(args[0]))
+
+		return
+	}
+
+	if oper == Select {
+		cases, _ := commsOf(instr)
+		for _, comm := range cases {
+			place.cases = append(place.cases, c.pkg.describeComm(comm))
+		}
+
+		place.Text = "select {" + strings.Join(place.cases, ", ") + "}"
+
+		return
+	}
+
+	place.Text = c.pkg.describeOp(oper, args)
+	if place.queued {
+		place.Text += queuedText
+	}
+
+	if next, ok := instr.(*ssa.Next); ok {
+		typ := mapType(rangeOf(next).X.Type()).Key()
+		place.key = func(mem []tlc.Value, key tlc.Value) string { return c.uses.formatValue(mem, key, typ, 0) }
+	}
+}
+
+// describeShim does the same for a point in a replacement, whose code reports do
+// not show.
+func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
+	place.Pos = noPosition()
+	if place.kind != crash {
+		place.Text = ""
+	}
+
+	if place.Op == Write {
+		place.Text = "write the target of errors.As"
+	}
+
+	if place.Op == MapNext {
+		place.Text = "Range of a sync.Map"
+	}
+
+	call, ok := instr.(ssa.CallInstruction)
+	if !ok {
+		return
+	}
+
+	if isSyncMethod(call.Common()) { // through an interface
+		typ := elem(call.Common().StaticCallee().Signature.Recv().Type())
+
+		place.Text = fmt.Sprintf("%s a %s", place.Op.verb(), typ)
+		if place.queued {
+			place.Text += queuedText
+		}
+	}
+
+	if place.Op.isOneOf(
+		Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive, CondJoin, CondWait, CondSignal, CondBroadcast,
+	) {
+		name := call.Common().StaticCallee().Name()
+		place.key = c.uses.formatItem // for PoolTake
+		place.Text = shimText(name)
+		place.Idle = name == "atomicFire"
+		place.clock = strings.HasPrefix(name, "atomicReadClock")
+	}
+}
+
+// noPosition is that of code that reports do not show.
+func noPosition() token.Position {
+	var none token.Position
+
+	return none
+}

@@ -2,6 +2,7 @@ package translate
 
 import (
 	"embed"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -18,151 +19,198 @@ import (
 //go:embed shim/*.go.txt shim/runtime/*.go.txt
 var shimFiles embed.FS
 
-var shimmed = []string{"errors", "context", "sync", "time", "runtime", "runtime/debug", "bytes"}
-
 const shimPath = "tla-go/"
 
 // addShims adds the replacements of the packages that p imports, and the
-// functions of g.
-func (p *Package) addShims(imports map[string]*types.Package, g *generator) error {
-	p.shims, p.calls = map[string]*ssa.Package{}, g.calls
-	for _, path := range shimmed {
+// functions of gen.
+func (p *Package) addShims(imports map[string]*types.Package, gen *generator) error {
+	p.shims, p.calls = map[string]*ssa.Package{}, gen.calls
+
+	for _, path := range shimmed() {
 		original := imports[path]
-		if original == nil && path != "errors" { // which is also for calls of fmt and panics
+		if original == nil && path != pathErrors { // which is also for calls of fmt and panics
 			continue
 		}
-		name := "shim/" + path + ".go.txt"
-		src, err := shimFiles.ReadFile(name)
+
+		files, err := p.parseShim(path, gen)
 		if err != nil {
 			return err
 		}
-		file, err := parser.ParseFile(p.fset, name, src, parser.SkipObjectResolution)
-		if err != nil {
-			return err
-		}
-		files := []*ast.File{file}
-		if g.src[path] != nil {
-			file, err := parser.ParseFile(p.fset, "shim/calls.go", g.source(path), parser.SkipObjectResolution)
-			if err != nil {
-				return err
-			}
-			files = append(files, file)
-		}
-		info := &types.Info{
-			Types: map[ast.Expr]types.TypeAndValue{}, Defs: map[*ast.Ident]types.Object{},
-			Uses: map[*ast.Ident]types.Object{}, Implicits: map[ast.Node]types.Object{},
-			Scopes: map[ast.Node]*types.Scope{}, Selections: map[*ast.SelectorExpr]*types.Selection{},
-			Instances: map[*ast.Ident]types.Instance{}, FileVersions: map[*ast.File]string{},
-		}
-		conf := types.Config{Importer: importer{original, g.types}}
+
+		info := new(types.Info)
+		info.Types = map[ast.Expr]types.TypeAndValue{}
+		info.Defs = map[*ast.Ident]types.Object{}
+		info.Uses = map[*ast.Ident]types.Object{}
+		info.Implicits = map[ast.Node]types.Object{}
+		info.Scopes = map[ast.Node]*types.Scope{}
+		info.Selections = map[*ast.SelectorExpr]*types.Selection{}
+		info.Instances = map[*ast.Ident]types.Instance{}
+		info.FileVersions = map[*ast.File]string{}
+
+		conf := new(types.Config)
+		conf.Importer = importer{original, gen.types}
+
 		pkg, err := conf.Check(shimPath+path, p.fset, files, info)
 		if err != nil {
 			return fmt.Errorf("the model of package %s does not fit this version of Go: %w", path, err)
 		}
+
 		p.shims[path] = p.ssa.Prog.CreatePackage(pkg, files, info, false)
 	}
+
 	return nil
 }
 
+// parseShim returns the files of the replacement of the package at path.
+func (p *Package) parseShim(path string, gen *generator) ([]*ast.File, error) {
+	name := "shim/" + path + ".go.txt"
+
+	src, err := shimFiles.ReadFile(name)
+	if err != nil {
+		return nil, fmt.Errorf("reading the model of package %s: %w", path, err)
+	}
+
+	file, err := parser.ParseFile(p.fset, name, src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the model of package %s: %w", path, err)
+	}
+
+	if gen.src[path] == nil {
+		return []*ast.File{file}, nil
+	}
+
+	calls, err := parser.ParseFile(p.fset, "shim/calls.go", gen.source(path), parser.SkipObjectResolution)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the calls of package %s: %w", path, err)
+	}
+
+	return []*ast.File{file, calls}, nil
+}
+
 // importer finds the packages that a replacement imports: the original, whose
-// types it uses, the types at generated calls, and time. The program may not import time itself, and then it
-// is not loaded, so its types come from the signatures of package context.
+// types it uses, the types at generated calls, and time. The program may not
+// import time itself, and then it is not loaded, so its types come from the
+// signatures of package context.
 type importer struct{ original, user *types.Package }
 
+var errNotImported = errors.New("the model of a package cannot import this one")
+
+// Import implements [types.Importer].
 func (im importer) Import(path string) (*types.Package, error) {
 	switch path {
 	case userTypes:
 		return im.user, nil
 	case im.original.Path():
 		return im.original, nil
-	case "time":
+	case pathTime:
 		pkg := types.NewPackage(path, path)
-		signature := func(name string) *types.Signature {
-			return im.original.Scope().Lookup(name).(*types.Func).Signature()
-		}
-		for name, t := range map[string]types.Type{
-			"Duration": signature("WithTimeout").Params().At(1).Type(),
-			"Time":     signature("WithDeadline").Params().At(1).Type(),
-		} {
-			obj := types.NewTypeName(token.NoPos, pkg, name, nil)
-			types.NewAlias(obj, t)
-			pkg.Scope().Insert(obj)
-		}
+		im.addTime(pkg, "Duration", "WithTimeout")
+		im.addTime(pkg, "Time", "WithDeadline")
 		pkg.MarkComplete()
+
 		return pkg, nil
+	default:
+		return nil, fmt.Errorf("%w: %s", errNotImported, path)
 	}
-	return nil, fmt.Errorf("package %s not found", path)
 }
 
-func isShim(fn *ssa.Function) bool {
-	if fn.Origin() != nil { // an instance of a generic function
-		fn = fn.Origin()
-	}
-	return fn.Pkg != nil && strings.HasPrefix(fn.Pkg.Pkg.Path(), shimPath)
+// addTime adds to pkg, as name, the type of the second parameter of a function.
+func (im importer) addTime(pkg *types.Package, name, function string) {
+	params := as[types.Func](im.original.Scope().Lookup(function)).Signature().Params()
+	obj := types.NewTypeName(token.NoPos, pkg, name, nil)
+	types.NewAlias(obj, params.At(1).Type())
+	pkg.Scope().Insert(obj)
 }
 
-// isAtomic reports whether fn runs in one step.
-func isAtomic(fn *ssa.Function) bool { return isShim(fn) && strings.HasPrefix(fn.Name(), "atomic") }
+func isShim(function *ssa.Function) bool {
+	if function.Origin() != nil { // an instance of a generic function
+		function = function.Origin()
+	}
 
-// shimText is what steps in a replacement do, as far as reports show them.
-var shimText = map[string]string{
-	"atomicErr":    "check a context's Err",
-	"atomicCause":  "check a context's Cause",
-	"atomicCancel": "cancel a context",
-	"atomicExpire": "timeout of a context",
-	"begin":        "call a sync.Once",
-	"end":          "finish a sync.Once",
-	"take":         "Get of a sync.Pool",
-	"give":         "Put of a sync.Pool",
-	"join":         "start to wait for a sync.Cond",
-	"wait":         "wait for a sync.Cond",
-	"signal":       "Signal of a sync.Cond",
-	"wakeAll":      "Broadcast of a sync.Cond",
-	"atomicFire":   "a timer fires",
-	"atomicSet":    "set a timer",
-	"atomicWake":   "wake up",
+	return function.Pkg != nil && strings.HasPrefix(function.Pkg.Pkg.Path(), shimPath)
+}
 
-	"atomicLoad":             "Load of a sync.Map",
-	"atomicStore":            "Store of a sync.Map",
-	"atomicLoadOrStore":      "LoadOrStore of a sync.Map",
-	"atomicLoadAndDelete":    "LoadAndDelete of a sync.Map",
-	"atomicDelete":           "Delete of a sync.Map",
-	"atomicSwap":             "Swap of a sync.Map",
-	"atomicCompareAndSwap":   "CompareAndSwap of a sync.Map",
-	"atomicCompareAndDelete": "CompareAndDelete of a sync.Map",
-	"atomicClear":            "Clear of a sync.Map",
+// isAtomic reports whether function runs in one step.
+func isAtomic(function *ssa.Function) bool {
+	return isShim(function) && strings.HasPrefix(function.Name(), "atomic")
+}
 
-	"atomicReadClock":         "read the clock",
-	"atomicReadClockForStart": "read the clock",
+// shimText returns what a step in a replacement does, by the name of the function
+// that it calls. It is empty for those that reports do not show.
+func shimText(function string) string {
+	for _, step := range [...]struct{ function, text string }{
+		{"atomicErr", "check a context's Err"},
+		{"atomicCause", "check a context's Cause"},
+		{"atomicCancel", "cancel a context"},
+		{"atomicExpire", "timeout of a context"},
+		{"begin", "call a sync.Once"},
+		{"end", "finish a sync.Once"},
+		{"take", "Get of a sync.Pool"},
+		{"give", "Put of a sync.Pool"},
+		{"join", "start to wait for a sync.Cond"},
+		{"wait", "wait for a sync.Cond"},
+		{"signal", "Signal of a sync.Cond"},
+		{"wakeAll", "Broadcast of a sync.Cond"},
+		{"atomicFire", "a timer fires"},
+		{"atomicSet", "set a timer"},
+		{"atomicWake", "wake up"},
+		{"atomicLoad", "Load of a sync.Map"},
+		{"atomicStore", "Store of a sync.Map"},
+		{"atomicLoadOrStore", "LoadOrStore of a sync.Map"},
+		{"atomicLoadAndDelete", "LoadAndDelete of a sync.Map"},
+		{"atomicDelete", "Delete of a sync.Map"},
+		{"atomicSwap", "Swap of a sync.Map"},
+		{"atomicCompareAndSwap", "CompareAndSwap of a sync.Map"},
+		{"atomicCompareAndDelete", "CompareAndDelete of a sync.Map"},
+		{"atomicClear", "Clear of a sync.Map"},
+		{"atomicReadClock", "read the clock"},
+		{"atomicReadClockForStart", "read the clock"},
+	} {
+		if step.function == function {
+			return step.text
+		}
+	}
+
+	return ""
 }
 
 // function returns the function to translate for fn.
-func (p *Package) function(fn *ssa.Function) *ssa.Function {
-	if fn.Pkg == nil || fn.Parent() != nil || !ast.IsExported(fn.Name()) {
-		return fn
+func (p *Package) function(function *ssa.Function) *ssa.Function {
+	if function.Pkg == nil || function.Parent() != nil || !ast.IsExported(function.Name()) {
+		return function
 	}
-	if shim := p.shims[fn.Pkg.Pkg.Path()]; shim != nil {
-		name := fn.Name()
-		if recv := fn.Signature.Recv(); recv != nil { // the method M of type T is function T_M
-			t := recv.Type()
-			if ptr, ok := t.(*types.Pointer); ok {
-				t = ptr.Elem()
+
+	if shim := p.shims[function.Pkg.Pkg.Path()]; shim != nil {
+		name := function.Name()
+		if recv := function.Signature.Recv(); recv != nil { // the method M of type T is function T_M
+			typ := recv.Type()
+			if ptr, ok := typ.(*types.Pointer); ok {
+				typ = ptr.Elem()
 			}
-			name = types.TypeString(t, func(*types.Package) string { return "" }) + "_" + name
+
+			name = types.TypeString(typ, func(*types.Package) string { return "" }) + "_" + name
 		}
+
 		if f := shim.Func(name); f != nil {
 			return f
 		}
 	}
-	return fn
+
+	return function
 }
 
 // variable returns the variable to translate for g.
-func (p *Package) variable(g *ssa.Global) *ssa.Global {
-	if shim := p.shims[g.Pkg.Pkg.Path()]; shim != nil {
-		if v := shim.Var(g.Name()); v != nil {
+func (p *Package) variable(global *ssa.Global) *ssa.Global {
+	if shim := p.shims[global.Pkg.Pkg.Path()]; shim != nil {
+		if v := shim.Var(global.Name()); v != nil {
 			return v
 		}
 	}
-	return g
+
+	return global
+}
+
+// shimmed returns the paths of the packages that are replaced.
+func shimmed() []string {
+	return []string{pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug", "bytes"}
 }

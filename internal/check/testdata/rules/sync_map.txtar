@@ -1,0 +1,80 @@
+-- header --
+package p
+
+import "sync"
+
+var m sync.Map
+var x int
+var wg sync.WaitGroup
+-- load and then store --
+//want panic: made twice
+func get() { if _, ok := m.Load("k"); !ok { m.Store("k", 1); mu.Lock(); x++; made := x; mu.Unlock(); if made == 2 { panic("made twice") } } }
+var mu sync.Mutex
+//tla:model
+func model() { go get(); get() }
+-- LoadOrStore --
+//want ok
+func get() { if _, ok := m.LoadOrStore("k", 1); !ok { x++; if x == 2 { panic("made twice") } } }
+//tla:model
+func model() { go get(); get() }
+-- publishes --
+//want ok
+//tla:model
+func model() { go func() { x = 1; m.Store(1, 1) }(); if _, ok := m.Load(1); ok && x != 1 { panic("old") } }
+-- does not publish --
+//want data race: write x
+//tla:model
+func model() { go func() { m.Store(1, 1); x = 1 }(); if _, ok := m.Load(1); ok { x = 2 } }
+-- values are not guarded --
+//want data race
+//tla:model
+func model() { m.Store(1, &x); for range 2 { wg.Go(func() { v, _ := m.Load(1); *v.(*int) = 1 }) }; wg.Wait() }
+-- assigned while in use --
+//want data race: write m
+//tla:model
+func model() { go m.Store(1, 1); m = sync.Map{} }
+-- assigned during a range --
+//want data race: write m
+//tla:model
+func model() { m.Store(1, 1); go func() { m = sync.Map{} }(); m.Range(func(k, v any) bool { return true }) }
+-- range during a store --
+//want invariant: Range of a sync.Map: 2
+//tla:model
+func model() { m.Store(1, 1); go m.Store(2, 1); n := 0; m.Range(func(k, v any) bool { n++; return true }); if n == 2 { x = 1 } }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- range is no snapshot --
+//want invariant: Range of a sync.Map
+//tla:model
+func model() { go func() { m.Store(1, 1); m.Store(2, 1) }(); two, one := false, false; m.Range(func(k, v any) bool { if k == 1 { one = true } else { two = true }; return true }); if two && !one { x = 1 } }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- range finds what stays --
+//want ok
+//tla:model
+func model() { m.Store(1, 1); m.Store(2, 1); go m.Delete(2); found := false; m.Range(func(k, v any) bool { found = found || k == 1; return true }); if !found { x = 1 } }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- range goes on after Clear --
+//want invariant: Range of a sync.Map: 2
+//tla:model
+func model() { m.Store(1, 1); m.Store(2, 1); n := 0; m.Range(func(k, v any) bool { n++; m.Clear(); m.Store(k, 2); if v == 2 { panic("new") }; return true }); if n == 2 { x = 1 } }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- range goes on after Clear by another --
+//want invariant: Clear of a sync.Map
+//tla:model
+func model() { m.Store(1, 1); m.Store(2, 1); go m.Clear(); one, two := false, false; m.Range(func(k, v any) bool { if k == 1 { _, one = m.Load(1); one = !one } else { two = one }; return true }); if two { x = 1 } }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- compare and swap once --
+//want ok
+//tla:model
+func model() { m.Store(1, 0); for i := range 2 { wg.Go(func() { if m.CompareAndSwap(1, 0, i+1) { x++ } }) }; wg.Wait(); if x != 1 { panic("not once") } }
+-- in an invariant --
+//want invariant: Store of a sync.Map
+//last m = map["a":1 "b":2]
+//tla:model
+func model() { m.Store("a", 1); m.Store("b", 2) }
+//tla:invariant
+func small() bool { m.Range(func(k, v any) bool { return v.(int) < 2 }); v, ok := m.Load("b"); return !ok || v == 3 }

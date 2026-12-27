@@ -1,0 +1,42 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+-- every element --
+//want invariant
+var balances = []int{50, 0}
+func take(n int) {
+	mu.Lock(); ok := balances[0] >= n; mu.Unlock()
+	if ok { mu.Lock(); balances[0] -= n; balances[1] += n; mu.Unlock() }
+}
+//tla:model
+func model() { go take(30); take(30) }
+//tla:invariant
+func noneNegative() bool { for _, n := range balances { if n < 0 { return false } }; return true }
+-- every element, fixed --
+//want ok
+var balances = []int{50, 0}
+func take(n int) {
+	mu.Lock(); defer mu.Unlock()
+	if balances[0] >= n { balances[0] -= n; balances[1] += n }
+}
+//tla:model
+func model() { go take(30); take(30) }
+//tla:invariant
+func noneNegative() bool { for _, n := range balances { if n < 0 { return false } }; return true }
+-- index out of range --
+//want ErrPanic
+var b = []int{1, 2}
+//tla:model
+func model() { mu.Lock(); mu.Unlock() }
+//tla:invariant
+func inv() bool { for i := range 3 { if b[i] == 0 { return false } }; return true }
+-- endless --
+//want ErrEndless
+var x int
+//tla:model
+func model() { mu.Lock(); mu.Unlock() }
+//tla:invariant
+func inv() bool { for x == 0 { }; return true }

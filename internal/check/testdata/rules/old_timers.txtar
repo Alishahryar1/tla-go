@@ -1,0 +1,91 @@
+Until Go 1.23, a timer that was stopped or reset could still have a value in its
+channel. Modules that ask for an older version keep that.
+-- header --
+package p
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+-- stale value after a reset 1.22 --
+//want invariant
+//tla:model
+func model() { t := time.NewTimer(1); t.Reset(time.Hour); t.Stop(); select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stale value after a reset 1.22: go.mod --
+module p
+
+go 1.22
+-- stale value after a reset 1.23 --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1); t.Reset(time.Hour); t.Stop(); select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stale value after a reset 1.23: go.mod --
+module p
+
+go 1.23
+-- stop after it fired 1.22 --
+//want invariant
+//tla:model
+func model() { t := time.NewTimer(1); if !t.Stop() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stop after it fired 1.22: go.mod --
+module p
+
+go 1.22
+-- stop after it fired 1.23 --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1); if !t.Stop() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stop after it fired 1.23: go.mod --
+module p
+
+go 1.23
+-- draining 1.22 --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1); if !t.Stop() { <-t.C }; select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- draining 1.22: go.mod --
+module p
+
+go 1.22
+-- draining 1.23 --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1); if !t.Stop() { <-t.C }; select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- draining 1.23: go.mod --
+module p
+
+go 1.23
+-- stopped ticker 1.22 --
+//want invariant
+//tla:model
+func model() { t := time.NewTicker(1); t.Stop(); select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stopped ticker 1.22: go.mod --
+module p
+
+go 1.22
+-- stopped ticker 1.23 --
+//want ok
+//tla:model
+func model() { t := time.NewTicker(1); t.Stop(); select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stopped ticker 1.23: go.mod --
+module p
+
+go 1.23

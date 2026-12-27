@@ -29,7 +29,8 @@ import (
 //	marks    the deadlines from now on
 //	lengths  durations that the program worked out
 //	kinds    which cells of memory have times in them, see ageOperators
-const clockOperators = `NewClock == [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}, kinds |-> KnownKinds]
+const clockOperators = `NewClock ==
+  [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}, kinds |-> KnownKinds]
 \* The longest durations stand for all that are longer. Calculating with them fails.
 Farthest(forward) == IF forward THEN <<2147483647, 1000000000>> ELSE <<-2147483647 - 1, 0>>
 SetClock(m, to, seen) ==
@@ -59,7 +60,7 @@ Mark(m, d) ==
 // zeroTime is the zero value of a time.Time.
 const zeroTime = "<<FALSE, <<0, 0>>>>"
 
-func isMoment(t types.Type) bool { return isTime(t, "Time") }
+func isMoment(typ types.Type) bool { return isTime(typ, "Time") }
 
 // clockUse is how a model uses the clock.
 type clockUse struct {
@@ -81,52 +82,61 @@ func (u *clockUse) size() int {
 	if !u.used {
 		return 0
 	}
-	n := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
+
+	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
 	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines} {
 		if is {
-			n++
+			num++
 		}
 	}
-	return n
+
+	return num
 }
 
-// mention notes that the code has the duration d in it, or -d.
-func (u *clockUse) mention(d *ssa.Const) {
-	marker := isMarker(d)
-	if constant.Sign(d.Value) < 0 {
-		d = ssa.NewConst(constant.UnaryOp(token.SUB, d.Value, 0), d.Type())
+// mention notes that the code has the given duration in it, or its opposite.
+func (u *clockUse) mention(duration *ssa.Const) {
+	marker := isMarker(duration)
+	if constant.Sign(duration.Value) < 0 {
+		duration = ssa.NewConst(constant.UnaryOp(token.SUB, duration.Value, 0), duration.Type())
 	}
-	text, ok := durationLiteral(d)
-	if u.used && ok && constant.Sign(d.Value) > 0 && !slices.Contains(u.lengths, text) {
+
+	text, ok := durationLiteral(duration)
+	if u.used && ok && constant.Sign(duration.Value) > 0 && !slices.Contains(u.lengths, text) {
 		u.lengths = append(u.lengths, text)
 		if !marker {
-			u.measure(d)
+			u.measure(duration)
 		}
 	}
 }
 
-// isMarker reports whether d is a negative duration of a few nanoseconds. It is
-// likely one like -1 for no limit, which a program only compares with others.
-func isMarker(d *ssa.Const) bool {
-	return isBetween(d, -999, -1)
-}
+// fewNanoseconds is the longest time that is more likely a mark than a duration.
+const fewNanoseconds = 999
 
-// measure notes that the program compares times that are d apart.
-func (u *clockUse) measure(d *ssa.Const) {
-	n, _ := constant.Int64Val(constant.ToInt(d.Value))
-	if n = max(n, -n); !slices.Contains(u.nanos, n) {
-		u.nanos = append(u.nanos, n)
+// isMarker reports whether duration is a negative one of a few nanoseconds. It is
+// likely one like -1 for no limit, which a program only compares with others.
+func isMarker(duration *ssa.Const) bool { return isBetween(duration, -fewNanoseconds, -1) }
+
+// measure notes that the program compares times that are this far apart.
+func (u *clockUse) measure(duration *ssa.Const) {
+	nanos, _ := constant.Int64Val(constant.ToInt(duration.Value))
+	if nanos = max(nanos, -nanos); !slices.Contains(u.nanos, nanos) {
+		u.nanos = append(u.nanos, nanos)
 	}
 }
 
-// mentionInt notes that the code has the integer n in it. If the program has
-// times as integers, it can be a duration. As a few nanoseconds are more likely
-// something else, they do not count.
-func (u *clockUse) mentionInt(n *ssa.Const) {
+// mentionInt notes that the code has an integer in it. If the program has times as
+// integers, it can be a duration. As a few nanoseconds are more likely something
+// else, they do not count.
+func (u *clockUse) mentionInt(num *ssa.Const) {
 	for _, unit := range u.units {
-		d := constant.BinaryOp(constant.ToInt(n.Value), token.MUL, constant.MakeInt64(unit))
-		if _, exact := constant.Int64Val(d); exact && !isBetween(ssa.NewConst(d, n.Type()), -999, 999) {
-			u.mention(ssa.NewConst(d, n.Type()))
+		nanos := constant.BinaryOp(constant.ToInt(num.Value), token.MUL, constant.MakeInt64(unit))
+		if _, exact := constant.Int64Val(nanos); !exact {
+			continue
+		}
+
+		duration := ssa.NewConst(nanos, num.Type())
+		if !isBetween(duration, -fewNanoseconds, fewNanoseconds) {
+			u.mention(duration)
 		}
 	}
 }
@@ -134,79 +144,124 @@ func (u *clockUse) mentionInt(n *ssa.Const) {
 // definitions defines what clockOperators need. The clock is at addr.
 func (u *clockUse) definitions(addr int) string {
 	lengths := slices.Sorted(slices.Values(u.lengths))
-	return fmt.Sprintf("\\* The clock, if the model has one, and the durations in the code.\nClock == %d\nLengths == {%s}\n",
-		addr, strings.Join(lengths, ", "))
+
+	return fmt.Sprintf("\\* The clock, if the model has one, and the durations in the code.\n"+
+		"Clock == %d\nLengths == {%s}\n", addr, strings.Join(lengths, ", "))
 }
 
 // clockCall translates a call of one of the functions that the replacements of
 // packages leave to the translator, if it is about the clock.
-func (c *compiler) clockCall(r *run, in *ssa.Call, name string) (string, bool) {
-	arg := func(i int) string { return c.operand(r, in.Call.Args[i], c.pos(in)) }
-	set := func(expr string) string { return c.bind(r, r.top(), in, expr) }
-	clock := &c.uses.clock
+func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, bool) {
+	arg := func(i int) string { return c.operand(cur, call.Call.Args[i], c.pos(call)) }
+
 	switch name {
 	case "timed":
-		r.top().env[in] = strings.ToUpper(fmt.Sprint(clock.used))
+		cur.top().env[call] = boolean(c.uses.clock.used)
+
 		return "", true
 	case "hasDeadlines":
-		r.top().env[in] = strings.ToUpper(fmt.Sprint(clock.deadlines))
+		cur.top().env[call] = boolean(c.uses.clock.deadlines)
+
 		return "", true
-	case "needDeadlines":
-		clock.used, clock.deadlines = true, true
+	case "needDeadlines", "counts":
+		c.uses.clock.use(call, name)
+
 		return "", true
 	case "readClock":
-		c.onlyInSteps(r, c.pos(in))
-		clock.used = true
-		return r.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", r.mem, arg(0))) + set("pick"), true
-	case "counts":
-		n, _ := constant.Int64Val(in.Call.Args[0].(*ssa.Const).Value)
-		if !slices.Contains(clock.units, n) {
-			clock.units = append(clock.units, n)
-		}
-		return "", true
-	case "isRunning":
-		clock.used = true
-		return set(arg(0) + "[1]"), true
-	case "offset":
-		return set(arg(0) + "[2]"), true
-	case "timeAt":
-		return set(tuple([]string{arg(0), arg(1)})), true
-	case "farthest":
-		return set("Farthest(" + arg(0) + ")"), true
+		c.onlyInSteps(cur, c.pos(call))
+
+		c.uses.clock.used = true
+
+		return cur.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", cur.mem, arg(0))) + c.bind(cur, call, "pick"), true
 	case "mark":
-		if r.mode != stepping {
+		if cur.mode != stepping {
 			return "", true
 		}
-		return r.setMem(fmt.Sprintf("Mark(%s, %s)", r.mem, arg(0))), true
-	case "deadline":
-		return set(fmt.Sprintf("Deadline(%s, %s)", r.mem, arg(0))), true
+
+		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, arg(0))), true
 	case "elapse":
-		return r.setMem(fmt.Sprintf("Elapse(%s, %s)", r.mem, arg(0))), true
-	case "nextTick":
-		return set(fmt.Sprintf("NextTick(%s, %s, %s)", r.mem, arg(0), arg(1))), true
+		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, arg(0))), true
 	}
+
+	if name == "isRunning" {
+		c.uses.clock.used = true
+	}
+
+	if val, ok := clockValue(name, cur.mem, arg); ok {
+		return c.bind(cur, call, val), true
+	}
+
 	return "", false
 }
 
-// learn notes d, a duration that is multiplied, divided or shifted: the program can
-// compare the time that something took with it. That is not so if a product only
-// scales a duration, or if a quotient counts how often one is in another.
-func (c *compiler) learn(r *run, in *ssa.BinOp, d string) string {
-	if !c.uses.clock.used || r.mode != stepping || !slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, in.Op) || !isDuration(in.Type()) {
+// use notes what a call that does nothing else says about the program.
+func (u *clockUse) use(call *ssa.Call, name string) {
+	if name == "needDeadlines" {
+		u.used, u.deadlines = true, true
+
+		return
+	}
+
+	unit, _ := constant.Int64Val(as[ssa.Const](call.Call.Args[0]).Value)
+	if !slices.Contains(u.units, unit) {
+		u.units = append(u.units, unit)
+	}
+}
+
+// clockValue returns the result of the function called name, given its arguments, if
+// it has no other effect.
+func clockValue(name, mem string, arg func(int) string) (string, bool) {
+	switch name {
+	case "isRunning":
+		return arg(0) + "[1]", true
+	case "offset":
+		return arg(0) + "[2]", true
+	case "timeAt":
+		return tuple([]string{arg(0), arg(1)}), true
+	case "farthest":
+		return "Farthest(" + arg(0) + ")", true
+	case "deadline":
+		return fmt.Sprintf("Deadline(%s, %s)", mem, arg(0)), true
+	case "nextTick":
+		return fmt.Sprintf("NextTick(%s, %s, %s)", mem, arg(0), arg(1)), true
+	default:
+		return "", false
+	}
+}
+
+// learn notes a duration, the result of inst, that is multiplied, divided or shifted:
+// the program can compare the time that something took with it.
+func (c *compiler) learn(cur *run, inst *ssa.BinOp, duration string) string {
+	if !c.uses.clock.used || cur.mode != stepping || !isDuration(inst.Type()) ||
+		!slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, inst.Op) || onlyConverts(inst) {
 		return ""
 	}
-	for _, v := range []ssa.Value{in.X, in.Y} {
-		k, ok := v.(*ssa.Const)
+
+	return cur.setMem(fmt.Sprintf(
+		"IF Longer(%s, <<0, 0>>) THEN [%s EXCEPT ![Clock].lengths = @ \\cup {%s}] ELSE %s",
+		duration, cur.mem, duration, cur.mem))
+}
+
+// onlyConverts reports whether inst is a product that only scales a duration, or a
+// quotient that counts how often one is in another.
+func onlyConverts(inst *ssa.BinOp) bool {
+	for _, val := range []ssa.Value{inst.X, inst.Y} {
+		known, ok := val.(*ssa.Const)
 		if !ok {
 			continue
 		}
-		short := constant.Compare(k.Value, token.LSS, constant.MakeInt64(int64(time.Microsecond)))
-		if in.Op == token.MUL && short || in.Op == token.SHL && v == in.Y || in.Op == token.QUO && !short && v == in.Y {
-			return ""
+
+		short := constant.Compare(known.Value, token.LSS, constant.MakeInt64(int64(time.Microsecond)))
+		if inst.Op == token.MUL && short || val == inst.Y && (inst.Op == token.SHL || inst.Op == token.QUO && !short) {
+			return true
 		}
 	}
-	return r.setMem(fmt.Sprintf("IF Longer(%s, <<0, 0>>) THEN [%s EXCEPT ![Clock].lengths = @ \\cup {%s}] ELSE %s", d, r.mem, d, r.mem))
+
+	return false
 }
+
+// readsClock is the name of the function that does.
+const readsClock = "Now"
 
 // readingFor returns the function to run for a call that reads the clock, if
 // there is one that leads to fewer states.
@@ -217,91 +272,97 @@ func (c *compiler) learn(r *run, in *ssa.BinOp, d string) string {
 //
 // The other is for when the program only measures from the result. Then it is
 // enough that later moments are as far from it as the program can tell.
-func (c *compiler) readingFor(in *ssa.Call) *ssa.Function {
-	fn, _ := c.pkg.callee(&in.Call)
-	switch {
-	case fn == nil || !isShim(fn) || !slices.Contains([]string{"Now", "Since", "Until"}, fn.Name()):
+func (c *compiler) readingFor(call *ssa.Call) *ssa.Function {
+	function, _ := c.pkg.callee(&call.Call)
+	if function == nil || !isShim(function) {
 		return nil
-	case soon(in, in):
-		return fn.Pkg.Func("brief" + fn.Name())
-	case fn.Name() == "Now" && onlyStart(in):
-		return fn.Pkg.Func("startNow")
 	}
-	return nil
+
+	switch name := function.Name(); {
+	case name != readsClock && name != "Since" && name != "Until":
+		return nil
+	case soon(call, call):
+		return function.Pkg.Func("brief" + name)
+	case name == readsClock && onlyStart(call):
+		return function.Pkg.Func("startNow")
+	default:
+		return nil
+	}
 }
 
-// onlyStart reports whether the time v is only used to measure from it.
-func onlyStart(v ssa.Value) bool {
-	for _, use := range *v.Referrers() {
-		if _, ok := use.(*ssa.DebugRef); ok {
-			continue
+// onlyStart reports whether the time val is only used to measure from it.
+func onlyStart(val ssa.Value) bool {
+	return !slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
+		if isDebug(use) {
+			return false
 		}
+
 		call, ok := use.(*ssa.Call)
 		if !ok || call.Call.StaticCallee() == nil {
-			return false
-		}
-		args := call.Call.Args
-		switch {
-		case call.Call.StaticCallee().String() == "time.Since":
-		case timeMethod(call) == "Sub" && args[1] == v && args[0] != v:
-		case timeMethod(call) == "Add":
-			if k, ok := args[1].(*ssa.Const); !ok || constant.Sign(k.Value) < 0 {
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// soon reports whether v is only used in the block of from, by comparing it and
-// before anything happens that could make another time to compare it with.
-func soon(v ssa.Value, from *ssa.Call) bool {
-	for _, use := range *v.Referrers() {
-		if _, ok := use.(*ssa.DebugRef); ok {
-			continue
-		}
-		if use.Block() != from.Block() || !quiet(from, use) {
-			return false
-		}
-		switch use := use.(type) {
-		case *ssa.BinOp:
-			if isDuration(use.Type()) && !soon(use, from) {
-				return false
-			}
-		case *ssa.Call:
-			switch timeMethod(use) {
-			case "After", "Before", "Compare", "Equal", "IsZero":
-			case "Add", "Sub":
-				if !soon(use, from) {
-					return false
-				}
-			default:
-				return false
-			}
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-// quiet reports whether nothing between from and to, in the same block, can
-// read the clock or get a time that another goroutine read from it.
-func quiet(from *ssa.Call, to ssa.Instruction) bool {
-	instrs := from.Block().Instrs
-	for _, in := range instrs[slices.Index(instrs, ssa.Instruction(from))+1:] {
-		if in == to {
 			return true
 		}
-		switch in := in.(type) {
+
+		args := call.Call.Args
+
+		switch method := timeMethod(call); {
+		case call.Call.StaticCallee().String() == "time.Since":
+			return false
+		case method == methodSub:
+			return args[1] != val || args[0] == val
+		case method == methodAdd:
+			known, ok := args[1].(*ssa.Const)
+
+			return !ok || constant.Sign(known.Value) < 0
+		default:
+			return true
+		}
+	})
+}
+
+// soon reports whether val is only used in the block of from, by comparing it and
+// before anything happens that could make another time to compare it with.
+func soon(val ssa.Value, from *ssa.Call) bool {
+	return !slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
+		if isDebug(use) {
+			return false
+		}
+
+		if use.Block() != from.Block() || !quiet(from, use) {
+			return true
+		}
+
+		switch use := use.(type) {
+		case *ssa.BinOp:
+			return isDuration(use.Type()) && !soon(use, from)
+		case *ssa.Call:
+			method := timeMethod(use)
+			if method == methodAdd || method == methodSub {
+				return !soon(use, from)
+			}
+
+			return !comparesTimes(method)
+		default:
+			return true
+		}
+	})
+}
+
+// quiet reports whether nothing between from and target, in the same block, can
+// read the clock or get a time that another goroutine read from it.
+func quiet(from *ssa.Call, target ssa.Instruction) bool {
+	instrs := from.Block().Instrs
+	for _, instr := range instrs[slices.Index(instrs, ssa.Instruction(from))+1:] {
+		if instr == target {
+			return true
+		}
+
+		switch instr := instr.(type) {
 		case *ssa.UnOp:
-			if in.Op == token.ARROW || hasTime(in.Type()) {
+			if instr.Op == token.ARROW || hasTime(instr.Type()) {
 				return false
 			}
 		case *ssa.Call:
-			if timeMethod(in) == "" {
+			if timeMethod(instr) == "" {
 				return false
 			}
 		case *ssa.DebugRef, *ssa.BinOp, *ssa.FieldAddr, *ssa.Field, *ssa.IndexAddr, *ssa.Convert, *ssa.ChangeType:
@@ -309,32 +370,27 @@ func quiet(from *ssa.Call, to ssa.Instruction) bool {
 			return false
 		}
 	}
+
 	return false // it comes before, in a loop
 }
 
-// timeMethod returns the name of the method of time.Time that in calls, if it
-// calls one.
-func timeMethod(in *ssa.Call) string {
-	if fn := in.Call.StaticCallee(); fn != nil && fn.Signature.Recv() != nil && isMoment(fn.Signature.Recv().Type()) {
-		return fn.Name()
-	}
-	return ""
+// Methods of time.Time that make other values from times.
+const (
+	methodAdd = "Add"
+	methodSub = "Sub"
+)
+
+// comparesTimes reports whether the method of time.Time only compares times.
+func comparesTimes(method string) bool {
+	return slices.Contains([]string{"After", "Before", "Compare", "Equal", "IsZero"}, method)
 }
 
-// formatTime shows a value of type time.Time.
-func formatTime(cell any) string {
-	v := cell.([]any)
-	d, from := formatDuration(v[1]), "start"
-	if v[0] != true {
-		from = "never"
+// timeMethod returns the name of the method of time.Time that call is of, if any.
+func timeMethod(call *ssa.Call) string {
+	function := call.Call.StaticCallee()
+	if function == nil || function.Signature.Recv() == nil || !isMoment(function.Signature.Recv().Type()) {
+		return ""
 	}
-	if d == "0s" {
-		return from
-	}
-	return from + "+" + d
-}
 
-func formatDuration(cell any) string {
-	d := cell.([]any)
-	return time.Duration(d[0].(float64)*second + d[1].(float64)).String()
+	return function.Name()
 }

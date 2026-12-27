@@ -1,0 +1,105 @@
+-- header --
+package p
+
+import ("context"; "errors"; "sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _, _ = context.Background, errors.New
+var _ = time.Second
+-- either cause --
+//want invariant: cancel a context
+var a, b = errors.New("a"), errors.New("b")
+//tla:model
+func model() { ctx, cancel := context.WithCancelCause(context.Background()); go cancel(a); cancel(b); if context.Cause(ctx) == a { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a cause comes with the end --
+//want ok
+var a = errors.New("a")
+//tla:model
+func model() { ctx, cancel := context.WithCancelCause(context.Background()); go cancel(a); <-ctx.Done(); if context.Cause(ctx) != a { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- runs or is stopped --
+//want ok
+//tla:model
+func model() {
+	ctx, cancel := context.WithCancel(context.Background())
+	ran := make(chan bool, 1)
+	stop := context.AfterFunc(ctx, func() { ran <- true })
+	go cancel()
+	if !stop() { <-ran } else if len(ran) > 0 { x = 1 }
+}
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stop can be too late --
+//want invariant
+//tla:model
+func model() { ctx, cancel := context.WithCancel(context.Background()); stop := context.AfterFunc(ctx, func() {}); go cancel(); if !stop() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- runs on its own --
+//want data race: write x
+//tla:model
+func model() { ctx, cancel := context.WithCancel(context.Background()); context.AfterFunc(ctx, func() { x = 2 }); cancel(); x = 3 }
+-- not before the deadline --
+//want ok
+//tla:model
+func model() { ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); <-ctx.Done(); if time.Now().Before(d) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- some of the time has passed --
+//want invariant: read the clock
+//tla:model
+func model() { ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); if time.Until(d) < time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the deadline counts from the call --
+//want invariant: read the clock
+//tla:model
+func model() { a := time.Now(); ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); if d.Sub(a) > time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the deadline is not too early --
+//want ok
+//tla:model
+func model() { a := time.Now(); ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); if d.Sub(a) < time.Second { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the parent ends first --
+//want ok
+//tla:model
+func model() { ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); _ = d; child, stop2 := context.WithTimeout(ctx, time.Minute); defer stop2(); <-child.Done(); if ctx.Err() == nil { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the child ends first --
+//want invariant: timeout of a context
+//tla:model
+func model() { ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); _ = d; child, stop2 := context.WithTimeout(ctx, time.Millisecond); defer stop2(); <-child.Done(); if ctx.Err() == nil { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a deadline in the future --
+//want ok
+//tla:model
+func model() { at := time.Now().Add(time.Second); ctx, stop := context.WithDeadline(context.Background(), at); defer stop(); if ctx.Err() != nil && time.Now().Before(at) { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a deadline that has passed already --
+//want invariant
+//tla:model
+func model() { at := time.Now().Add(time.Second); ctx, stop := context.WithDeadline(context.Background(), at); defer stop(); if ctx.Err() != nil { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the timer can be late --
+//want invariant
+//tla:model
+func model() { ctx, stop := context.WithTimeout(context.Background(), time.Second); defer stop(); d, _ := ctx.Deadline(); b := time.Now(); e := time.Now(); if d.Sub(b) < time.Second && b.Before(d) && !e.Before(d) && e.Sub(b) < time.Second && ctx.Err() == nil { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- free of its parent --
+//want deadlock: receive from
+//tla:model
+func model() { ctx, cancel := context.WithCancel(context.Background()); cancel(); <-context.WithoutCancel(ctx).Done() }

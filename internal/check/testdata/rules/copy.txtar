@@ -1,0 +1,25 @@
+-- header --
+package p
+
+import "sync"
+
+type s struct { mu sync.Mutex; wg sync.WaitGroup }
+var a = &s{}
+var b s
+func get() *s { return a }
+-- new --
+//want ok
+//tla:model
+func model() { b = *get(); b.mu.Lock() }
+-- locked --
+//want deadlock: b.mu
+//tla:model
+func model() { a.mu.Lock(); b = *get(); b.mu.Lock() }
+-- while it is locked --
+//want data race
+//tla:model
+func model() { go func() { a.mu.Lock() }(); b = *get() }
+-- while it counts --
+//want data race
+//tla:model
+func model() { go func() { a.wg.Add(1) }(); b = *get() }

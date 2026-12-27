@@ -1,0 +1,63 @@
+The time since the zero time is the longest duration there is. It can be compared, but
+not calculated with.
+-- header --
+package p
+-- in an invariant --
+//want error: an invariant that does more than read variables
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func recent() bool { return time.Since(time.Time{}) > 0 }
+-- the date --
+//want error: Time).Year
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() { x = time.Now().Year() }
+-- a type made from it --
+//want error: converting
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() { type stamp time.Time; s := stamp(time.Now()); _ = s; x = 1 }
+-- clock out of range --
+//want ErrRange
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() { if time.Since(time.Time{}) - time.Hour > 0 { x = 1 } }
+-- conversion --
+//want ErrRange
+import "time"
+var x int64 = 1 << 62
+var y time.Duration
+//tla:model
+func model() { y = time.Duration(x) }
+-- durations --
+//want ErrRange
+import "time"
+var x = 2000000000 * time.Second
+//tla:model
+func model() { x += x }

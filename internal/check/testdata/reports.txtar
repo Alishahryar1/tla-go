@@ -1,0 +1,104 @@
+-- panic --
+package p
+
+var x int
+
+func safe() { defer func() { recover() }(); panic("fine") }
+
+//tla:model
+func model() {
+	safe()
+	defer func() { x = 7 }()
+	panic("boom")
+}
+-- receiver --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x, y int
+var c = make(chan int)
+var buf = make(chan int, 1)
+
+//tla:model
+func model() { go func() { c <- 7 }(); x = <-c }
+//tla:invariant
+func never() bool { return x != 7 }
+-- recovered panic --
+package p
+
+import "errors"
+
+var x int
+
+func inner() {
+	defer func() { x++ }()
+	panic(errors.New("broken"))
+}
+
+func outer() {
+	defer func() { x += len([]int{1}) }()
+	defer func() { recover() }()
+	inner()
+}
+
+//tla:model
+func model() { outer(); var m map[int]int; m[x] = 1 }
+-- rwmutex --
+package p
+
+import "sync"
+
+var rw sync.RWMutex
+
+//tla:model
+func model() { rw.Lock(); rw.Unlock(); rw.RLock(); rw.RLock(); rw.Lock() }
+-- timer --
+package p
+
+import "time"
+
+var limit = 90 * time.Second
+var timer *time.Timer
+var fired bool
+
+//tla:model
+func model() { timer = time.NewTimer(limit); <-timer.C; limit -= time.Hour; fired = true }
+
+//tla:invariant
+func quiet() bool { return !fired }
+-- with the clock --
+package p
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() {
+	_ = time.Now()
+	go func() { time.Sleep(time.Second); mu.Lock(); x++; mu.Unlock() }()
+	t := time.NewTicker(time.Minute)
+	<-t.C; <-t.C
+	t.Stop()
+}
+-- without the clock --
+package p
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+//tla:model
+func model() {
+	go func() { time.Sleep(time.Second); mu.Lock(); x++; mu.Unlock() }()
+	t := time.NewTicker(time.Minute)
+	<-t.C; <-t.C
+	t.Stop()
+}

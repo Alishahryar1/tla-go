@@ -1,0 +1,53 @@
+An error in another package says how the model gets there if that is code of the
+standard library, and otherwise where it is.
+-- header --
+package p
+
+import ("fmt"; "os"; "p/b"; "slices")
+
+var _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int]
+var xs = []int{2, 1}
+-- b/b.go --
+package b
+
+import ("os"; "slices")
+
+type T struct{ n int }
+func Low(n int) int { s := "a"; for range n { s += "b" }; return len(s) }
+func Env() string { return os.Getenv("A") }
+func Sorted(xs []int) []int { slices.Sort(xs); return xs }
+-- in the standard library --
+//want unsupported: calling slices.Sort
+//at p.go
+//tla:model
+func model() { slices.Sort(xs) }
+-- in a call of it from another package --
+//want unsupported: calling slices.Sort
+//at b.go
+//tla:model
+func model() { b.Sorted(xs) }
+-- in a callback from it --
+//want unsupported: converting
+//at p.go
+//tla:model
+func model() { slices.IndexFunc(xs, func(n int) bool { return "a" < "b"+string(rune(n)) }) }
+-- in another package --
+//want unsupported: the builtin len
+//at b.go
+//tla:model
+func model() { b.Low(4) }
+-- without a model --
+//want unsupported: calling os.Getenv, which has no model
+//at b.go
+//tla:model
+func model() { b.Env() }
+-- variable without a model --
+//want unsupported: os.Args
+//at p.go
+//tla:model
+func model() { _ = os.Args }
+-- text of a type of another package --
+//want unsupported: fmt.Sprintf with %v for a value of type T
+//at p.go
+//tla:model
+func model() { _ = fmt.Sprintf("%v", b.T{}) }

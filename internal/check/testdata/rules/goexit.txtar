@@ -1,0 +1,46 @@
+-- header --
+package p
+
+import ("runtime"; "sync"; "sync/atomic")
+
+var _ atomic.Bool
+var _ = runtime.Goexit
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x int
+-- the model itself --
+//want ok
+//tla:model
+func model() { go func() { x = 1 }(); runtime.Goexit() }
+-- skips the rest --
+//want deadlock: wg
+//tla:model
+func model() { wg.Add(1); go func() { if x == 0 { runtime.Goexit() }; wg.Done() }(); wg.Wait() }
+-- lock kept --
+//want deadlock: mu
+func f() { mu.Lock(); if x == 0 { runtime.Goexit() }; mu.Unlock() }
+//tla:model
+func model() { wg.Go(f); wg.Wait(); mu.Lock() }
+-- shown among the steps --
+//want deadlock: runtime.Goexit
+func f() { defer func() { x++ }(); mu.Lock(); if x == 0 { runtime.Goexit() }; mu.Unlock() }
+//tla:model
+func model() { wg.Go(f); wg.Wait(); mu.Lock() }
+-- panic in a deferred call --
+//want panic: late
+//tla:model
+func model() { defer func() { panic("late") }(); runtime.Goexit() }
+-- panic that is not stopped --
+//want panic: boom
+func f() { defer func() { if x > 0 { runtime.Goexit() } }(); panic("boom") }
+//tla:model
+func model() { f() }
+-- go panic --
+//want panic: alone
+//tla:model
+func model() { defer func() { recover() }(); go panic("alone"); mu.Lock() }
+-- spinning --
+//want panic: got here
+var ready atomic.Bool
+//tla:model
+func model() { go func() { ready.Store(true) }(); for !ready.Load() { runtime.Gosched() }; panic("got here") }

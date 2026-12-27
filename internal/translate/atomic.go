@@ -2,9 +2,9 @@ package translate
 
 import (
 	"fmt"
-	"go/constant"
 	"go/token"
 	"go/types"
+	"math/big"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -16,111 +16,175 @@ import (
 // a mutex: they cannot race with each other, but the functions, such as
 // AddInt32, can race with ordinary reads and writes of the same variable.
 
-var atomicOps = map[string]Op{"Load": AtomicLoad, "Store": AtomicStore, "Swap": AtomicSwap,
-	"CompareAndSwap": AtomicCompareAndSwap, "Add": AtomicAdd, "And": AtomicAnd, "Or": AtomicOr}
-
-// atomicOp returns the operation that fn is, if it is supported.
-func atomicOp(fn *types.Func) Op {
-	if fn.Pkg() == nil || fn.Pkg().Path() != "sync/atomic" {
+// atomicOp returns the operation that function is, if it is supported.
+func atomicOp(function *types.Func) Op {
+	if function.Pkg() == nil || function.Pkg().Path() != pathAtomic {
 		return None
 	}
-	name := fn.Name()
-	if recv := fn.Signature().Recv(); recv != nil {
-		if t := atomicElem(elem(recv.Type())); types.IsInterface(t) && name == "CompareAndSwap" {
+
+	name := function.Name()
+	if recv := function.Signature().Recv(); recv != nil {
+		if types.IsInterface(atomicElem(elem(recv.Type()))) && name == "CompareAndSwap" {
 			return None // it panics for types that cannot be compared
 		}
-		return atomicOps[name]
+
+		return atomicOpCalled(name)
 	}
-	for _, t := range []string{"Int32", "Int64", "Uint32", "Uint64", "Uintptr"} {
-		if op, ok := strings.CutSuffix(name, t); ok {
-			return atomicOps[op]
+
+	for _, typ := range []string{"Int32", "Int64", "Uint32", "Uint64", "Uintptr"} {
+		if op, ok := strings.CutSuffix(name, typ); ok {
+			return atomicOpCalled(op)
 		}
 	}
+
 	return None
 }
 
-// atomicElem returns the type of the value in t, a type of package sync/atomic,
-// or nil if t is another type. The value has the only cell of t.
-func atomicElem(t types.Type) types.Type {
-	n, ok := types.Unalias(t).(*types.Named)
-	if !ok || n.Obj().Pkg() == nil || n.Obj().Pkg().Path() != "sync/atomic" {
+func atomicOpCalled(name string) Op {
+	switch name {
+	case "Load":
+		return AtomicLoad
+	case "Store":
+		return AtomicStore
+	case "Swap":
+		return AtomicSwap
+	case "CompareAndSwap":
+		return AtomicCompareAndSwap
+	case "Add":
+		return AtomicAdd
+	case "And":
+		return AtomicAnd
+	case "Or":
+		return AtomicOr
+	default:
+		return None
+	}
+}
+
+// atomicElem returns the type of the value in typ, a type of package sync/atomic,
+// or nil if typ is another type. The value has the only cell of typ.
+func atomicElem(typ types.Type) types.Type {
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok || !isIn(named, pathAtomic) {
 		return nil
 	}
-	switch n.Obj().Name() {
+
+	switch name := named.Obj().Name(); name {
 	case "Bool":
 		return types.Typ[types.Bool]
-	case "Int32":
-		return types.Typ[types.Int32]
-	case "Int64":
-		return types.Typ[types.Int64]
-	case "Uint32":
-		return types.Typ[types.Uint32]
-	case "Uint64":
-		return types.Typ[types.Uint64]
-	case "Uintptr":
-		return types.Typ[types.Uintptr]
 	case "Pointer":
-		return types.NewPointer(n.TypeArgs().At(0))
+		return types.NewPointer(named.TypeArgs().At(0))
 	case "Value":
 		return types.NewInterfaceType(nil, nil)
+	default: // Int32 and the like, or a type that is not exported
+		basic, ok := types.Universe.Lookup(strings.ToLower(name)).(*types.TypeName)
+		if !ok {
+			return nil
+		}
+
+		return basic.Type()
 	}
-	return nil
 }
 
-// atomic translates the operation at s, given its arguments after the first. It
-// returns its result, if it has one, and the new value.
-func (c *compiler) atomic(s *step, call *ssa.CallCommon, args []string, crashIf func(cond, why string) string) (checks, result, val string) {
-	old := fmt.Sprintf("mem[%s]", s.addr)
-	t := elem(call.Args[0].Type())
-	if e := atomicElem(t); e != nil {
-		t = e
+// atomicUse is what an operation of package sync/atomic does.
+type atomicUse struct {
+	checks string // text that crashes if it panics
+	result string // empty if it has none
+	val    string // the new value, empty if it only reads
+}
+
+// atomic translates the operation of a step, given its arguments after the first.
+func (t *transition) atomic(call *ssa.CallCommon, args []string) atomicUse {
+	typ := elem(call.Args[0].Type())
+	if inner := atomicElem(typ); inner != nil {
+		typ = inner
 	} else {
-		s.accesses = []string{access(s.addr, "1", s.Op != AtomicLoad, true)}
+		t.accesses = []string{access(t.addr, "1", t.Op != AtomicLoad, true)}
 	}
-	if types.IsInterface(t) && (s.Op == AtomicStore || s.Op == AtomicSwap) {
-		what := map[Op]string{AtomicStore: "store", AtomicSwap: "swap"}[s.Op]
-		checks = crashIf(args[0]+"[1] = 0", "sync/atomic: "+what+" of nil value into Value") +
-			crashIf(fmt.Sprintf("%s[1] \\notin {0, %s[1]}", old, args[0]), "sync/atomic: "+what+" of inconsistently typed value into Value")
+
+	use := atomicUse{checks: "", result: t.cell(), val: t.newValue(typ, args)}
+
+	if t.Op == AtomicStore {
+		use.checks, use.result = t.checkStored(typ, args[0], "store"), ""
 	}
-	switch s.Op {
-	case AtomicLoad:
-		return checks, old, ""
-	case AtomicStore:
-		return checks, "", args[0]
-	case AtomicSwap:
-		return checks, old, args[0]
-	case AtomicCompareAndSwap:
-		return checks, fmt.Sprintf("(%s = %s)", old, args[0]), fmt.Sprintf("IF @ = %s THEN %s ELSE @", args[0], args[1])
-	case AtomicAnd, AtomicOr:
-		val, _ := c.bitOp(map[Op]token.Token{AtomicAnd: token.AND, AtomicOr: token.OR}[s.Op], t, "@", args[0])
-		return checks, old, val
+
+	if t.Op == AtomicSwap {
+		use.checks = t.checkStored(typ, args[0], "swap")
 	}
-	if c.wide(t) {
-		return checks, wrapWide(t, fmt.Sprintf("WideAdd(%s, %s)", old, args[0])), wrapWide(t, "WideAdd(@, "+args[0]+")")
+
+	if t.Op == AtomicCompareAndSwap {
+		use.result = fmt.Sprintf("(%s = %s)", t.cell(), args[0])
 	}
-	return checks, wrap(t, fmt.Sprintf("(%s + %s)", old, args[0])), wrap(t, "(@ + "+args[0]+")")
+
+	if t.Op == AtomicAdd {
+		use.result = t.c.add(typ, t.cell(), args[0])
+	}
+
+	return use
 }
 
-// delta returns v, what is added to an integer, as TLA+. Go code subtracts n
+// newValue returns what the operation makes of a value @ of type typ, or nothing if
+// it only reads it.
+func (t *transition) newValue(typ types.Type, args []string) string {
+	switch {
+	case t.Op == AtomicLoad:
+		return ""
+	case t.Op.isOneOf(AtomicStore, AtomicSwap):
+		return args[0]
+	case t.Op == AtomicCompareAndSwap:
+		return fmt.Sprintf("IF @ = %s THEN %s ELSE @", args[0], args[1])
+	case t.Op == AtomicAdd:
+		return t.c.add(typ, "@", args[0])
+	}
+
+	oper := token.AND
+	if t.Op == AtomicOr {
+		oper = token.OR
+	}
+
+	val, _ := t.c.bitOp(oper, typ, "@", args[0])
+
+	return val
+}
+
+// checkStored returns text that crashes if an atomic.Value cannot hold val.
+func (t *transition) checkStored(typ types.Type, val, what string) string {
+	if !types.IsInterface(typ) {
+		return ""
+	}
+
+	return t.crashIf(val+"[1] = 0", "sync/atomic: "+what+" of nil value into Value") +
+		t.crashIf(fmt.Sprintf("%s[1] \\notin {0, %s[1]}", t.cell(), val),
+			"sync/atomic: "+what+" of inconsistently typed value into Value")
+}
+
+func (c *compiler) add(typ types.Type, expr, delta string) string {
+	if c.wide(typ) {
+		return wrapWide(typ, fmt.Sprintf("WideAdd(%s, %s)", expr, delta))
+	}
+
+	return wrap(typ, fmt.Sprintf("(%s + %s)", expr, delta))
+}
+
+// delta returns val, what is added to an integer, as TLA+. Go code subtracts n
 // from an unsigned integer by adding ^(n-1), which is too large for TLC.
-func (c *compiler) delta(r *run, v ssa.Value, pos token.Pos) string {
-	k, ok := v.(*ssa.Const)
-	if !ok || k.Value == nil || c.uses.wide {
-		return c.operand(r, v, pos)
+func (c *compiler) delta(cur *run, val ssa.Value, pos token.Pos) string {
+	known, ok := val.(*ssa.Const)
+	if !ok || known.Value == nil || c.uses.wide || !isUnsigned(known.Type()) {
+		return c.operand(cur, val, pos)
 	}
-	var bits uint
-	switch k.Type().Underlying().(*types.Basic).Kind() {
-	case types.Uint32:
-		bits = 32
-	case types.Uint64, types.Uintptr:
-		bits = 64
-	default:
-		return c.operand(r, v, pos)
+
+	bits := wideBits
+	if basicType(known.Type()).Kind() == types.Uint32 {
+		bits /= 2
 	}
-	size := constant.Shift(constant.MakeInt64(1), token.SHL, bits)
-	n, _ := constant.Int64Val(constant.BinaryOp(size, token.SUB, k.Value))
-	if n <= 0 || n > maxTLCInt {
-		return c.operand(r, v, pos)
+
+	negated := new(big.Int).Lsh(big.NewInt(1), uint(bits))
+	negated.Sub(negated, bigInt(known.Value))
+
+	if !negated.IsInt64() || negated.Int64() <= 0 || negated.Int64() > maxTLCInt {
+		return c.operand(cur, val, pos)
 	}
-	return fmt.Sprintf("(-%d)", n)
+
+	return "(-" + negated.String() + ")"
 }

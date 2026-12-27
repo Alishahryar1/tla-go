@@ -1,0 +1,107 @@
+-- header --
+package p
+
+import ("errors"; "sync")
+
+var _ = errors.New
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x int
+-- recovered --
+//want ok
+//tla:model
+func model() { defer func() { recover() }(); panic("a") }
+-- not recovered --
+//want panic: boom
+//tla:model
+func model() { defer func() { x = 1 }(); panic("boom") }
+-- recovered by the caller --
+//want ok
+func f() { var p *int; *p = 1 }
+//tla:model
+func model() { defer func() { recover() }(); f() }
+-- in another goroutine --
+//want panic: other
+//tla:model
+func model() { defer func() { recover() }(); wg.Go(func() { panic("other") }); wg.Wait() }
+-- only some panics --
+//want panic: surprise
+func f(v any) { defer func() { if r := recover(); r != "expected" { panic(r) } }(); panic(v) }
+//tla:model
+func model() { f("expected"); f("surprise") }
+-- an error again --
+//want panic: broken
+func f() { defer func() { if r := recover(); r != nil { panic(r) } }(); panic(errors.New("broken")) }
+//tla:model
+func model() { f() }
+-- an index again --
+//want panic: index out of range
+func f(list []int) { defer func() { if r := recover(); r != nil { panic(r) } }(); x = list[x] }
+//tla:model
+func model() { f(nil) }
+-- recover that is not reached --
+//want panic: missed
+//tla:model
+func model() { defer func() { if x > 0 { recover() } }(); panic("missed") }
+-- recover in a helper --
+//want panic: missed
+func handle() { recover() }
+//tla:model
+func model() { defer func() { handle() }(); panic("missed") }
+-- panic while recovering --
+//want panic: again
+//tla:model
+func model() { defer func() { recover(); panic("again") }(); panic("first") }
+-- lock kept after a panic --
+//want deadlock: mu
+func f() { defer func() { recover() }(); mu.Lock(); if x == 0 { panic("a") }; mu.Unlock() }
+//tla:model
+func model() { f(); f() }
+-- lock released by defer --
+//want ok
+func f() { defer func() { recover() }(); mu.Lock(); defer mu.Unlock(); if x == 0 { panic("a") } }
+//tla:model
+func model() { f(); f() }
+-- wait group not told --
+//want deadlock: wg
+func f() { defer func() { recover() }(); if x == 0 { panic("a") }; wg.Done() }
+//tla:model
+func model() { wg.Add(1); go f(); wg.Wait() }
+-- half an update --
+//want invariant: x
+var y int
+func f() { defer func() { recover() }(); mu.Lock(); defer mu.Unlock(); x++; if x == 2 { panic("a") }; y++ }
+//tla:model
+func model() { for range 2 { wg.Go(f) }; wg.Wait() }
+//tla:invariant
+func same() bool { return x-y <= 0 || x == y+1 && x < 2 }
+-- race while unwinding --
+//want data race: x
+//tla:model
+func model() { go func() { defer func() { recover() }(); defer func() { x = 2 }(); panic("a") }(); x = 1 }
+-- send on a channel closed too early --
+//want panic: lost a value
+var c = make(chan int, 1)
+var lost bool
+func send() { defer func() { if recover() != nil { lost = true } }(); c <- 1 }
+//tla:model
+func model() { wg.Go(send); close(c); wg.Wait(); if lost { panic("lost a value") } }
+-- unlock of an unlocked mutex cannot be recovered --
+//want unlock of unlocked mutex: mu
+//tla:model
+func model() { defer func() { recover() }(); mu.Unlock() }
+-- once that panicked --
+//want ok
+var once sync.Once
+func f() { defer func() { recover() }(); once.Do(func() { panic("a") }); x = 1 }
+//tla:model
+func model() { wg.Go(f); wg.Go(func() { mu.Lock(); mu.Unlock() }); f(); wg.Wait() }
+-- recover without a deferred call --
+//want panic: missed
+//tla:model
+func model() { if recover() == nil { x = 1 }; defer recover(); panic("missed") }
+-- panic in init --
+//want ok
+func init() { defer func() { recover() }(); panic("a") }
+//tla:model
+func model() { x = 1 }

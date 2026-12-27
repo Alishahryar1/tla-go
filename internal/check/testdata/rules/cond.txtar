@@ -1,0 +1,65 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var cond = sync.NewCond(&mu)
+var x, y int
+var wg sync.WaitGroup
+-- nobody signals --
+//want deadlock: wait for a sync.Cond
+//tla:model
+func model() { mu.Lock(); cond.Wait(); mu.Unlock() }
+-- signal too early --
+//want deadlock: wait for a sync.Cond
+//tla:model
+func model() { go cond.Signal(); mu.Lock(); cond.Wait(); mu.Unlock() }
+-- signal without the lock --
+//want ok
+//tla:model
+func model() { wg.Go(func() { mu.Lock(); if y == 0 { cond.Wait() }; mu.Unlock() }); mu.Lock(); y = 1; mu.Unlock(); cond.Signal(); wg.Wait() }
+-- condition changed without the lock --
+//want data race: write y
+//tla:model
+func model() { wg.Go(func() { mu.Lock(); if y == 0 { cond.Wait() }; mu.Unlock() }); y = 1; cond.Signal(); wg.Wait() }
+-- if instead of for --
+//want panic: taken
+func take() { mu.Lock(); if x == 0 { cond.Wait() }; x--; if x < 0 { panic("taken") }; mu.Unlock() }
+//tla:model
+func model() { go take(); go take(); mu.Lock(); x++; mu.Unlock(); cond.Signal(); mu.Lock(); x++; mu.Unlock(); cond.Broadcast() }
+-- for each --
+//want ok
+func take() { mu.Lock(); for x == 0 { cond.Wait() }; x--; mu.Unlock() }
+//tla:model
+func model() { wg.Go(take); wg.Go(take); for range 2 { mu.Lock(); x++; mu.Unlock(); cond.Signal() }; wg.Wait() }
+-- one signal for two --
+//want deadlock: wait for a sync.Cond
+func take() { mu.Lock(); for x == 0 { cond.Wait() }; x--; mu.Unlock() }
+//tla:model
+func model() { wg.Go(take); wg.Go(take); mu.Lock(); x += 2; mu.Unlock(); cond.Signal(); wg.Wait() }
+-- broadcast for two --
+//want ok
+func take() { mu.Lock(); for x == 0 { cond.Wait() }; x--; mu.Unlock() }
+//tla:model
+func model() { wg.Go(take); wg.Go(take); mu.Lock(); x += 2; mu.Unlock(); cond.Broadcast(); wg.Wait() }
+-- without the lock --
+//want unlock of unlocked mutex: unlock a sync.Mutex
+//tla:model
+func model() { cond.Wait() }
+-- wakes after the lock --
+//want ok
+//tla:model
+func model() { wg.Go(func() { mu.Lock(); if y == 0 { cond.Wait() }; if y != 2 { panic("early") }; mu.Unlock() }); mu.Lock(); y = 1; cond.Signal(); y = 2; mu.Unlock(); wg.Wait() }
+-- endless turns --
+//want ok
+func turn(me int) { for { mu.Lock(); for x != me { cond.Wait() }; y++; if y != 1 { panic("both") }; y--; x = 1 - me; mu.Unlock(); cond.Broadcast() } }
+//tla:model
+func model() { go turn(0); turn(1) }
+-- in a trace --
+//want invariant: start to wait for a sync.Cond
+//last cond = &{L:&locked waiting:1}
+//tla:model
+func model() { mu.Lock(); go func() { mu.Lock(); x = 1; mu.Unlock() }(); cond.Wait() }
+//tla:invariant
+func zero() bool { return x == 0 }

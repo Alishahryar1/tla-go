@@ -1,0 +1,193 @@
+The packages are initialized in Go's order, and code in any package of the program can
+affect the variables of a package that the model uses.
+-- header --
+package p
+
+import "p/registry"
+-- registry/registry.go --
+package registry
+
+var Names []string
+var Hook func()
+func Add(name string) { Names = append(Names, name); if Hook != nil { Hook() } }
+func First() string { if len(Names) == 0 { return "" }; return Names[0] }
+-- nothing registers --
+//want invariant
+
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "" }
+//tla:invariant
+func notDone() bool { return !done }
+-- by an import --
+//want invariant
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "b" }
+//tla:invariant
+func notDone() bool { return !done }
+-- by an import: b/b.go --
+package b
+
+import "p/registry"
+
+func init() { registry.Add("b") }
+-- in order of the paths --
+//want invariant
+import _ "p/c"
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "b" }
+//tla:invariant
+func notDone() bool { return !done }
+-- in order of the paths: b/b.go --
+package b
+
+import "p/registry"
+
+func init() { registry.Add("b") }
+-- in order of the paths: c/c.go --
+package c
+
+import "p/registry"
+
+func init() { registry.Add("c") }
+-- imports come first --
+//want invariant
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "c" }
+//tla:invariant
+func notDone() bool { return !done }
+-- imports come first: b/b.go --
+package b
+
+import "p/registry"
+import _ "p/c"
+
+func init() { registry.Add("b") }
+-- imports come first: c/c.go --
+package c
+
+import "p/registry"
+
+func init() { registry.Add("c") }
+-- by an import of an import --
+//want invariant
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "c" }
+//tla:invariant
+func notDone() bool { return !done }
+-- by an import of an import: b/b.go --
+package b
+
+import _ "p/c"
+-- by an import of an import: c/c.go --
+package c
+
+import "p/registry"
+
+func init() { registry.Add("c") }
+-- through a variable of a third package --
+//want invariant
+import _ "p/c"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "c" }
+//tla:invariant
+func notDone() bool { return !done }
+-- through a variable of a third package: b/b.go --
+package b
+
+import "p/registry"
+
+var Names = &registry.Names
+-- through a variable of a third package: c/c.go --
+package c
+
+import "p/b"
+
+func init() { *b.Names = append(*b.Names, "c") }
+-- by a hook of a third package --
+//want invariant
+import _ "p/c"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "hook" }
+//tla:invariant
+func notDone() bool { return !done }
+-- by a hook of a third package: b/b.go --
+package b
+
+import "p/registry"
+
+func init() { registry.Hook = func() { registry.Names[0] = "hook" } }
+-- by a hook of a third package: c/c.go --
+package c
+
+import ("p/registry"; _ "p/b")
+
+func init() { registry.Add("c") }
+-- by this package --
+//want invariant
+import "strings"
+
+var done bool
+func init() { registry.Add("p") }; var up = strings.ToUpper("a")
+//tla:model
+func model() { done = registry.First() == "p" }
+//tla:invariant
+func notDone() bool { return !done }
+-- next to code without a model --
+//want invariant
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "b" }
+//tla:invariant
+func notDone() bool { return !done }
+-- next to code without a model: b/b.go --
+package b
+
+import ("os"; "p/registry")
+
+var home = os.Getenv("HOME")
+func init() { registry.Add("b") }
+-- with code without a model --
+//want unsupported
+//at b.go
+import _ "p/b"
+
+var done bool
+
+//tla:model
+func model() { done = registry.First() == "rejected" }
+//tla:invariant
+func notDone() bool { return !done }
+-- with code without a model: b/b.go --
+package b
+
+import ("os"; "p/registry")
+
+func init() { registry.Add(os.Getenv("HOME")) }

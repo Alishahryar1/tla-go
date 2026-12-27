@@ -1,0 +1,192 @@
+-- header --
+package p
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+-- a timeout leaks the sender --
+//want deadlock: send c
+//tla:model
+func model() { go func() { c <- 1 }(); select { case <-c: case <-time.After(5*time.Second): } }
+-- a buffer keeps the sender from leaking --
+//want ok
+//tla:model
+func model() { d := make(chan int, 1); go func() { d <- 1 }(); select { case <-d: case <-time.After(5*time.Second): } }
+-- a timeout can win --
+//want invariant: timer
+//tla:model
+func model() { d := make(chan int, 1); go func() { d <- 1 }(); select { case <-d: case <-time.After(time.Hour): x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a timeout can lose --
+//want invariant
+//tla:model
+func model() { d := make(chan int, 1); go func() { d <- 1 }(); select { case <-d: x = 1; case <-time.After(1): } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- a timer that is never used --
+//want ok
+//tla:model
+func model() { time.NewTimer(time.Second) }
+-- a ticker that is never stopped --
+//want ok
+//tla:model
+func model() { t := time.NewTicker(time.Second); <-t.C }
+-- a ticker does not hide a deadlock --
+//want deadlock: receive from c
+//tla:model
+func model() { t := time.NewTicker(time.Second); defer t.Stop(); <-c }
+-- a timer does not hide a deadlock --
+//want deadlock: receive from c
+//tla:model
+func model() { t := time.AfterFunc(time.Second, func() {}); defer t.Stop(); <-c }
+-- a stopped ticker does not close its channel --
+//want deadlock: receive from a Ticker.C
+//tla:model
+func model() { t := time.NewTicker(time.Second); go t.Stop(); for range t.C { } }
+-- a loop with a ticker --
+//want ok
+//tla:model
+func model() {
+	stop := make(chan bool)
+	go func() {
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for { select { case <-t.C: mu.Lock(); x = 1 - x; mu.Unlock(); case <-stop: return } }
+	}()
+	mu.Lock(); x = 0; mu.Unlock()
+	close(stop)
+}
+-- a slow receiver gets one tick --
+//want ok
+//tla:model
+func model() { t := time.NewTicker(1); t.Stop(); n := 0; for range 2 { select { case <-t.C: n++; default: } }; if n > 0 { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- receiving twice from a timer --
+//want deadlock: receive from a Timer.C
+//tla:model
+func model() { t := time.NewTimer(time.Second); <-t.C; if !t.Stop() { <-t.C } }
+-- draining a stopped timer --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(time.Second); if !t.Stop() { <-t.C } }
+-- no stale value after a reset --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1); t.Reset(time.Hour); t.Stop(); select { case <-t.C: x = 1; default: } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- stopping too late --
+//want deadlock: receive from c
+//tla:model
+func model() { t := time.AfterFunc(time.Second, func() { mu.Lock(); x++; mu.Unlock() }); if !t.Stop() { <-c } }
+-- a stopped function does not run --
+//want ok
+//tla:model
+func model() { t := time.AfterFunc(1, func() { mu.Lock(); x++; mu.Unlock() }); if t.Stop() { mu.Lock(); if x > 0 { panic("ran") }; mu.Unlock() } }
+-- the function runs in a goroutine of its own --
+//want data race: write x
+//tla:model
+func model() { time.AfterFunc(time.Second, func() { x = 1 }); x = 2 }
+-- starting a timer orders memory --
+//want ok
+//tla:model
+func model() { x = 1; t := time.AfterFunc(time.Second, func() { x++ }); if t.Stop() { x = 3 } }
+-- the function uses its timer too early --
+//want data race: t
+//tla:model
+func model() { var t *time.Timer; t = time.AfterFunc(time.Second, func() { if !never { never = true; t.Reset(time.Second) } }) }
+-- resets run the function again while it runs --
+//want invariant
+//tla:model
+func model() {
+	a := make(chan int)
+	t := time.AfterFunc(1, func() { a <- 1; a <- 2 })
+	<-a
+	t.Reset(1)
+	if <-a == 1 { x = 1 }
+	<-a; <-a
+}
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- sleeping does not wait for others --
+//want data race: write x
+//tla:model
+func model() { go func() { x = 1 }(); time.Sleep(time.Hour); x = 2 }
+-- ticker without an interval --
+//want panic: non-positive interval for NewTicker
+//tla:model
+func model() { time.NewTicker(0) }
+-- reset without an interval --
+//want panic: non-positive interval for Ticker.Reset
+//tla:model
+func model() { t := time.NewTicker(1); t.Reset(-1) }
+-- stop of a timer that was not made --
+//want panic: Stop called on uninitialized Timer
+//tla:model
+func model() { var t time.Timer; t.Stop() }
+-- reset of a timer that was not made --
+//want panic: Reset called on uninitialized Timer
+//tla:model
+func model() { new(time.Timer).Reset(1) }
+-- reset of a ticker that was not made --
+//want panic: Reset called on uninitialized Ticker
+//tla:model
+func model() { new(time.Ticker).Reset(1) }
+-- stop of a ticker that was not made --
+//want ok
+//tla:model
+func model() { new(time.Ticker).Stop() }
+-- nil timer --
+//want panic: nil pointer dereference
+var none *time.Timer
+//tla:model
+func model() { none.Stop() }
+-- no function --
+//want panic: nil pointer dereference
+//tla:model
+func model() { time.AfterFunc(1, nil) }
+-- a timer from before the model --
+//want ok
+type stopper interface { Stop() bool }
+var t stopper = time.NewTimer(time.Second)
+var stopped = t.Stop()
+//tla:model
+func model() { if !stopped || t.Stop() { panic("running") } }
+-- a timer from before the model can fire --
+//want invariant: timer
+var t = time.AfterFunc(time.Second, func() { x = 1 })
+//tla:model
+func model() { t.Stop() }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- an embedded timer --
+//want ok
+type job struct { *time.Timer; every time.Duration }
+type stopper interface { Stop() bool }
+//tla:model
+func model() { j := job{time.NewTimer(1), time.Hour}; <-j.C; j.Reset(j.every); defer j.Stop(); var s stopper = j; if !s.Stop() || s.Stop() { panic("wrong") } }
+-- a deferred stop of a new timer --
+//want deadlock: send c
+//tla:model
+func model() { defer time.AfterFunc(time.Second, func() { c <- 1 }).Stop() }
+-- a watchdog that is fed --
+//want ok
+//tla:model
+func model() {
+	dead := make(chan bool, 1)
+	dog := time.AfterFunc(time.Second, func() { dead <- true })
+	for range 2 { if !dog.Reset(time.Second) { <-dead } }
+	if !dog.Stop() { <-dead }
+	select { case <-dead: x = 1; default: }
+}
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- the longest timer --
+//want ok
+//tla:model
+func model() { t := time.NewTimer(1<<63 - 1); t.Stop() }

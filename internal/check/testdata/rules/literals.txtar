@@ -1,0 +1,57 @@
+Assigning to a variable with a lock in it is an ordinary write of the lock.
+-- header --
+package p
+
+import ("sync"; "sync/atomic")
+
+type store struct { mu sync.Mutex; rw sync.RWMutex; wg sync.WaitGroup; once sync.Once; hits atomic.Int32; n int }
+var s = store{n: 1}
+-- guarded --
+//want ok
+//tla:model
+func model() { go add(); add(); }
+func add() { s.mu.Lock(); s.n++; s.mu.Unlock() }
+-- while it is locked --
+//want data race: lock s.mu
+//tla:model
+func model() { go func() { s.mu.Lock(); s.mu.Unlock() }(); s = store{n: 2} }
+-- while it is read-locked --
+//want data race: read-lock s.rw
+//tla:model
+func model() { go func() { s.rw.RLock(); s.rw.RUnlock() }(); s.rw = sync.RWMutex{} }
+-- while it is waited for --
+//want data race: wait for s.wg
+//tla:model
+func model() { go func() { s.wg.Wait() }(); s.wg = sync.WaitGroup{} }
+-- while it runs --
+//want data race: sync.Once
+//tla:model
+func model() { go func() { s.once.Do(func() {}) }(); s.once = sync.Once{} }
+-- while it is added to --
+//want data race: add to s.hits
+//tla:model
+func model() { go func() { s.hits.Add(1) }(); s.hits = atomic.Int32{} }
+-- while a goroutine finishes --
+//want data race: done s.wg
+//tla:model
+func model() { s.wg.Go(func() {}); s.wg = sync.WaitGroup{} }
+-- while a deferred unlock is left --
+//want data race: lock s.mu
+//tla:model
+func model() { go func() { s.mu.Lock(); defer s.mu.Unlock() }(); s.mu = sync.Mutex{} }
+-- another field --
+//want ok
+//tla:model
+func model() { go func() { s.mu.Lock(); s.mu.Unlock() }(); s.rw = sync.RWMutex{} }
+-- after all are done --
+//want ok
+//tla:model
+func model() { s.wg.Add(1); go func() { s.mu.Lock(); s.mu.Unlock(); s.wg.Done() }(); s.wg.Wait(); s.mu = sync.Mutex{} }
+-- unlock of a new mutex --
+//want unlock of unlocked mutex: unlock s.mu
+//tla:model
+func model() { s.mu.Lock(); s = store{}; s.mu.Unlock() }
+-- runs again --
+//want panic: twice
+//tla:model
+func model() { s.once.Do(func() { s.n++ }); s.once = sync.Once{}; s.once.Do(func() { s.n++ }); if s.n == 3 { panic("twice") } }

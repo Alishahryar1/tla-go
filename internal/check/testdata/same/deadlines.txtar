@@ -1,0 +1,68 @@
+Functions: deadlinePasses pastDeadline longerThanParent shorterThanParent inheritedDeadline noDeadline deadlineLeft
+-- programs --
+type ctxKey struct{}
+var errFull = errors.New("full")
+func bits(bs ...bool) (n int) { for _, b := range bs { n *= 2; if b { n++ } }; return n }
+func deadlinePasses() int {
+	at := time.Now().Add(20 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), at)
+	defer cancel()
+	d, ok := ctx.Deadline()
+	early := ctx.Err() == nil
+	<-ctx.Done()
+	return bits(ok, d.Equal(at), early || !time.Now().Before(at), ctx.Err() == context.DeadlineExceeded, !time.Now().Before(d))
+}
+func pastDeadline() int {
+	ctx, cancel := context.WithDeadlineCause(context.Background(), time.Now().Add(-time.Second), errFull)
+	defer cancel()
+	zero, stop := context.WithDeadline(context.Background(), time.Time{})
+	defer stop()
+	d, ok := zero.Deadline()
+	old, stopOld := context.WithDeadline(context.Background(), time.Time{}.Add(time.Hour))
+	defer stopOld()
+	return bits(old.Err() == context.DeadlineExceeded, ctx.Err() == context.DeadlineExceeded, context.Cause(ctx) == errFull, zero.Err() == context.DeadlineExceeded, ok, d.IsZero())
+}
+func longerThanParent() int {
+	outer, stop := context.WithTimeout(context.Background(), time.Hour)
+	defer stop()
+	longer, stopLonger := context.WithTimeout(outer, 2 * time.Hour)
+	defer stopLonger()
+	a, okA := outer.Deadline()
+	b, okB := longer.Deadline()
+	return bits(okA, okB, a.Equal(b))
+}
+func shorterThanParent() int {
+	outer, stop := context.WithTimeout(context.Background(), time.Hour)
+	defer stop()
+	shorter, stopShorter := context.WithTimeout(context.WithValue(outer, ctxKey{}, 1), time.Minute)
+	defer stopShorter()
+	a, _ := outer.Deadline()
+	b, ok := shorter.Deadline()
+	return bits(ok, !b.After(a))
+}
+func inheritedDeadline() int {
+	outer, stop := context.WithTimeout(context.Background(), time.Hour)
+	defer stop()
+	inner, stopInner := context.WithCancel(context.WithValue(outer, ctxKey{}, 1))
+	defer stopInner()
+	a, _ := outer.Deadline()
+	b, ok := inner.Deadline()
+	return bits(ok, a.Equal(b))
+}
+func noDeadline() int {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	timed, stop := context.WithTimeout(ctx, time.Hour)
+	defer stop()
+	a, okA := ctx.Deadline()
+	b, okB := context.WithoutCancel(timed).Deadline()
+	_, okC := context.TODO().Deadline()
+	return bits(okA, okB, okC, a.IsZero(), b.IsZero())
+}
+func deadlineLeft() int {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Hour)
+	defer cancel()
+	var c interface { Deadline() (time.Time, bool) } = ctx
+	d, ok := c.Deadline()
+	return bits(ok, time.Until(d) <= time.Hour)
+}

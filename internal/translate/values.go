@@ -16,115 +16,121 @@ import (
 // Then the model is translated again, with wide integers.
 const maxTLCInt = 1<<31 - 1
 
-func isBool(t types.Type) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&types.IsBoolean != 0
-}
+func isBool(typ types.Type) bool { return isBasic(typ, types.IsBoolean) }
 
-// isInt reports whether values of type t are integers in models too.
-func isInt(t types.Type) bool { return isNumber(t) && !isDuration(t) }
+// isInt reports whether values of type typ are integers in models too.
+func isInt(typ types.Type) bool { return isNumber(typ) && !isDuration(typ) }
 
-func isNumber(t types.Type) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&types.IsInteger != 0
-}
+func isNumber(typ types.Type) bool { return isBasic(typ, types.IsInteger) }
 
-func isPointer(t types.Type) bool {
-	_, ok := t.Underlying().(*types.Pointer)
+func isPointer(typ types.Type) bool {
+	_, ok := typ.Underlying().(*types.Pointer)
+
 	return ok
 }
 
-func isChan(t types.Type) bool {
-	_, ok := t.Underlying().(*types.Chan)
+func isChan(typ types.Type) bool {
+	_, ok := typ.Underlying().(*types.Chan)
+
 	return ok
 }
 
-func isString(t types.Type) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&types.IsString != 0
+func isString(typ types.Type) bool { return isBasic(typ, types.IsString) }
+
+func isBasic(typ types.Type, info types.BasicInfo) bool {
+	basic, ok := typ.Underlying().(*types.Basic)
+
+	return ok && basic.Info()&info != 0
 }
 
-func isFunc(t types.Type) bool {
-	_, ok := t.Underlying().(*types.Signature)
+func isFunc(typ types.Type) bool {
+	_, ok := typ.Underlying().(*types.Signature)
+
 	return ok
 }
 
-func isMutex(t types.Type) bool     { return isSync(t, "Mutex") }
-func isRWMutex(t types.Type) bool   { return isSync(t, "RWMutex") }
-func isOnce(t types.Type) bool      { return isSync(t, "Once") }
-func isPool(t types.Type) bool      { return isSync(t, "Pool") }
-func isCond(t types.Type) bool      { return isSync(t, "Cond") }
-func isSyncMap(t types.Type) bool   { return isSync(t, "Map") }
-func isWaitGroup(t types.Type) bool { return isSync(t, "WaitGroup") }
+func isMutex(typ types.Type) bool     { return isSync(typ, "Mutex") }
+func isRWMutex(typ types.Type) bool   { return isSync(typ, "RWMutex") }
+func isOnce(typ types.Type) bool      { return isSync(typ, "Once") }
+func isPool(typ types.Type) bool      { return isSync(typ, "Pool") }
+func isCond(typ types.Type) bool      { return isSync(typ, "Cond") }
+func isSyncMap(typ types.Type) bool   { return isSync(typ, "Map") }
+func isWaitGroup(typ types.Type) bool { return isSync(typ, "WaitGroup") }
 
-func isSync(t types.Type, name string) bool {
-	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "sync" && n.Obj().Name() == name
-}
+func isSync(typ types.Type, name string) bool { return isNamed(typ, pathSync, name) }
 
-func (c *compiler) literal(k *ssa.Const, pos token.Pos) string {
-	c.checkCopy(k, pos)
-	if k.Value == nil { // nil, or the zero value of a struct
-		return zeroValue(k.Type())
-	}
-	if isBool(k.Type()) {
-		if constant.BoolVal(k.Value) {
-			return "TRUE"
-		}
-		return "FALSE"
-	}
-	if isString(k.Type()) {
-		return quote(constant.StringVal(k.Value))
-	}
-	if isDuration(k.Type()) {
-		d, ok := durationLiteral(k)
+func (c *compiler) literal(known *ssa.Const, pos token.Pos) string {
+	c.checkCopy(known, pos)
+
+	switch typ := known.Type(); {
+	case known.Value == nil: // nil, or the zero value of a struct
+		return zeroValue(typ)
+	case isBool(typ):
+		return boolean(constant.BoolVal(known.Value))
+	case isString(typ):
+		return quote(constant.StringVal(known.Value))
+	case isDuration(typ):
+		duration, ok := durationLiteral(known)
 		if !ok {
-			c.unsupported(pos, "the constant %s: durations are limited to 68 years", k.Value)
+			c.unsupportedf(pos, "the constant %s: durations are limited to 68 years", known.Value)
 		}
-		return d
+
+		return duration
+	case c.wide(typ):
+		return wideLiteral(known.Value)
+	default:
+		return intLiteral(known.Value)
 	}
-	if c.wide(k.Type()) {
-		return wideLiteral(k.Value)
-	}
-	n, exact := constant.Int64Val(constant.ToInt(k.Value))
-	if !exact || n > maxTLCInt || n < -maxTLCInt {
+}
+
+// intLiteral returns known as an integer of TLA+. If it is too large for that, the
+// model needs wide integers.
+func intLiteral(known constant.Value) string {
+	num, exact := constant.Int64Val(constant.ToInt(known))
+	if !exact || num > maxTLCInt || num < -maxTLCInt {
 		panic(errTooLarge)
 	}
-	if n < 0 {
-		return fmt.Sprintf("(%d)", n)
+
+	if num < 0 {
+		return fmt.Sprintf("(%d)", num)
 	}
-	return fmt.Sprint(n)
+
+	return strconv.FormatInt(num, decimal)
 }
 
-// isBetween reports whether v is known to be an integer from low to high. Not
+// isBetween reports whether val is known to be an integer from low to high. Not
 // all such values are constants in Go, so its compiler may not have checked it.
-func isBetween(v ssa.Value, low, high int64) bool {
-	k, ok := v.(*ssa.Const)
-	if !ok || k.Value == nil {
+func isBetween(val ssa.Value, low, high int64) bool {
+	known, ok := val.(*ssa.Const)
+	if !ok || known.Value == nil {
 		return false
 	}
-	n, exact := constant.Int64Val(constant.ToInt(k.Value))
-	return exact && low <= n && n <= high
+
+	num, exact := constant.Int64Val(constant.ToInt(known.Value))
+
+	return exact && low <= num && num <= high
 }
 
 // quote returns s as a TLA+ string. TLA+ strings hold only ASCII text, so other
 // bytes, and backslashes, are written as escape sequences within the string.
 // Strings that differ stay different.
 func quote(s string) string {
-	var b strings.Builder
-	for _, ch := range []byte(s) {
+	var out strings.Builder
+
+	for _, char := range []byte(s) {
 		switch {
-		case ch == '\\':
-			b.WriteString(`\\\\`)
-		case ch == '"':
-			b.WriteString(`\"`)
-		case ch < ' ' || ch > '~':
-			fmt.Fprintf(&b, `\\x%02x`, ch)
+		case char == '\\':
+			out.WriteString(`\\\\`)
+		case char == '"':
+			out.WriteString(`\"`)
+		case char < ' ' || char > '~':
+			fmt.Fprintf(&out, `\\x%02x`, char)
 		default:
-			b.WriteByte(ch)
+			out.WriteByte(char)
 		}
 	}
-	return `"` + b.String() + `"`
+
+	return `"` + out.String() + `"`
 }
 
 // unquote undoes quote, given the value of the TLA+ string.
@@ -133,27 +139,23 @@ func unquote(s string) string {
 	if err != nil {
 		return s
 	}
+
 	return out
 }
 
-// wrap makes an integer result behave like Go's type t. Narrow types wrap
+// wrap makes an integer result behave like Go's type typ. Narrow types wrap
 // around exactly. Wider ones cannot wrap within TLC's integers, so there the
 // check stops with an error instead of going on with a wrong value.
-func wrap(t types.Type, expr string) string {
-	switch t.Underlying().(*types.Basic).Kind() {
-	case types.Int8:
-		return "Int8(" + expr + ")"
-	case types.Int16:
-		return "Int16(" + expr + ")"
-	case types.Uint8:
-		return "Uint8(" + expr + ")"
-	case types.Uint16:
-		return "Uint16(" + expr + ")"
-	case types.Uint, types.Uint32, types.Uint64, types.Uintptr:
-		return "Unsigned(" + expr + ")"
-	default:
-		return expr
+func wrap(typ types.Type, expr string) string {
+	if name := narrowType(typ); name != "" {
+		return name + "(" + expr + ")"
 	}
+
+	if isUnsigned(typ) {
+		return "Unsigned(" + expr + ")"
+	}
+
+	return expr
 }
 
 // RangeError is in TLC's output when an unsigned integer would have wrapped.
@@ -173,78 +175,120 @@ Rem(x, y) ==
 Unsigned(x) == IF x >= 0 THEN x ELSE Assert(FALSE, "` + RangeError + `")
 `
 
-var arithmetic = map[token.Token]string{token.ADD: "+", token.SUB: "-", token.MUL: "*"}
-
-var comparison = map[token.Token]string{
-	token.EQL: "=", token.NEQ: "#", token.LSS: "<", token.LEQ: "<=", token.GTR: ">", token.GEQ: ">=",
-}
-
-func (c *compiler) binOp(in *ssa.BinOp, x, y string) string {
-	return c.operate(in.Op, in.X.Type(), in.Type(), c.pos(in), x, y)
-}
-
 // isExtreme reports whether call is of min or max.
 func isExtreme(call *ssa.CallCommon) bool {
 	b, ok := call.Value.(*ssa.Builtin)
+
 	return ok && (b.Name() == "min" || b.Name() == "max")
 }
 
 // extreme returns the value of a call of min or max, and the text that it needs
 // before it.
-func (c *compiler) extreme(r *run, in *ssa.Call) (text, best string) {
-	t, pos := in.Type(), c.pos(in)
-	name := in.Call.Value.Name()
-	if !isNumber(t) {
-		c.unsupported(pos, "the builtin %s with %s", name, t)
+func (c *compiler) extreme(cur *run, call *ssa.Call) (string, string) {
+	typ, pos := call.Type(), c.pos(call)
+
+	name := call.Call.Value.Name()
+	if !isNumber(typ) {
+		c.unsupportedf(pos, "the builtin %s with %s", name, typ)
 	}
-	op := map[string]token.Token{"min": token.LSS, "max": token.GTR}[name]
-	best = c.operand(r, in.Call.Args[0], pos)
-	for _, a := range in.Call.Args[1:] {
-		x := c.operand(r, a, pos)
+
+	oper := token.LSS
+	if name == "max" {
+		oper = token.GTR
+	}
+
+	var bounds strings.Builder
+
+	best := c.operand(cur, call.Call.Args[0], pos)
+	for _, arg := range call.Call.Args[1:] {
+		val := c.operand(cur, arg, pos)
+		better := c.operate(oper, typ, types.Typ[types.Bool], pos, val, best)
+
 		var bound string
-		bound, best = r.let(c.name(in), fmt.Sprintf("IF %s THEN %s ELSE %s", c.operate(op, t, types.Typ[types.Bool], pos, x, best), x, best))
-		text += bound
+
+		bound, best = cur.let(c.name(call), fmt.Sprintf("IF %s THEN %s ELSE %s", better, val, best))
+		bounds.WriteString(bound)
 	}
-	return text, best
+
+	return bounds.String(), best
 }
 
-// operate returns the value of x op y, where both have type t.
-func (c *compiler) operate(op token.Token, t, result types.Type, pos token.Pos, x, y string) string {
-	c.checkType(t, pos)
-	if isSlice(t) { // one of them is nil
-		x, y = x+"[1]", y+"[1]"
+// operate returns the value of left oper right, where both have type typ.
+func (c *compiler) operate(oper token.Token, typ, result types.Type, pos token.Pos, left, right string) string {
+	c.checkType(typ, pos)
+
+	if isSlice(typ) { // one of them is nil
+		left, right = left+"[1]", right+"[1]"
 	}
-	if text, ok := c.bitOp(op, t, x, y); isNumber(t) && ok {
+
+	if text, ok := c.operateOn(oper, typ, left, right); ok {
 		return text
 	}
-	if isDuration(t) {
-		if text, ok := durationOp(op, x, y); ok {
-			return text
-		}
+
+	if !isNumber(typ) && oper != token.EQL && oper != token.NEQ {
+		c.unsupportedf(pos, "the %s operator on %s", oper, typ)
 	}
-	if isString(t) && op == token.ADD {
-		return fmt.Sprintf("(%s \\o %s)", x, y)
+
+	format := [...]string{
+		token.EQL: "(%s = %s)", token.NEQ: "(%s # %s)", token.LSS: "(%s < %s)", token.LEQ: "(%s <= %s)",
+		token.GTR: "(%s > %s)", token.GEQ: "(%s >= %s)",
+		token.ADD: "(%s + %s)", token.SUB: "(%s - %s)", token.MUL: "(%s * %s)",
+		token.QUO: "Quo(%s, %s)", token.REM: "Rem(%s, %s)",
+	}[oper]
+	if format == "" {
+		c.unsupportedf(pos, "the %s operator", oper)
 	}
-	if !isNumber(t) && op != token.EQL && op != token.NEQ {
-		c.unsupported(pos, "the %s operator on %s", op, t)
+
+	text := fmt.Sprintf(format, left, right)
+	if isComparison(oper) || oper == token.REM { // which always fits
+		return text
 	}
-	if c.wide(t) {
-		if text, ok := wideOp(op, t, x, y); ok {
-			return text
-		}
-	}
-	if op, ok := comparison[op]; ok {
-		return fmt.Sprintf("(%s %s %s)", x, op, y)
-	}
-	if op, ok := arithmetic[op]; ok {
-		return wrap(result, fmt.Sprintf("(%s %s %s)", x, op, y))
-	}
-	if op == token.QUO {
-		return wrap(result, fmt.Sprintf("Quo(%s, %s)", x, y))
-	}
-	if op == token.REM {
-		return fmt.Sprintf("Rem(%s, %s)", x, y)
-	}
-	c.unsupported(pos, "the %s operator", op)
-	return ""
+
+	return wrap(result, text)
 }
+
+// operateOn does the same for types whose values are not integers in TLA+, and for
+// the bit operators.
+func (c *compiler) operateOn(oper token.Token, typ types.Type, left, right string) (string, bool) {
+	if isNumber(typ) {
+		if text, ok := c.bitOp(oper, typ, left, right); ok {
+			return text, true
+		}
+	}
+
+	switch {
+	case isDuration(typ):
+		return durationOp(oper, left, right)
+	case isString(typ) && oper == token.ADD:
+		return fmt.Sprintf("(%s \\o %s)", left, right), true
+	case c.wide(typ):
+		return wideOp(oper, typ, left, right)
+	default:
+		return "", false
+	}
+}
+
+// compare translates a comparison of values that TLA+ has no order for, given how
+// to say that one is less than another.
+func compare(oper token.Token, left, right string, less func(small, large string) string) (string, bool) {
+	small, large := left, right
+	if oper == token.GTR || oper == token.LEQ {
+		small, large = right, left
+	}
+
+	switch {
+	case !isComparison(oper):
+		return "", false
+	case oper == token.EQL:
+		return fmt.Sprintf("(%s = %s)", left, right), true
+	case oper == token.NEQ:
+		return fmt.Sprintf("(%s # %s)", left, right), true
+	case oper == token.LEQ || oper == token.GEQ:
+		return "~" + less(small, large), true
+	default:
+		return less(small, large), true
+	}
+}
+
+// lastBinary is the binary operator of Go that comes last in package token.
+const lastBinary = token.GEQ

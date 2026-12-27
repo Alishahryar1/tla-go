@@ -1,0 +1,444 @@
+Code that is not understood must be an error, never a pass.
+-- header --
+package p
+
+import ("context"; "errors"; "fmt"; "runtime"; "sync"; "sync/atomic"; "time")
+
+var _ atomic.Bool
+var _, _, _, _, _ = runtime.NumCPU, errors.New, fmt.Sprint, context.TODO, time.Now
+var mu sync.Mutex
+var x int
+-- copied pool --
+//want unsupported: copying a sync.Pool
+var pool sync.Pool
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); p := pool; p.Get() }
+-- length of a string --
+//want unsupported: the builtin len
+var s = "a"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = len(s) }
+-- order of strings --
+//want unsupported: the < operator on string
+var s = "a"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); if s < "b" { x = 1 } }
+-- quoted text in an error --
+//want unsupported: fmt.Errorf with %q in the format
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%q", "a") }
+-- flag in a format --
+//want unsupported: fmt.Errorf with %+ in the format
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%+v", x) }
+-- unfinished format --
+//want unsupported: fmt.Errorf with % at the end
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("a%") }
+-- verb that does not fit --
+//want unsupported: fmt.Errorf with %d for a value of type string
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%d", "a") }
+-- struct in an error --
+//want unsupported: fmt.Errorf with %v for a value of type
+type s struct{ n int }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", s{1}) }
+-- error that formats itself --
+//want unsupported: fmt.Errorf with %v for a value of type e
+type e struct{}; func (e) Error() string { return "" }; func (e) Format(fmt.State, rune) {}
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", e{}) }
+-- interface that may format itself --
+//want unsupported: fmt.Sprintf with %v for a value that may format itself
+type e struct{}; func (e) Format(fmt.State, rune) {}
+var v any = e{}
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%v", v) }
+-- duration in an interface --
+//want unsupported: String, which has no model
+var v any = time.Second
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%v", v) }
+-- text of another package --
+//want unsupported: fmt.Errorf with %v for a value of type
+var c runtime.Error
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", runtime.PanicNilError{}) }
+-- missing argument --
+//want unsupported: arguments that do not match
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%d %d", x) }
+-- extra argument --
+//want unsupported: arguments that do not match
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("a", x) }
+-- format in a variable --
+//want unsupported: a format that is not constant
+var f = "a"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf(f) }
+-- arguments in a slice --
+//want unsupported: arguments in a slice
+var args []any
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", args...) }
+-- type parameter in an error --
+//want unsupported: a type parameter
+func f[T int](v T) error { return fmt.Errorf("%v", v) }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = f(1) }
+-- wrapping in a text --
+//want unsupported: fmt.Sprintf with %w
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%w", errors.New("a")) }
+-- padded number --
+//want unsupported: fmt.Sprintf with %0 in the format
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%02d", x) }
+-- slice in a text --
+//want unsupported: fmt.Sprintf with %v for a value of type []int
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%v", []int{1}) }
+-- deferred text --
+//want unsupported: fmt.Sprintf in a go or defer statement
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); defer fmt.Sprintf("%d", x) }
+-- other function of fmt --
+//want unsupported: calling fmt.Sprint, which has no model
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprint(x) }
+-- errors.As as a value --
+//want unsupported: calling errors.As, which has no model
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); f := errors.As; f(nil, nil) }
+-- target that is not an error --
+//want unsupported: errors.As with a target of type *int
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); errors.As(errors.New("a"), &x) }
+-- target of unknown type --
+//want unsupported: errors.As with a target of type any
+var target any
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); errors.As(errors.New("a"), target) }
+-- function of another package as a value --
+//want unsupported: using runtime.GC
+var f = runtime.GC
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); f() }
+-- interface of another package --
+//want unsupported: which has no model
+var i any = new(runtime.Error)
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); if i != nil { i.(func())() }; runtime.GC() }
+-- recursion in an invariant --
+//want unsupported: recursion in an invariant
+func down(n int) bool { return n == 0 || down(n-1) }
+//tla:invariant
+func inv() bool { return down(x) }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- float --
+//want unsupported: float64
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = int(float64(x) * 1.5) }
+-- map of floats --
+//want unsupported: values of type float64
+var m map[float64]int
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); m[0] = 1 }
+-- map of mutexes --
+//want unsupported: copying a sync.Mutex
+var m map[int]sync.Mutex
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); _, _ = m[0] }
+-- deferred clear --
+//want unsupported: deferring clear
+var m map[int]int
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); defer clear(m) }
+-- range over a string --
+//want unsupported: a loop over a string
+var s = "abc"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); for range s { x++ } }
+-- changing a map in an invariant --
+//want unsupported: an invariant that does more
+var m = map[int]int{}
+//tla:invariant
+func inv() bool { m[1] = 1; return true }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- indexing a string --
+//want unsupported: on string
+var s = "abc"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = int(s[x]) }
+-- bytes of a string --
+//want unsupported: converting string to []byte
+var s = "abc"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = len([]byte(s)) }
+-- append of a string --
+//want unsupported: string
+var b []byte
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); b = append(b, "ab"...) }
+-- deferred copy --
+//want unsupported: deferring copy
+var b []int
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); defer copy(b, b) }
+-- append in an invariant --
+//want unsupported: an invariant that does more
+var b []int
+//tla:invariant
+func inv() bool { return len(append(b, 1)) == 1 }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- defer in an invariant --
+//want unsupported: defer in an invariant
+func f() bool { defer func() {}(); return true }
+//tla:invariant
+func inv() bool { return f() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- defer in a loop in an invariant --
+//want unsupported: defer in an invariant
+func f() bool { for range 2 { defer func() { x = 9 }() }; return true }
+//tla:invariant
+func inv() bool { return f() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- goto into a loop in an invariant --
+//want unsupported: a goto into a loop in an invariant
+func f() bool {
+n := x
+if n == 0 { goto b }
+a: n++
+b: n += 2
+if n < 10 { goto a }
+return n > 0 }
+//tla:invariant
+func inv() bool { return f() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- write in a loop in an invariant --
+//want unsupported: an invariant that does more
+//tla:invariant
+func inv() bool { for i := range 2 { x = i }; return true }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- other package --
+//want unsupported: which has no model
+func now() { runtime.GC() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); now() }
+-- TryLock in an invariant --
+//want unsupported: an invariant that does more than read variables
+//tla:invariant
+func inv() bool { return mu.TryLock() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock();  }
+-- comparing an atomic.Value --
+//want unsupported: Value).CompareAndSwap
+var v atomic.Value
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); v.CompareAndSwap(1, 2) }
+-- copied atomic --
+//want unsupported: copying a sync/atomic.Int32
+var n atomic.Int32
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); m := n; m.Load() }
+-- copied Once --
+//want unsupported: copying a sync.Once
+var o sync.Once
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); m := o; m.Do(nil) }
+-- changing an atomic in an invariant --
+//want unsupported: an invariant that does more than read variables
+var n atomic.Int32
+//tla:invariant
+func inv() bool { return n.Add(1) > 0 }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock();  }
+-- OnceValue of a type parameter --
+//want unsupported: sync.OnceValue with a type that may depend on a type parameter
+func f[T int](v T) T { return sync.OnceValue(func() T { return v })() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = f(1) }
+-- copied Cond --
+//want unsupported: copying a sync.Cond
+var c = sync.NewCond(&mu)
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); d := *c; d.Signal() }
+-- copied sync.Map --
+//want unsupported: copying a sync.Map
+var m sync.Map
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); n := m; n.Store(1, 2) }
+-- storing in a sync.Map in an invariant --
+//want unsupported: an invariant that does more than read variables
+var m sync.Map
+//tla:invariant
+func inv() bool { m.Store(1, 2); return true }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock();  }
+-- copied RWMutex --
+//want unsupported: copying a sync.RWMutex
+var rw sync.RWMutex
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); m := rw; m.Lock() }
+-- copied mutex --
+//want unsupported: copying a sync.Mutex
+
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); m := mu; m.Lock() }
+-- copied struct with a mutex --
+//want unsupported: copying a sync.Mutex
+type s struct{ mu sync.Mutex }
+var a = s{}
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); b := a; b.mu.Lock() }
+-- mutex passed to a function --
+//want unsupported: copying a sync.Mutex
+func f(mu sync.Mutex) { mu.Lock() }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); f(sync.Mutex{}) }
+-- copied mutex as a result --
+//want unsupported: copying a sync.Mutex
+type s struct{ mu sync.Mutex }
+var a s
+func f() s { return a }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); b := f(); b.mu.Lock() }
+-- copied wait group --
+//want unsupported: copying a sync.WaitGroup
+var wg sync.WaitGroup
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); w := wg; w.Wait() }
+-- largest string --
+//want unsupported: the builtin max with string
+var s = "a"
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); s = max(s, "b") }
+-- channel of floats --
+//want unsupported: values of type float64
+var c chan float64
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); <-c }
+-- channel used in an invariant --
+//want unsupported: an invariant that does more
+var c chan bool
+//tla:invariant
+func inv() bool { return <-c }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- go statement on a method of sync --
+//want unsupported: which has no model
+var wg sync.WaitGroup
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); go wg.Go(func() {}) }
+-- deferred WaitGroup.Go --
+//want unsupported: deferring WaitGroup.Go
+var wg sync.WaitGroup
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); defer wg.Go(func() {}) }
+-- initial value from elsewhere --
+//want unsupported: which has no model
+var y = runtime.NumCPU()
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = y }
+-- address given away in init --
+//want unsupported: float64
+var y = keep(&x)
+var kept = map[float64]*int{}
+func keep(p *int) int { kept[1.5] = p; return 1 }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 2 }
+-- unused code is fine --
+//want ok
+func unused(c chan int) { close(c) }
+
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x++ }

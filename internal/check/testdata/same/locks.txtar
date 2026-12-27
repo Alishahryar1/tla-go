@@ -1,0 +1,103 @@
+Functions: tryMutex tryRWMutex tryDeferred lockers readLockers tryThroughInterface waiter startedLock onceValue onceValues onceValueAtStart lengths extremes longExtremes
+-- programs --
+func b2i(bs ...bool) (n int) { for _, b := range bs { n *= 2; if b { n++ } }; return n }
+func tryMutex() int {
+	var mu sync.Mutex
+	a, b := mu.TryLock(), mu.TryLock()
+	mu.Unlock()
+	return b2i(a, b, mu.TryLock())
+}
+func tryRWMutex() int {
+	var rw sync.RWMutex
+	a, b, c := rw.TryRLock(), rw.TryRLock(), rw.TryLock()
+	rw.RUnlock(); rw.RUnlock()
+	return b2i(a, b, c, rw.TryLock(), rw.TryLock(), rw.TryRLock())
+}
+func tryDeferred() int {
+	var mu sync.Mutex
+	func() { defer mu.TryLock() }()
+	return b2i(mu.TryLock())
+}
+type guarded struct { l sync.Locker; n int }
+func (g *guarded) add(k int) int { g.l.Lock(); defer g.l.Unlock(); g.n += k; return g.n }
+func lockers() (n int) {
+	var mu sync.Mutex
+	var rw sync.RWMutex
+	for i, l := range []sync.Locker{&mu, &rw, rw.RLocker(), &struct{ sync.Mutex }{}} {
+		g := guarded{l: l, n: i}
+		g.add(1)
+		n = n*10 + g.add(1)
+	}
+	return n
+}
+func readLockers() int {
+	var rw sync.RWMutex
+	l := rw.RLocker()
+	l.Lock(); l.Lock()
+	a := rw.TryLock()
+	l.Unlock(); l.Unlock()
+	return b2i(a, rw.TryLock(), l == rw.RLocker())
+}
+type tryer interface { sync.Locker; TryLock() bool }
+func tryThroughInterface() int {
+	var rw sync.RWMutex
+	var t tryer = &rw
+	return b2i(t.TryLock(), t.TryLock())
+}
+func waiter() (n int) {
+	var wg sync.WaitGroup
+	var w interface { Add(int); Done(); Wait() } = &wg
+	w.Add(1)
+	go func() { n = 5; w.Done() }()
+	w.Wait()
+	return n
+}
+func startedLock() int {
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go wg.Done()
+	wg.Wait()
+	mu.Lock()
+	go mu.Unlock()
+	mu.Lock()
+	return 3
+}
+func onceValue() int {
+	calls := 0
+	f := sync.OnceValue(func() int { calls++; return calls * 5 })
+	g := sync.OnceValue[string](func() string { calls += 10; return "a" })
+	if g() != "a" { return 0 }
+	return f()*100 + f() + calls
+}
+type failure struct{ code int }
+func (f *failure) Error() string { return "failed" }
+func onceValues() int {
+	f := sync.OnceValues(func() (*guarded, error) { return &guarded{n: 4}, &failure{3} })
+	g, err := f()
+	h, _ := f()
+	return b2i(g == h)*100 + g.n*10 + err.(*failure).code
+}
+var config = sync.OnceValue(func() int { hits++; return hits })
+func onceValueAtStart() int { return config()*10 + config() }
+func lengths() int {
+	c := make(chan int, 3)
+	var none chan int
+	n := len(c)
+	c <- 1; c <- 2
+	n = n*10 + len(c)
+	<-c
+	n = n*10 + len(c)
+	close(c)
+	return (n*10+len(c))*10 + len(none) + len(make(chan bool))
+}
+func least(ns ...int) int { m := ns[0]; for _, n := range ns { m = min(m, n) }; return m }
+func extremes() int {
+	a, b, c := 3, -7, uint8(200)
+	return max(a, b)*1000 + min(a, b, 2)*100 + int(max(c, 9)) + max(b, a, 5, a+1) + least(4, 2, 8) + min(a)
+}
+func longExtremes() int {
+	d := 1500 * time.Millisecond
+	big := int64(1) << 40
+	return int(max(d, time.Second)/time.Millisecond) + int(min(d, time.Second)/time.Second) + int(max(big, 3)>>38) + int(min(big, 3))
+}

@@ -1,0 +1,45 @@
+-- header --
+package p
+
+import "sync"
+
+type buf struct{ n int }
+var pool = sync.Pool{New: func() any { return new(buf) }}
+var x int
+var wg sync.WaitGroup
+-- not reset --
+//want panic: dirty
+//tla:model
+func model() { b := pool.Get().(*buf); b.n = 1; pool.Put(b); if pool.Get().(*buf).n == 1 { panic("dirty") } }
+-- may be new --
+//want panic: new
+//tla:model
+func model() { b := pool.Get().(*buf); b.n = 1; pool.Put(b); if pool.Get().(*buf).n == 0 { panic("new") } }
+-- used after Put --
+//want data race
+//tla:model
+func model() { wg.Go(func() { b := pool.Get().(*buf); pool.Put(b); b.n++ }); b := pool.Get().(*buf); b.n++; wg.Wait() }
+-- Put twice --
+//want data race
+//tla:model
+func model() { b := pool.Get().(*buf); pool.Put(b); pool.Put(b); wg.Go(func() { pool.Get().(*buf).n++ }); pool.Get().(*buf).n++; wg.Wait() }
+-- one at a time --
+//want ok
+func use() { b := pool.Get().(*buf); b.n = 0; b.n++; if b.n != 1 { panic("shared") }; pool.Put(b) }
+//tla:model
+func model() { for range 2 { wg.Go(use) }; use(); wg.Wait() }
+-- any of them --
+//want panic: second
+//tla:model
+func model() { for i := range 3 { pool.Put(&buf{i}) }; if pool.Get().(*buf).n == 1 { panic("second") } }
+-- none twice --
+//want ok
+//tla:model
+func model() { a := &buf{5}; pool.Put(a); b, c := pool.Get(), pool.Get(); if b == c { panic("twice") } }
+-- in a trace --
+//want invariant: sync.Pool
+//last pool = ["a" 3]
+//tla:model
+func model() { pool.Put(3); pool.Put("a"); x = 1 }
+//tla:invariant
+func zero() bool { return x == 0 }

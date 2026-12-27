@@ -1,0 +1,84 @@
+Violations in other packages are found, and shown where they help: at the line in
+question, or for the standard library at the call.
+-- header --
+package p
+
+import ("container/list"; "sync"; "p/account")
+
+var _ account.Account
+var mu sync.Mutex
+var l = list.New()
+-- account/account.go --
+package account
+
+import "sync"
+
+type Account struct { mu sync.Mutex; Balance int }
+var Opened int
+
+func (a *Account) Withdraw(n int) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.Balance -= n
+}
+func (a *Account) Unsafe(n int) { a.Balance -= n }
+func Open() *Account { Opened++; return &Account{Balance: 100} }
+func (a *Account) Stuck() { a.mu.Lock(); a.mu.Lock() }
+func (a *Account) Close() { a.mu.Unlock() }
+func Must(ok bool) { if !ok { panic("not ok") } }
+-- guarded --
+//want ok
+//tla:model
+func model() { a := account.Open(); go a.Withdraw(60); a.Withdraw(60) }
+-- race in a method --
+//want data race: a.Balance
+//at account.go
+//tla:model
+func model() { a := account.Open(); go a.Unsafe(60); a.Unsafe(60) }
+-- race on a variable --
+//want data race: account.Opened
+//at account.go
+//tla:model
+func model() { go account.Open(); account.Open() }
+-- race on a variable from outside --
+//want data race: write account.Opened
+//at p.go
+//tla:model
+func model() { go func() { account.Opened = 5 }(); account.Opened = 7 }
+-- deadlock --
+//want deadlock: lock a.mu
+//at account.go
+//tla:model
+func model() { account.Open().Stuck() }
+-- unlock --
+//want unlock of unlocked mutex: unlock a.mu
+//at account.go
+//tla:model
+func model() { account.Open().Close() }
+-- panic --
+//want panic: not ok
+//at account.go
+//tla:model
+func model() { account.Must(false) }
+-- invariant --
+//want invariant: write account.Opened
+//at account.go
+//last account.Opened = 1
+//tla:model
+func model() { account.Open() }
+//tla:invariant
+func none() bool { return account.Opened == 0 }
+-- guarded list --
+//want ok
+//tla:model
+func model() { l.PushBack(0); go func() { mu.Lock(); l.PushBack(1); mu.Unlock() }(); mu.Lock(); l.PushBack(2); mu.Unlock() }
+-- race in a list --
+//want data race: (list.go:
+//at p.go
+//tla:model
+func model() { l.PushBack(0); go l.PushBack(1); l.PushBack(2) }
+-- nil list --
+//want panic: nil pointer dereference
+//at p.go
+//tla:model
+func model() { var l *list.List; l.PushBack(1) }

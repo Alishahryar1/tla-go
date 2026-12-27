@@ -9,57 +9,86 @@ import (
 	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
+// writeModule writes the package p and its package bank to a new directory.
+func writeModule(t *testing.T, text, bank string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+
+	err := os.Mkdir(filepath.Join(dir, "bank"), 0o750)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, text := range map[string]string{
+		"go.mod":       "module p\n\ngo 1.26\n",
+		"p.go":         "package p\n\n" + text,
+		"bank/bank.go": "package bank\n\n" + bank,
+	} {
+		err := os.WriteFile(filepath.Join(dir, filepath.FromSlash(name)), []byte(text), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	return dir
+}
+
 func TestRun(t *testing.T) {
+	t.Parallel()
+
 	jar := os.Getenv("TLA2TOOLS_JAR")
 	if jar == "" {
 		jar = filepath.Join("..", "..", ".tools", "tla2tools.jar")
 	}
+
 	const testdata = "../../internal/check/testdata/"
-	endless := t.TempDir()
-	for name, text := range map[string]string{
-		"go.mod": "module p\n\ngo 1.26\n",
-		"p.go":   "package p\n\nvar x int\n\n//tla:model\nfunc model() { for { x++ } }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(endless, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	other := t.TempDir()
-	if err := os.Mkdir(filepath.Join(other, "bank"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for name, text := range map[string]string{
-		"go.mod":       "module p\n\ngo 1.26\n",
-		"p.go":         "package p\n\nimport \"p/bank\"\n\n//tla:model\nfunc model() { go bank.Add(1); bank.Add(2) }\n",
-		"bank/bank.go": "package bank\n\nvar total int\n\nfunc Add(n int) { total += n }\n",
-	} {
-		if err := os.WriteFile(filepath.Join(other, name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
+
+	endless := writeModule(t, "var x int\n\n//tla:model\nfunc model() { for { x++ } }\n", "")
+	other := writeModule(t,
+		"import \"p/bank\"\n\n//tla:model\nfunc model() { go bank.Add(1); bank.Add(2) }\n",
+		"var total int\n\nfunc Add(n int) { total += n }\n")
+
 	tests := []struct {
 		name   string
-		args   []string
+		args   []string // of the check command
 		status int
 		want   string
 	}{
-		{"broken", []string{"check", "-tlc", jar, testdata + "withdraw_broken"}, 1, "balance=-100 mu=locked"},
-		{"fixed", []string{"check", "-tlc", jar, testdata + "withdraw_fixed"}, 0, "ok    twoWithdrawals"},
-		{"endless", []string{"check", "-tlc", jar, "-timeout", "5s", endless}, 2, "did not finish"},
-		{"other package", []string{"check", "-tlc", jar, other}, 1, "bank/bank.go:5 "},
-		{"no TLC", []string{"check", "-tlc", ""}, 2, "TLC not found"},
-		{"no command", nil, 2, "usage:"},
+		{"broken", []string{testdata + "withdraw_broken"}, 1, "balance=-100 mu=locked"},
+		{"fixed", []string{testdata + "withdraw_fixed"}, 0, "ok    twoWithdrawals"},
+		{"endless", []string{"-timeout", "5s", endless}, 2, "did not finish"},
+		{"other package", []string{other}, 1, "bank/bank.go:5 "},
+		{"no TLC", []string{"-tlc", ""}, 2, "TLC not found"},
+		{"unknown flag", []string{"-fast"}, 2, "not defined: -fast"},
+		{"two directories", []string{endless, other}, 2, "usage:"},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			shard.Parallel(t)
-			var out strings.Builder
-			if status := run(tt.args, &out, &out); status != tt.status {
-				t.Errorf("status = %d, want %d", status, tt.status)
-			}
-			if !strings.Contains(out.String(), tt.want) {
-				t.Errorf("output does not contain %q:\n%s", tt.want, out.String())
-			}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			shard.Select(t)
+			t.Parallel()
+			expectRun(t, append([]string{checkCommand, "-tlc", jar}, test.args...), test.status, test.want)
 		})
+	}
+
+	t.Run("no command", func(t *testing.T) {
+		shard.Select(t)
+		t.Parallel()
+		expectRun(t, nil, exitFailed, "usage:")
+	})
+}
+
+func expectRun(t *testing.T, args []string, status int, want string) {
+	t.Helper()
+
+	var out strings.Builder
+
+	got := run(args, &out, &out)
+	if got != status {
+		t.Errorf("status = %d, want %d", got, status)
+	}
+
+	if !strings.Contains(out.String(), want) {
+		t.Errorf("output does not contain %q:\n%s", want, out.String())
 	}
 }

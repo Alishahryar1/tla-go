@@ -1,0 +1,91 @@
+How values are shown in a report.
+-- header --
+package p
+-- recover in an invariant --
+//want ok
+var x int
+
+//tla:model
+func model() { x = 1 }
+
+//tla:invariant
+func inv() bool { return recover() == nil }
+-- atomics --
+//want panic
+//first s = {n:0 on:false p:nil v:nil o:running}
+//last s = {n:2 on:true p:&0 v:"a" o:done}
+import ("sync"; "sync/atomic")
+
+type state struct { n atomic.Int32; on atomic.Bool; p atomic.Pointer[int]; v atomic.Value; o sync.Once }
+var s state
+
+//tla:model
+func model() { s.o.Do(func() { s.n.Add(2); s.on.Store(true); s.p.Store(new(int)); s.v.Store("a") }); panic("stop") }
+-- clock --
+//want invariant
+//last at = start+1m30s
+//last none = never
+import ("sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var at, none time.Time
+//tla:model
+func model() { at = time.Now().Add(90 * time.Second); if none.IsZero() { x = 1 } }
+//tla:invariant
+func notYet() bool { return x == 0 }
+-- maps --
+//want panic
+//first nums = map[]
+//last ages = map["b":2 "z":1]
+//last grid = map[{x:1 y:2}:nil {x:2 y:1}:&{x:3 y:4}]
+//last nums = map[0:true 1:true 2:true 3:true 4:true 5:true 6:true 7:true 8:true 9:true ...]
+//last kinds = map["b":"string" 1:"int"]
+//last deep = map[1:map[2:map[...]]]
+type point struct{ x, y int }
+var ages map[string]int
+var grid = map[point]*point{{2, 1}: {3, 4}, {1, 2}: nil}
+var nums = map[int]bool{}
+var kinds = map[any]string{1: "int", "b": "string"}
+var deep = map[int]map[int]map[int]int{1: {2: {3: 4}}}
+
+//tla:model
+func model() { ages = map[string]int{"z": 1}; ages["b"] = 2; for i := range 12 { nums[i] = true }; if len(grid)+len(kinds)+len(deep) == 5 { panic("stop") } }
+-- slices --
+//want invariant
+//last items = [{n:1 tags:["a"]} {n:2 tags:nil}]
+//last none = nil
+//last pair = [true false]
+type item struct { n int; tags []string }
+var items []item
+var none []int
+var pair = [2]bool{true, false}
+var done bool
+
+//tla:model
+func model() { items = append(items, item{1, []string{"a"}}, item{n: 2}); done = none == nil && pair[0] }
+//tla:invariant
+func notDone() bool { return !done }
+-- structs --
+//want invariant
+//last acct = &{owner:"" mu:locked balance:7 version:0}
+import "sync"
+
+type Account struct {
+	owner   string
+	mu      sync.Mutex
+	balance int
+	version int
+}
+
+var acct = &Account{balance: 100}
+var other Account
+var total int
+var totalMu sync.Mutex
+
+//tla:model
+func model() { acct.mu.Lock(); acct.balance = 7 }
+//tla:invariant
+func notSeven() bool { return acct.balance != 7 }

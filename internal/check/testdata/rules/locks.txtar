@@ -1,0 +1,115 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var rw sync.RWMutex
+var wg sync.WaitGroup
+var x int
+-- one gets it --
+//want ok
+func try() { if mu.TryLock() { x++; mu.Unlock() } }
+//tla:model
+func model() { go try(); go try(); try() }
+-- it may fail --
+//want panic: try to lock mu
+//tla:model
+func model() { go func() { mu.Lock(); mu.Unlock() }(); if !mu.TryLock() { panic("busy") }; mu.Unlock() }
+-- it may work --
+//want panic: free
+//tla:model
+func model() { go func() { mu.Lock(); mu.Unlock() }(); if mu.TryLock() { panic("free") } }
+-- used without the lock --
+//want data race: x
+func try() { mu.TryLock(); x++ }
+//tla:model
+func model() { go try(); try() }
+-- unlock after a failure --
+//want unlock of unlocked mutex: unlock mu
+//tla:model
+func model() { mu.Lock(); mu.TryLock(); mu.Unlock(); mu.Unlock() }
+-- readers try together --
+//want ok
+func try() { if !rw.TryRLock() { panic("busy") }; rw.RUnlock() }
+//tla:model
+func model() { go try(); try() }
+-- no reader while a writer waits --
+//want panic: try to read-lock rw
+//tla:model
+func model() { rw.RLock(); go func() { rw.Lock() }(); if !rw.TryRLock() { panic("writer first") } }
+-- no writer while there is a reader --
+//want ok
+func write() { if rw.TryLock() { x++; rw.Unlock() } }
+//tla:model
+func model() { go write(); rw.RLock(); _ = x; rw.RUnlock() }
+-- trying nil --
+//want panic: nil pointer
+//tla:model
+func model() { var p *sync.Mutex; p.TryLock() }
+-- mutex as a Locker --
+//want ok
+func add(l sync.Locker) { l.Lock(); x++; l.Unlock() }
+//tla:model
+func model() { go add(&mu); go add(&mu) }
+-- different Lockers --
+//want data race: write x
+func add(l sync.Locker) { l.Lock(); x++; l.Unlock() }
+//tla:model
+func model() { go add(&mu); go add(&rw) }
+-- write with an RLocker --
+//want data race: write x
+func add(l sync.Locker) { l.Lock(); x++; l.Unlock() }
+//tla:model
+func model() { go add(rw.RLocker()); go add(rw.RLocker()) }
+-- locked twice as a Locker --
+//want deadlock: lock a sync.Mutex
+var l sync.Locker = &mu
+//tla:model
+func model() { l.Lock(); l.Lock() }
+-- RLocker waits --
+//want deadlock: read-lock a sync.RWMutex
+var l = rw.RLocker()
+//tla:model
+func model() { rw.Lock(); l.Lock() }
+-- Locker waits for readers --
+//want deadlock: lock a sync.RWMutex (waiting for readers)
+//tla:model
+func model() { var l sync.Locker = &rw; rw.RLock(); l.Lock() }
+-- unlock of an unlocked Locker --
+//want unlock of unlocked mutex: unlock a sync.Mutex
+//tla:model
+func model() { var l sync.Locker = &mu; l.Unlock() }
+-- one value --
+//want ok
+var get = sync.OnceValue(func() *int { x++; return &x })
+//tla:model
+func model() { p := make(chan *int, 1); go func() { p <- get() }(); q := get(); if <-p != q || *q != 1 { panic("twice") } }
+-- value too late --
+//want deadlock: call a sync.Once
+var get = sync.OnceValue(func() int { mu.Lock(); return 1 })
+//tla:model
+func model() { mu.Lock(); go get(); get() }
+-- length changes --
+//want panic: read len(c)
+//tla:model
+func model() { c := make(chan int, 1); go func() { c <- 1 }(); if len(c) == 1 { panic("full") } }
+-- check then receive --
+//want deadlock: receive from c
+var c = make(chan int, 1)
+func take() { if len(c) > 0 { <-c }; wg.Done() }
+//tla:model
+func model() { c <- 1; wg.Add(2); go take(); go take(); wg.Wait() }
+-- length in an invariant --
+//want invariant: send
+var c = make(chan int, 2)
+//tla:model
+func model() { go func() { c <- 1 }(); c <- 2 }
+//tla:invariant
+func notFull() bool { return len(c) < 2 }
+-- extremes in an invariant --
+//want invariant: write x
+//tla:model
+func model() { x = 1; x = 5 }
+//tla:invariant
+func small() bool { return max(x, 2) == 2 && min(x, 0) == 0 }

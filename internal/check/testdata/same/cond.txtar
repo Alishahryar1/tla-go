@@ -1,0 +1,75 @@
+Functions: handsOver wakesAll firstComesFirst readers nobodyWaits withoutLocker
+-- programs --
+func handsOver() (sum int) {
+	var mu sync.Mutex
+	cond := sync.NewCond(&mu)
+	var queue []int
+	go func() {
+		for i := 1; i <= 2; i++ { mu.Lock(); queue = append(queue, i); mu.Unlock(); cond.Signal() }
+	}()
+	for range 2 {
+		mu.Lock()
+		for len(queue) == 0 { cond.Wait() }
+		sum = sum*10 + queue[0]
+		queue = queue[1:]
+		mu.Unlock()
+	}
+	return sum
+}
+type gate struct { mu sync.Mutex; cond sync.Cond; open bool; passed int }
+func (g *gate) pass(wg *sync.WaitGroup) {
+	defer wg.Done()
+	g.cond.L.Lock()
+	defer g.cond.L.Unlock()
+	for !g.open { g.cond.Wait() }
+	g.passed++
+}
+func (g *gate) unlock() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	defer g.cond.Broadcast()
+	g.open = true
+}
+func wakesAll() int {
+	g := &gate{}
+	g.cond.L = &g.mu
+	var wg sync.WaitGroup
+	wg.Add(2)
+	for range 2 { go g.pass(&wg) }
+	g.unlock()
+	wg.Wait()
+	return g.passed
+}
+func firstComesFirst() (order int) {
+	var mu sync.Mutex
+	cond := sync.Cond{L: &mu}
+	waits, woken := make(chan bool), make(chan int)
+	for i := 1; i <= 3; i++ {
+		go func() { mu.Lock(); waits <- true; cond.Wait(); mu.Unlock(); woken <- i }()
+		<-waits
+	}
+	mu.Lock()
+	mu.Unlock()
+	for range 3 { cond.Signal(); order = order*10 + <-woken }
+	return order
+}
+func readers() int {
+	var rw sync.RWMutex
+	cond := sync.NewCond(rw.RLocker())
+	ready, done := false, make(chan int)
+	go func() { cond.L.Lock(); for !ready { cond.Wait() }; cond.L.Unlock(); done <- 5 }()
+	rw.Lock(); ready = true; rw.Unlock()
+	cond.Broadcast()
+	return <-done
+}
+func nobodyWaits() int {
+	cond := sync.NewCond(&sync.Mutex{})
+	cond.Signal(); cond.Broadcast()
+	return 1
+}
+func withoutLocker() (n int) {
+	defer func() { if recover() != nil { n = 2 } }()
+	var cond sync.Cond
+	cond.Wait()
+	return 1
+}

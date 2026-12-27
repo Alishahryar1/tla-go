@@ -1,0 +1,146 @@
+Functions: basics nilMap literals shares keyTypes anyKeys values methods ranges rangeAndDelete rangeAndChange rangeAndClear leavesRange nestedRange continuesRange reassigned deferred captured initialized
+-- programs --
+type pair struct { a, b int }
+type named struct { v any; s string }
+type registry struct { byName map[string]*pair; count int }
+type set map[int]bool
+func (s set) add(n int) set { s[n] = true; return s }
+type shape interface{ area() int }
+type square int
+func (s square) area() int { return int(s * s) }
+
+func basics() (n int) {
+	bit := 1
+	check := func(ok bool) { if ok { n += bit }; bit *= 2 }
+	m := make(map[string]int)
+	v, ok := m["a"]
+	check(v == 0 && !ok && len(m) == 0)
+	m["a"] = 3
+	m["b"]++
+	m["b"] += 4
+	v, ok = m["b"]
+	check(v == 5 && ok && len(m) == 2 && m["a"] == 3)
+	m["a"] = 0
+	v, ok = m["a"]
+	check(v == 0 && ok && len(m) == 2)
+	delete(m, "a"); delete(m, "x")
+	_, ok = m["a"]
+	check(!ok && len(m) == 1)
+	clear(m)
+	check(len(m) == 0 && m["b"] == 0 && m != nil)
+	return n
+}
+func nilMap() (n int) {
+	var m map[int]int
+	v, ok := m[1]
+	delete(m, 1); clear(m)
+	for range m { n += 100 }
+	if m == nil && len(m) == 0 && v == 0 && !ok { n++ }
+	return n
+}
+func literals() int {
+	m := map[int]string{1: "a", 2: "b", -3: "c"}
+	g := map[pair]pair{{1, 2}: {3, 4}, {5, 6}: {7, 8}}
+	if m[1]+m[2]+m[-3] == "abc" && g[pair{5, 6}].b == 8 && g[pair{5, 7}] == (pair{}) { return len(m)*10 + len(g) }
+	return 0
+}
+func shares() int {
+	m := map[int]int{1: 1}
+	o := m
+	change(o)
+	return m[1]*100 + m[2]*10 + len(m)
+}
+func change(m map[int]int) { m[1] = 5; m[2] = 6; m = nil; _ = m }
+func keyTypes() (n int) {
+	p, q := &pair{1, 2}, &pair{1, 2}
+	byPtr := map[*pair]int{p: 1, q: 2}
+	if byPtr[p] == 1 && byPtr[q] == 2 && byPtr[nil] == 0 { n += 1 }
+	byArray := map[[2]string]int{{"a", "b"}: 3}
+	if byArray[[2]string{"a", "b"}] == 3 && byArray[[2]string{"b", "a"}] == 0 { n += 2 }
+	byBool := map[bool]int{true: 4}
+	if byBool[true] == 4 && byBool[false] == 0 { n += 4 }
+	c := make(chan int)
+	byChan := map[chan int]bool{c: true}
+	if byChan[c] && !byChan[nil] { n += 8 }
+	return n
+}
+func anyKeys() (n int) {
+	m := map[any]int{1: 1, "1": 2, int8(1): 3, true: 4, nil: 5, pair{1, 2}: 6, square(1): 7}
+	if len(m) == 7 && m[1] == 1 && m["1"] == 2 && m[int8(1)] == 3 && m[true] == 4 && m[nil] == 5 { n += 1 }
+	if m[pair{1, 2}] == 6 && m[pair{2, 1}] == 0 && m[square(1)] == 7 && m[int16(1)] == 0 { n += 2 }
+	s := map[named]int{{1, "a"}: 1, {"x", "a"}: 2, {named{2, "b"}, "a"}: 3}
+	if s[named{"x", "a"}] == 2 && s[named{named{2, "b"}, "a"}] == 3 && s[named{nil, "a"}] == 0 { n += 4 }
+	delete(m, any(1)); delete(m, any("1"))
+	if len(m) == 5 && m[int8(1)] == 3 { n += 8 }
+	return n
+}
+func values() (n int) {
+	slices := map[string][]int{}
+	slices["a"] = append(slices["a"], 1)
+	slices["a"] = append(slices["a"], 2)
+	if len(slices["a"]) == 2 && slices["a"][1] == 2 && slices["b"] == nil { n += 1 }
+	nested := map[int]map[int]int{}
+	if nested[1] == nil { nested[1] = map[int]int{} }
+	nested[1][2] = 3
+	if nested[1][2] == 3 && nested[2][2] == 0 { n += 2 }
+	r := registry{byName: map[string]*pair{"x": {1, 2}}}
+	r.byName["x"].b = 9
+	if r.byName["x"].b == 9 && r.byName["y"] == nil { n += 4 }
+	funcs := map[string]func(int) int{"double": func(i int) int { return 2 * i }}
+	if funcs["double"](4) == 8 && funcs["half"] == nil { n += 8 }
+	shapes := map[string]shape{"s": square(3)}
+	if shapes["s"].area() == 9 { n += 16 }
+	st := map[int]pair{1: {1, 2}}
+	p := st[1]
+	p.a = 7
+	if st[1].a == 1 { n += 32 }
+	return n
+}
+func methods() int { s := set{}; s.add(1).add(2).add(1); if s[1] && !s[3] { return len(s) }; return 0 }
+func ranges() int {
+	m := map[int]int{1: 10, 2: 20, 3: 30}
+	keys, vals, rounds := 0, 0, 0
+	for k, v := range m { keys += k; vals += v }
+	for k := range m { keys += k }
+	for range m { rounds++ }
+	return keys*10000 + vals*10 + rounds
+}
+func rangeAndDelete() int {
+	m := map[int]bool{1: true, 2: false, 3: true, 4: false}
+	for k, keep := range m { if !keep { delete(m, k) } }
+	if !m[1] || !m[3] { return 0 }
+	return len(m)
+}
+func rangeAndChange() int {
+	m := map[int]int{1: 1, 2: 2, 3: 3}
+	n := 0
+	for k := range m { m[k] *= 2; n += m[k] }
+	return n*100 + m[1] + m[2] + m[3]
+}
+func rangeAndClear() int { n := 0; m := map[int]int{1: 1, 2: 2}; for range m { n++; clear(m) }; return n }
+func leavesRange() int {
+	m := map[int]int{1: 1, 2: 2, 3: 3}
+	n := 0
+	for range 3 { for range m { n++; break } }
+	for k := range m { if k > 0 { return n*10 + first(m) } }
+	return 0
+}
+func first(m map[int]int) int { for _, v := range m { return v*0 + 1 }; return 0 }
+func nestedRange() int { n := 0; m := map[int]int{1: 1, 2: 2}; for a := range m { for b := range m { n = n + a*b } }; return n }
+func continuesRange() int {
+	n := 0
+outer:
+	for k := range map[int]int{1: 1, 2: 2, 3: 3} {
+		for j := range map[int]int{5: 5} { if k == 2 { continue outer }; n += j }
+		n += k
+	}
+	return n
+}
+func reassigned() int { m := map[int]int{1: 1, 2: 2}; n := 0; for k := range m { m = nil; n += k }; return n }
+func deferred() int { m := map[int]int{1: 1, 2: 2}; func() { k := 1; defer delete(m, k); k = 2; m[3] = 3 }(); return len(m)*10 + m[2] }
+func captured() int { m := map[string]int{}; inc := func(s string) { m[s]++ }; inc("a"); inc("a"); inc("b"); return m["a"]*10 + m["b"] }
+func initialized() int { return primes[2] + primes[3] + len(primes)*100 + squares[3] }
+var primes = map[int]int{2: 20, 3: 30}
+var squares = map[int]int{}
+func init() { for i := range 4 { squares[i] = i * i } }
+var unused = map[string]float64{"a": 1.5}

@@ -28,6 +28,7 @@ const userTypes = "user"
 // If that is because of a package that is not followed, needs is its path.
 type generated struct{ pkg, name, why, needs string }
 
+// generator writes the functions for single calls.
 type generator struct {
 	pkgs  []*packages.Package
 	pkg   *packages.Package // of the current call
@@ -37,30 +38,53 @@ type generator struct {
 	src   map[string]*strings.Builder // by package
 }
 
+// request is a call that gets a function of its own.
+type request struct {
+	call    *ast.CallExpr
+	name    string // of the function
+	generic bool   // whether the call is in a generic function
+}
+
+// dependent says why a call in a generic function is not supported.
+const dependent = "a type that may depend on a type parameter"
+
+// knows reports whether the function for the call can use typ.
+func (r *request) knows(typ types.Type) bool { return !r.generic || hasNoTypeParams(typ) }
+
 func newGenerator(pkgs []*packages.Package) *generator {
-	g := &generator{pkgs: pkgs, types: types.NewPackage(userTypes, userTypes), calls: map[token.Pos]generated{},
-		src: map[string]*strings.Builder{"errors": {}, "sync": {}}}
-	for _, pkg := range pkgs {
-		g.pkg = pkg
-		g.addCalls()
+	gen := &generator{
+		pkgs:  pkgs,
+		pkg:   nil,
+		needs: "",
+		types: types.NewPackage(userTypes, userTypes),
+		calls: map[token.Pos]generated{},
+		src:   map[string]*strings.Builder{pathErrors: {}, pathSync: {}},
 	}
-	g.types.MarkComplete()
-	return g
+	for _, pkg := range pkgs {
+		gen.pkg = pkg
+		gen.addCalls()
+	}
+
+	gen.types.MarkComplete()
+
+	return gen
 }
 
 func (g *generator) addCalls() {
-	pkg := g.pkg
-	for _, file := range pkg.Syntax {
+	for _, file := range g.pkg.Syntax {
 		for _, decl := range file.Decls {
 			generic := false
-			if fd, ok := decl.(*ast.FuncDecl); ok {
-				sig := pkg.TypesInfo.Defs[fd.Name].Type().(*types.Signature)
+
+			if function, ok := decl.(*ast.FuncDecl); ok {
+				sig := as[types.Func](g.pkg.TypesInfo.Defs[function.Name]).Signature()
 				generic = sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0
 			}
-			ast.Inspect(decl, func(n ast.Node) bool {
-				if call, ok := n.(*ast.CallExpr); ok {
+
+			ast.Inspect(decl, func(node ast.Node) bool {
+				if call, ok := node.(*ast.CallExpr); ok {
 					g.call(call, generic)
 				}
+
 				return true
 			})
 		}
@@ -73,305 +97,418 @@ func (g *generator) source(pkg string) string {
 	if g.types.Scope().Len() > 0 {
 		head += fmt.Sprintf("import %q\n\nvar _ %s.T1\n\n", userTypes, userTypes)
 	}
+
 	return head + g.src[pkg].String()
 }
 
 func (g *generator) call(call *ast.CallExpr, generic bool) {
-	fn, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Func)
+	method, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Func)
 	if !ok {
 		return
 	}
-	pkg, name, why := "errors", fmt.Sprintf("call%d", len(g.calls)+1), ""
+
+	req := &request{call: call, name: fmt.Sprintf("call%d", len(g.calls)+1), generic: generic}
+	pkg := pathErrors
 	g.needs = ""
-	switch fn.FullName() {
+
+	var why string
+
+	switch method.FullName() {
 	case "errors.As":
-		why = g.as(name, call, generic)
+		why = g.callAs(req)
 	case "errors.AsType":
-		why = g.asType(name, call, generic)
+		why = g.callAsType(req)
 	case "fmt.Errorf":
-		why = g.formatted(name, call, generic, "vdstTw")
+		why = g.callFormat(req, "vdstTw")
 	case "fmt.Sprintf":
-		why = g.formatted(name, call, generic, "vdstT")
+		why = g.callFormat(req, "vdstT")
 	case "sync.OnceValue", "sync.OnceValues":
-		pkg = "sync"
-		why = g.once(name, call, generic)
+		pkg = pathSync
+		why = g.callOnce(req)
 	default:
 		return
 	}
+
 	if why != "" {
-		why = fn.FullName() + " with " + why
+		why = method.FullName() + " with " + why
 	}
-	g.calls[call.Lparen] = generated{pkg, name, why, g.needs}
+
+	g.calls[call.Lparen] = generated{pkg, req.name, why, g.needs}
 }
 
-// alias returns a name for t in the generated file.
-func (g *generator) alias(t types.Type) string {
+// alias returns a name for typ in the generated file.
+func (g *generator) alias(typ types.Type) string {
 	obj := types.NewTypeName(token.NoPos, g.types, fmt.Sprintf("T%d", g.types.Scope().Len()+1), nil)
-	types.NewAlias(obj, t)
+	types.NewAlias(obj, typ)
 	g.types.Scope().Insert(obj)
+
 	return userTypes + "." + obj.Name()
 }
 
-func (g *generator) as(name string, call *ast.CallExpr, generic bool) string {
-	if len(call.Args) != 2 {
+func (g *generator) callAs(req *request) string {
+	last := len(req.call.Args) - 1
+	if last == 0 {
 		return "the results of a call"
 	}
-	t := g.pkg.TypesInfo.TypeOf(call.Args[1])
-	ptr, ok := t.Underlying().(*types.Pointer)
-	if generic && !hasNoTypeParams(t) {
-		return "a type that may depend on a type parameter"
+
+	typ := g.pkg.TypesInfo.TypeOf(req.call.Args[last])
+	if !req.knows(typ) {
+		return dependent
 	}
-	if !ok || !types.IsInterface(ptr.Elem()) && !isError(ptr.Elem()) {
-		return "a target of type " + shortType(t)
+
+	target, ok := typ.Underlying().(*types.Pointer)
+	if !ok || !types.IsInterface(target.Elem()) && !isError(target.Elem()) {
+		return "a target of type " + shortName(typ)
 	}
-	fmt.Fprintf(g.src["errors"], "func %s(err error, target any) bool {\n\tt, _ := target.(*%s)\n\treturn as(err, t)\n}\n\n", name, g.alias(ptr.Elem()))
+
+	fmt.Fprintf(g.src[pathErrors],
+		"func %s(err error, target any) bool {\n\tt, _ := target.(*%s)\n\treturn as(err, t)\n}\n\n",
+		req.name, g.alias(target.Elem()))
+
 	return ""
 }
 
-func (g *generator) asType(name string, call *ast.CallExpr, generic bool) string {
-	t := g.pkg.TypesInfo.TypeOf(call).(*types.Tuple).At(0).Type()
-	if generic && !hasNoTypeParams(t) {
-		return "a type that may depend on a type parameter"
+func (g *generator) callAsType(req *request) string {
+	typ := as[types.Tuple](g.pkg.TypesInfo.TypeOf(req.call)).At(0).Type()
+	if !req.knows(typ) {
+		return dependent
 	}
-	alias := g.alias(t)
-	fmt.Fprintf(g.src["errors"], "func %s(err error) (%s, bool) { return asType[%s](err) }\n\n", name, alias, alias)
+
+	alias := g.alias(typ)
+	fmt.Fprintf(g.src[pathErrors],
+		"func %s(err error) (%s, bool) { return asType[%s](err) }\n\n", req.name, alias, alias)
+
 	return ""
 }
 
-// once writes a function that does what sync.OnceValue or OnceValues does.
-func (g *generator) once(name string, call *ast.CallExpr, generic bool) string {
-	var results, vars []string
-	for v := range g.pkg.TypesInfo.TypeOf(call).(*types.Signature).Results().Variables() {
-		if generic && !hasNoTypeParams(v.Type()) {
-			return "a type that may depend on a type parameter"
+// callOnce writes a function that does what sync.OnceValue or OnceValues does.
+func (g *generator) callOnce(req *request) string {
+	results := as[types.Signature](g.pkg.TypesInfo.TypeOf(req.call)).Results()
+	typs, vars := make([]string, results.Len()), make([]string, results.Len())
+
+	for index := range typs {
+		typ := results.At(index).Type()
+		if !req.knows(typ) {
+			return dependent
 		}
-		results = append(results, g.alias(v.Type()))
-		vars = append(vars, fmt.Sprintf("v%d", len(vars)+1))
+
+		typs[index], vars[index] = g.alias(typ), fmt.Sprintf("v%d", index+1)
 	}
-	typ, vals := "func() ("+strings.Join(results, ", ")+")", strings.Join(vars, ", ")
-	fmt.Fprintf(g.src["sync"], "func %s(f %s) %s {\n", name, typ, typ)
-	for i, v := range vars {
-		fmt.Fprintf(g.src["sync"], "\tvar %s %s\n", v, results[i])
+
+	typ, vals, out := "func() ("+strings.Join(typs, ", ")+")", strings.Join(vars, ", "), g.src[pathSync]
+	fmt.Fprintf(out, "func %s(f %s) %s {\n", req.name, typ, typ)
+
+	for i, name := range vars {
+		fmt.Fprintf(out, "\tvar %s %s\n", name, typs[i])
 	}
-	fmt.Fprintf(g.src["sync"], "\tonce := OnceFunc(func() { %s = f() })\n\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", vals, typ, vals)
+
+	fmt.Fprintf(out, "\tonce := OnceFunc(func() { %s = f() })\n", vals)
+	fmt.Fprintf(out, "\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", typ, vals)
+
 	return ""
 }
 
-// formatted writes a function that takes the arguments after the format. It
+// formatter is a function in the making that takes the arguments after a format.
+type formatter struct {
+	*generator
+
+	req     *request
+	params  []string
+	text    []string        // expressions for the parts of the text
+	wrapped []string        // the arguments for w
+	body    strings.Builder // what comes before the text
+}
+
+// callFormat writes a function that takes the arguments after the format. It
 // returns an error if verbs, the supported ones, has w, and otherwise a string.
-func (g *generator) formatted(name string, call *ast.CallExpr, generic bool, verbs string) string {
-	if call.Ellipsis.IsValid() {
+func (g *generator) callFormat(req *request, verbs string) string {
+	if req.call.Ellipsis.IsValid() {
 		return "arguments in a slice"
 	}
-	format := g.pkg.TypesInfo.Types[call.Args[0]].Value
+
+	format := g.pkg.TypesInfo.Types[req.call.Args[0]].Value
 	if format == nil {
 		return "a format that is not constant"
 	}
-	args := call.Args[1:]
-	var params, text, wrapped []string
-	var body strings.Builder
-	n, rest := 0, constant.StringVal(format)
-	for {
-		literal, after, found := strings.Cut(rest, "%")
-		text = append(text, strconv.Quote(literal))
-		if !found {
-			break
-		}
-		if after == "" {
-			return "% at the end of the format"
-		}
-		verb := after[0]
-		rest = after[1:]
-		if verb == '%' {
-			text = append(text, `"%"`)
-			continue
-		}
-		if !strings.ContainsRune(verbs, rune(verb)) {
-			return fmt.Sprintf("%%%c in the format", verb)
-		}
-		n++
-		if n > len(args) {
-			break
-		}
-		if verb == 'T' {
-			params = append(params, fmt.Sprintf("a%d any", n))
-			text = append(text, fmt.Sprintf("typeName(a%d)", n))
-			continue
-		}
-		t := g.pkg.TypesInfo.TypeOf(args[n-1])
-		if generic && !hasNoTypeParams(t) {
-			return "a type that may depend on a type parameter"
-		}
-		if types.IsInterface(t) && !isError(t) && (verb == 'v' || verb == 's') {
-			if g.hasFormatter() {
-				return fmt.Sprintf("%%%c for a value that may format itself", verb)
-			}
-			params = append(params, fmt.Sprintf("a%d any", n))
-			text = append(text, fmt.Sprintf("format%c(a%d)", unicode.ToUpper(rune(verb)), n))
-			continue
-		}
-		v := fmt.Sprintf("v%d", n)
-		typ, expr, ok := g.format(verb, t, v)
-		if !ok {
-			return fmt.Sprintf("%%%c for a value of type %s", verb, shortType(t))
-		}
-		params = append(params, fmt.Sprintf("a%d any", n))
-		fmt.Fprintf(&body, "\t%s, _ := a%d.(%s)\n", v, n, typ)
-		switch {
-		case isBool(t):
-			fmt.Fprintf(&body, "\ts%d := \"false\"\n\tif %s {\n\t\ts%d = \"true\"\n\t}\n", n, v, n)
-			expr = fmt.Sprintf("s%d", n)
-		case strings.HasSuffix(expr, "()"): // a method
-			none := "<nil>"
-			if verb != 'v' {
-				none = fmt.Sprintf("%%!%c(<nil>)", verb)
-			}
-			fmt.Fprintf(&body, "\ts%d := %q\n\tif %s != nil {\n\t\ts%d = %s\n\t}\n", n, none, v, n, expr)
-			expr = fmt.Sprintf("s%d", n)
-		}
-		text = append(text, expr)
-		if verb == 'w' {
-			wrapped = append(wrapped, v)
-		}
+
+	out := new(formatter)
+	out.generator, out.req = g, req
+
+	why := out.addFormat(constant.StringVal(format), verbs)
+	if why != "" {
+		return why
 	}
-	if n != len(args) {
-		return "arguments that do not match the format"
-	}
+
 	typ, result := "error", "&errorString{text}"
+
 	switch {
 	case !strings.Contains(verbs, "w"):
 		typ, result = "string", "text"
-	case len(wrapped) == 1:
-		result = fmt.Sprintf("&wrapError{text, %s}", wrapped[0])
-	case len(wrapped) > 1:
-		result = fmt.Sprintf("&wrapErrors{text, notNil([]error{%s})}", strings.Join(wrapped, ", "))
+	case len(out.wrapped) == 1:
+		result = fmt.Sprintf("&wrapError{text, %s}", out.wrapped[0])
+	case len(out.wrapped) > 1:
+		result = fmt.Sprintf("&wrapErrors{text, notNil([]error{%s})}", strings.Join(out.wrapped, ", "))
 	}
-	fmt.Fprintf(g.src["errors"], "func %s(%s) %s {\n%s\ttext := %s\n\treturn %s\n}\n\n",
-		name, strings.Join(params, ", "), typ, body.String(), strings.Join(text, " + "), result)
+
+	fmt.Fprintf(g.src[pathErrors], "func %s(%s) %s {\n%s\ttext := %s\n\treturn %s\n}\n\n",
+		req.name, strings.Join(out.params, ", "), typ, out.body.String(), strings.Join(out.text, " + "), result)
+
 	return ""
 }
 
-// digits returns an expression for the text of the number v of type t.
-func digits(v string, t types.Type) string {
-	if isUnsigned(t) {
-		return "utoa(uint64(" + v + "))"
+// addFormat adds the text of the format and its arguments, or returns why it cannot.
+func (f *formatter) addFormat(format, verbs string) string {
+	const mismatch = "arguments that do not match the format"
+
+	args := f.req.call.Args[1:]
+
+	for {
+		literal, after, found := strings.Cut(format, "%")
+		f.text = append(f.text, strconv.Quote(literal))
+
+		if !found {
+			break
+		}
+
+		if after == "" {
+			return "% at the end of the format"
+		}
+
+		verb := rune(after[0])
+		format = after[1:]
+
+		switch {
+		case verb == '%':
+			f.text = append(f.text, `"%"`)
+		case !strings.ContainsRune(verbs, verb):
+			return fmt.Sprintf("%%%c in the format", verb)
+		case len(f.params) == len(args):
+			return mismatch
+		default:
+			why := f.addArg(verb, f.pkg.TypesInfo.TypeOf(args[len(f.params)]))
+			if why != "" {
+				return why
+			}
+		}
 	}
-	return "itoa(int(" + v + "))"
+
+	if len(f.params) != len(args) {
+		return mismatch
+	}
+
+	return ""
 }
 
-// format returns how the generated code formats a value v of type t: the type
-// that it needs v to have, and an expression for the text. Unlike in Go, a
-// panic in the method of an argument ends the program.
-func (g *generator) format(verb byte, t types.Type, v string) (typ, expr string, ok bool) {
-	if verb == 'd' {
-		return g.alias(t), digits(v, t), isNumber(t)
-	}
-	if verb == 't' {
-		return g.alias(t), v, isBool(t)
-	}
-	if isError(t) {
-		return "error", v + ".Error()", g.known(t, "Error")
-	}
-	if verb == 'w' || types.IsInterface(t) {
-		return "", "", false
-	}
-	if hasMethod(t, "String", types.Typ[types.String]) {
-		return "interface{ String() string }", v + ".String()", g.known(t, "String")
-	}
+// addArg adds an argument of type typ that is formatted with verb, or returns why it
+// cannot.
+func (f *formatter) addArg(verb rune, typ types.Type) string {
+	num := len(f.params) + 1
+	param := fmt.Sprintf("a%d", num)
+	f.params = append(f.params, param+" any")
+
 	switch {
-	case verb == 'v' && isNumber(t):
-		return g.alias(t), digits(v, t), true
-	case verb == 'v' && isBool(t):
-		return g.alias(t), v, true
+	case verb == 'T':
+		f.text = append(f.text, "typeName("+param+")")
+
+		return ""
+	case !f.req.knows(typ):
+		return dependent
+	case types.IsInterface(typ) && !isError(typ) && (verb == 'v' || verb == 's'):
+		if f.hasFormatter() {
+			return fmt.Sprintf("%%%c for a value that may format itself", verb)
+		}
+
+		f.text = append(f.text, fmt.Sprintf("format%c(%s)", unicode.ToUpper(verb), param))
+
+		return ""
 	}
-	return g.alias(t), "string(" + v + ")", isString(t)
+
+	val := fmt.Sprintf("v%d", num)
+
+	form, ok := f.format(verb, typ, val)
+	if !ok {
+		return fmt.Sprintf("%%%c for a value of type %s", verb, shortName(typ))
+	}
+
+	fmt.Fprintf(&f.body, "\t%s, _ := %s.(%s)\n", val, param, form.typ)
+	f.addText(verb, form, val, fmt.Sprintf("s%d", num))
+
+	return ""
 }
 
-// known reports whether formatting a value of type t only runs its method name,
+// addText adds the text of val, which has been formatted with verb. If that takes
+// more than an expression, it is put in a variable called name.
+func (f *formatter) addText(verb rune, form formatted, val, name string) {
+	if verb == 'w' {
+		f.wrapped = append(f.wrapped, val)
+	}
+
+	switch {
+	case form.method:
+		none := "<nil>"
+		if verb != 'v' {
+			none = fmt.Sprintf("%%!%c(<nil>)", verb)
+		}
+
+		fmt.Fprintf(&f.body, "\t%s := %q\n\tif %s != nil {\n\t\t%s = %s\n\t}\n", name, none, val, name, form.expr)
+	case form.expr == val: // a bool
+		fmt.Fprintf(&f.body, "\t%s := \"false\"\n\tif %s {\n\t\t%s = \"true\"\n\t}\n", name, val, name)
+	default:
+		name = form.expr
+	}
+
+	f.text = append(f.text, name)
+}
+
+// digits returns an expression for the text of the number val of type typ.
+func digits(val string, typ types.Type) string {
+	if isUnsigned(typ) {
+		return "utoa(uint64(" + val + "))"
+	}
+
+	return "itoa(int(" + val + "))"
+}
+
+// formatted is how the generated code formats a value.
+type formatted struct {
+	typ    string // that it needs the value to have
+	expr   string // for the text
+	method bool   // whether that is a call of a method of the value
+}
+
+// format returns how the generated code formats a value val of type typ, if it can.
+// Unlike in Go, a panic in the method of an argument ends the program.
+func (g *generator) format(verb rune, typ types.Type, val string) (formatted, bool) {
+	switch {
+	case verb == 'd':
+		return formatted{g.alias(typ), digits(val, typ), false}, isNumber(typ)
+	case verb == 't':
+		return formatted{g.alias(typ), val, false}, isBool(typ)
+	case isError(typ):
+		return formatted{"error", val + ".Error()", true}, g.known(typ, "Error")
+	case verb == 'w' || types.IsInterface(typ):
+		return formatted{"", "", false}, false
+	case hasMethod(typ, "String", types.Typ[types.String]):
+		return formatted{"interface{ String() string }", val + ".String()", true}, g.known(typ, "String")
+	default:
+		return g.formatBasic(verb, typ, val)
+	}
+}
+
+// formatBasic does it for v or s and a value that has no method for that.
+func (g *generator) formatBasic(verb rune, typ types.Type, val string) (formatted, bool) {
+	if verb == 'v' && isNumber(typ) {
+		return formatted{g.alias(typ), digits(val, typ), false}, true
+	}
+
+	if verb == 'v' && isBool(typ) {
+		return formatted{g.alias(typ), val, false}, true
+	}
+
+	return formatted{g.alias(typ), "string(" + val + ")", false}, isString(typ)
+}
+
+// known reports whether formatting a value of type typ only runs its method name,
 // and that is a method of a followed package.
-func (g *generator) known(t types.Type, name string) bool {
-	method, _, _ := types.LookupFieldOrMethod(t, false, g.pkg.Types, name)
-	if pkg := method.Pkg(); pkg != nil && !slices.ContainsFunc(g.pkgs, func(p *packages.Package) bool { return p.Types == pkg }) {
+func (g *generator) known(typ types.Type, name string) bool {
+	method, _, _ := types.LookupFieldOrMethod(typ, false, g.pkg.Types, name)
+
+	pkg := method.Pkg()
+	if pkg != nil && !slices.ContainsFunc(g.pkgs, func(p *packages.Package) bool { return p.Types == pkg }) {
 		g.needs = pkg.Path()
+
 		return false
 	}
+
 	return !g.hasFormatter()
 }
 
 // hasFormatter reports whether there is a type with a Format method. Its values,
 // which any interface may hold, format themselves.
 func (g *generator) hasFormatter() bool {
-	formatter := g.pkg.Imports["fmt"].Types.Scope().Lookup("Formatter").Type().Underlying().(*types.Interface)
+	formatter := interfaceType(g.pkg.Imports["fmt"].Types.Scope().Lookup("Formatter").Type())
+
 	for _, pkg := range g.pkgs {
 		for _, obj := range pkg.TypesInfo.Defs {
-			if tn, ok := obj.(*types.TypeName); ok && !types.IsInterface(tn.Type()) &&
-				(types.Implements(tn.Type(), formatter) || types.Implements(types.NewPointer(tn.Type()), formatter)) {
+			name, ok := obj.(*types.TypeName)
+			if !ok || types.IsInterface(name.Type()) {
+				continue
+			}
+
+			if types.Implements(name.Type(), formatter) || types.Implements(types.NewPointer(name.Type()), formatter) {
 				return true
 			}
 		}
 	}
+
 	return false
 }
 
-func isError(t types.Type) bool {
-	return types.Implements(t, types.Universe.Lookup("error").Type().Underlying().(*types.Interface))
+func isError(typ types.Type) bool {
+	return types.Implements(typ, interfaceType(types.Universe.Lookup("error").Type()))
 }
 
-// hasMethod reports whether t has a method without parameters that returns a
+// hasMethod reports whether typ has a method without parameters that returns a
 // result.
-func hasMethod(t types.Type, name string, result types.Type) bool {
-	sel := types.NewMethodSet(t).Lookup(nil, name)
-	if sel == nil {
+func hasMethod(typ types.Type, name string, result types.Type) bool {
+	method := types.NewMethodSet(typ).Lookup(nil, name)
+	if method == nil {
 		return false
 	}
-	sig := sel.Type().(*types.Signature)
+
+	sig := as[types.Signature](method.Type())
+
 	return sig.Params().Len() == 0 && sig.Results().Len() == 1 && types.Identical(sig.Results().At(0).Type(), result)
 }
 
-// hasNoTypeParams reports whether t, in a generic function, surely does not
+// hasNoTypeParams reports whether typ, in a generic function, surely does not
 // depend on the function's type parameters.
-func hasNoTypeParams(t types.Type) bool {
-	switch t := types.Unalias(t).(type) {
+func hasNoTypeParams(typ types.Type) bool {
+	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic:
 		return true
 	case *types.Pointer:
-		return hasNoTypeParams(t.Elem())
+		return hasNoTypeParams(typ.Elem())
 	case *types.Interface:
-		return t.Empty()
+		return typ.Empty()
 	case *types.Named: // a local type may use them without saying so
-		pkg := t.Obj().Pkg()
-		return t.TypeArgs().Len() == 0 && (pkg == nil || t.Obj().Parent() == pkg.Scope())
-	}
-	return false
-}
+		pkg := typ.Obj().Pkg()
 
-func shortType(t types.Type) string {
-	return types.TypeString(t, func(*types.Package) string { return "" })
+		return typ.TypeArgs().Len() == 0 && (pkg == nil || typ.Obj().Parent() == pkg.Scope())
+	default:
+		return false
+	}
 }
 
 // callee returns the function to translate for a call of a known function, or
-// nil. If the call is not supported, why says so.
-func (p *Package) callee(call *ssa.CallCommon) (fn *ssa.Function, why string) {
-	if b, ok := call.Value.(*ssa.Builtin); ok && b.Name() == "panic" { // in a go or defer statement
-		return p.shims["errors"].Func("panics"), ""
+// nil. If the call is not supported, it also says why.
+func (p *Package) callee(call *ssa.CallCommon) (*ssa.Function, string) {
+	if builtin, ok := call.Value.(*ssa.Builtin); ok && builtin.Name() == builtinPanic { // in a go or defer statement
+		return p.shims[pathErrors].Func("panics"), ""
 	}
-	fn = call.StaticCallee()
-	if fn == nil {
+
+	function := call.StaticCallee()
+	if function == nil {
 		return nil, ""
 	}
-	if g, ok := p.calls[call.Pos()]; ok {
-		if g.why != "" {
-			return fn, g.why
-		}
-		return p.shims[g.pkg].Func(g.name), ""
+
+	single, ok := p.calls[call.Pos()]
+	if !ok {
+		return p.function(function), ""
 	}
-	return p.function(fn), ""
+
+	if single.why != "" {
+		return function, single.why
+	}
+
+	return p.shims[single.pkg].Func(single.name), ""
 }
 
-// isFormat reports whether call is one that formatted handles.
+// isFormat reports whether call is one that callFormat handles.
 func isFormat(call *ssa.CallCommon) bool {
-	fn := call.StaticCallee()
-	return fn != nil && (fn.String() == "fmt.Errorf" || fn.String() == "fmt.Sprintf")
+	function := call.StaticCallee()
+
+	return function != nil && (function.String() == "fmt.Errorf" || function.String() == "fmt.Sprintf")
 }
 
 // arguments returns what call passes to the function that callee returns.
@@ -379,12 +516,15 @@ func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
 	if !isFormat(call) {
 		return call.Args
 	}
-	if k, ok := call.Args[1].(*ssa.Const); ok && k.IsNil() {
+
+	if known, ok := call.Args[1].(*ssa.Const); ok && known.IsNil() {
 		return nil
 	}
+
 	args := spreadOf(call.Args[1])
 	if args == nil {
-		c.unsupported(pos, "%s in a go or defer statement", call.StaticCallee())
+		c.unsupportedf(pos, "%s in a go or defer statement", call.StaticCallee())
 	}
+
 	return args
 }

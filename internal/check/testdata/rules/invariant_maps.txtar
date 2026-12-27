@@ -1,0 +1,71 @@
+An invariant must hold for every order of the loops in it.
+-- header --
+package p
+
+import "sync"
+
+type account struct{ balance int }
+var mu sync.Mutex
+var m = map[string]int{"a": 1, "b": 2, "c": 3}
+var accounts = map[int]*account{1: {5}, 2: {5}}
+var ids = []int{1, 2, 3, 2}
+
+func total() int { n := 0; for _, a := range accounts { n += a.balance }; return n }
+func distinct(ids []int) bool { seen := map[int]bool{}; for _, id := range ids { if seen[id] { return false }; seen[id] = true }; return len(seen) == len(ids) }
+func move(n int) { mu.Lock(); accounts[1].balance -= n; accounts[2].balance += n; mu.Unlock() }
+-- lookup --
+//want ok
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { v, ok := m["b"]; _, no := m["x"]; return v == 2 && ok && !no && len(m) == 3 && m["y"] == 0 }
+-- sum in the middle --
+//want invariant
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { return total() == 10 }
+-- every entry --
+//want ok
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { for k, v := range m { if v == 0 || k == "" { return false } }; return true }
+-- last one in some order --
+//want invariant
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { last := 0; for _, v := range m { last = v }; return last != 1 }
+-- first one in some order --
+//want invariant
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { for k := range m { return k != "c" }; return false }
+-- two loops --
+//want ok
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { n := 0; for k := range m { for l := range m { if k == l { n++ } } }; return n == 3 }
+-- local map --
+//want ok
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { return distinct(ids[:3]) && !distinct(ids) }
+-- local map that changes --
+//want ok
+//tla:model
+func model() { go move(1); move(2) }
+
+//tla:invariant
+func inv() bool { c := map[string]int{}; for k, v := range m { c[k] = v }; delete(c, "a"); n := len(c); clear(c); return n == 2 && len(c) == 0 }

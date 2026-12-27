@@ -8,9 +8,9 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
-	"reflect"
-	"slices"
 	"strings"
+
+	"golang.org/x/tools/go/ssa"
 
 	"github.com/Alishahryar1/tla-go/internal/tlc"
 	"github.com/Alishahryar1/tla-go/internal/translate"
@@ -19,6 +19,7 @@ import (
 // Kind says what sort of rule a Violation broke.
 type Kind string
 
+// What a model can break. All but the invariants are rules for every Go program.
 const (
 	Invariant Kind = "invariant"
 	DataRace  Kind = "data race"
@@ -60,191 +61,135 @@ type Step struct {
 	Vars      map[string]string // package variables after the step
 }
 
+var (
+	// ErrRange means that a duration left the range that a model can represent, so
+	// that TLC could not go on.
+	ErrRange = errors.New("a time.Duration went outside the range that can be checked (about 68 years)")
+
+	// ErrPanic means that an invariant panics.
+	ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
+
+	// ErrFormat means that how fmt formats a value is not known.
+	ErrFormat = errors.New("a value that is formatted with %v, %s or %T is not supported there " +
+		"(for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
+
+	// ErrEndless means that a loop in an invariant went on for too long.
+	ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check " +
+		"(the limit is about 1000)")
+)
+
 // Check model-checks every model in the package in dir.
 func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 	pkg, err := translate.Load(dir)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("loading the package: %w", err)
 	}
-	var results []Result
+
+	results := make([]Result, 0, len(pkg.Models))
+
 	for _, model := range pkg.Models {
-		spec, err := pkg.Translate(model, false)
-		if err != nil {
-			return nil, err
-		}
-		r, err := run(ctx, model.Name(), spec, opts)
-		if errors.Is(err, ErrRange) && !spec.Wide {
-			if spec, err = pkg.Translate(model, true); err != nil {
-				return nil, err
-			}
-			r, err = run(ctx, model.Name(), spec, opts)
-		}
+		result, err := checkModel(ctx, pkg, model, opts)
 		if err != nil {
 			return nil, fmt.Errorf("checking %s: %w", model.Name(), err)
 		}
-		results = append(results, r)
+
+		results = append(results, result)
 	}
+
 	return results, nil
 }
 
-// ErrRange means that a duration left the range that a model can represent, so
-// the check could not finish. Integers have the same range as in Go.
-var ErrRange = errors.New("a time.Duration went outside the range that can be checked (about 68 years)")
+// checkModel checks a model with small integers if that is possible, since TLC is
+// faster with those.
+func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function, opts Options) (Result, error) {
+	for _, wide := range []bool{false, true} {
+		spec, err := pkg.Translate(model, wide)
+		if err != nil {
+			return Result{}, fmt.Errorf("translating it: %w", err)
+		}
 
-// ErrPanic means that an invariant would panic.
-var ErrPanic = errors.New("an invariant panics, for example with a nil pointer")
-
-// ErrFormat means that the program formats a value whose text is not known.
-var ErrFormat = errors.New("a value that is formatted with %v, %s or %T is not supported there (for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
-
-// ErrEndless means that a loop in an invariant went on for too long.
-var ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check (the limit is about 1000)")
-
-func run(ctx context.Context, model string, spec *translate.Spec, opts Options) (Result, error) {
-	var dir string
-	var err error
-	if opts.SpecDir != "" {
-		dir = filepath.Join(opts.SpecDir, model)
-		err = os.MkdirAll(dir, 0o755)
-	} else {
-		dir, err = os.MkdirTemp("", "tla-go-spec-")
-		defer os.RemoveAll(dir)
-	}
-	if err != nil {
-		return Result{}, err
-	}
-	for ext, text := range map[string]string{".tla": spec.TLA, ".cfg": spec.Config} {
-		if err := os.WriteFile(filepath.Join(dir, translate.ModuleName+ext), []byte(text), 0o644); err != nil {
-			return Result{}, err
+		result, err := run(ctx, model.Name(), spec, opts)
+		if spec.Wide || !errors.Is(err, ErrRange) {
+			return result, err
 		}
 	}
 
-	r, err := tlc.Run(ctx, opts.Jar, dir, translate.ModuleName, opts.Workers)
-	var failed *tlc.Error
-	if errors.As(err, &failed) && (strings.Contains(failed.Output, "Overflow when computing") ||
-		strings.Contains(failed.Output, translate.RangeError)) {
-		return Result{}, ErrRange
-	}
-	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.PanicError) {
-		return Result{}, ErrPanic
-	}
-	if errors.As(err, &failed) && strings.Contains(failed.Output, translate.FormatError) {
-		return Result{}, ErrFormat
-	}
-	if errors.As(err, &failed) && strings.Contains(failed.Output, "StackOverflowError") {
-		return Result{}, ErrEndless
-	}
-	if err != nil {
-		return Result{}, err
-	}
-	result := Result{Model: model, States: r.States}
-	if r.Outcome == tlc.OK {
-		return result, nil
+	return Result{}, ErrRange
+}
+
+// run runs TLC on spec.
+func run(ctx context.Context, model string, spec *translate.Spec, opts Options) (Result, error) {
+	if opts.SpecDir != "" {
+		return runIn(ctx, filepath.Join(opts.SpecDir, model), model, spec, opts)
 	}
 
-	v := explain(spec, r.Trace)
-	switch {
-	case r.Outcome == tlc.Deadlock:
-		v.Kind = Deadlock
-	case r.Invariant == translate.NoPanic:
-		v.Kind = Panic
-	case r.Invariant == translate.NoDataRace:
-		v.Kind = DataRace
-	case r.Invariant == translate.NoBadUnlock:
-		v.Kind = BadUnlock
-	default:
-		v.Kind, v.Rule = Invariant, spec.Invariants[r.Invariant]
+	dir, err := os.MkdirTemp("", "tla-go-spec-")
+	if err != nil {
+		return Result{}, fmt.Errorf("making a directory for the module: %w", err)
 	}
-	result.Violation = v
+
+	result, err := runIn(ctx, dir, model, spec, opts)
+
+	return result, errors.Join(err, os.RemoveAll(dir))
+}
+
+// runIn runs TLC on spec, which it writes to dir.
+func runIn(ctx context.Context, dir, model string, spec *translate.Spec, opts Options) (Result, error) {
+	err := write(dir, spec)
+	if err != nil {
+		return Result{}, fmt.Errorf("writing the module: %w", err)
+	}
+
+	found, err := tlc.Run(ctx, opts.Jar, dir, translate.ModuleName, opts.Workers)
+	if err != nil {
+		return Result{}, reason(err)
+	}
+
+	result := Result{Model: model, States: found.States, Violation: nil}
+	if found.Outcome != tlc.Passed {
+		result.Violation = explain(spec, found)
+	}
+
 	return result, nil
 }
 
-// newPanic returns the panic that unwinds the stack after a step but did not
-// before it: where it happened and its value.
-func newPanic(before, after any) []any {
-	panics := func(stack any) (out [][]any) {
-		for _, f := range stack.([]any) {
-			if p, _ := f.(map[string]any)["panic"].([]any); len(p) > 0 {
-				out = append(out, p)
-			}
-		}
-		return out
+func write(dir string, spec *translate.Spec) error {
+	const ownDir, ownFile = 0o750, 0o600
+
+	err := os.MkdirAll(dir, ownDir)
+	if err != nil {
+		return fmt.Errorf("making a directory: %w", err)
 	}
-	old := panics(before)
-	for _, p := range panics(after) {
-		if !slices.ContainsFunc(old, func(q []any) bool { return reflect.DeepEqual(p[:2], q[:2]) || p[0] == q[2] }) {
-			return p
-		}
-	}
-	return nil
+
+	module := filepath.Join(dir, translate.ModuleName)
+
+	return errors.Join(
+		os.WriteFile(module+".tla", []byte(spec.TLA), ownFile),
+		os.WriteFile(module+".cfg", []byte(spec.Config), ownFile),
+	)
 }
 
-// explain describes the steps of a trace and what was about to happen after it.
-//
-// Some code has no position in the package: the replacements of standard
-// packages and what the compiler generates. Its steps are shown at the call
-// that led there.
-func explain(spec *translate.Spec, trace []tlc.State) *Violation {
-	stacks := func(s tlc.State) []any { return s["stacks"].([]any) }
-	frame := func(f any) translate.Point { return spec.Points[f.(map[string]any)["pc"].(string)] }
-	initializing := func(s tlc.State) bool {
-		first := stacks(s)[0].([]any)
-		return len(first) > 0 && first[0].(map[string]any)["pc"] == spec.Begin
-	}
-	last := trace[len(trace)-1]
-	latest := map[int]token.Position{} // of each goroutine, at first where it was started
-	position := func(g int, stack any) token.Position {
-		frames := stack.([]any)
-		for i := len(frames) - 1; i >= 0; i-- {
-			if p := frame(frames[i]); p.Pos.IsValid() {
-				return p.Pos
-			}
-		}
-		return latest[g]
-	}
-	step := func(g int, p translate.Point, pos token.Position, action string, s tlc.State) Step {
-		return Step{Goroutine: g, Func: p.Func, Pos: pos, Action: action, Vars: spec.Vars(s["mem"].([]any))}
+// reason returns what the Go code did if that is why TLC failed.
+func reason(err error) error {
+	failed, ok := errors.AsType[*tlc.Error](err)
+	if !ok {
+		return fmt.Errorf("checking the module: %w", err)
 	}
 
-	v := &Violation{}
-	for i, s := range trace[1:] {
-		before := trace[i]
-		action := s["action"].([]any)
-		num := func(i int) int { return int(action[i].(float64)) }
-		g, p := num(0), spec.Points[action[1].(string)]
-		pos := position(g, stacks(before)[g-1])
-		latest[g] = pos
-		if n := len(stacks(s)); n > len(stacks(before)) {
-			latest[n] = pos
-		}
-		if initializing(before) && !initializing(last) && action[1] != spec.Begin {
-			continue
-		}
-		if text := p.Did(action[2], s["mem"].([]any)); text != "" {
-			if to := num(3); to > 0 {
-				text += fmt.Sprintf(" (to goroutine %d)", to)
-			}
-			v.Steps = append(v.Steps, step(g, p, pos, text, s))
-		}
-		// The step may have gone on to code that panics.
-		if panicked := newPanic(stacks(before)[g-1], stacks(s)[g-1]); panicked != nil {
-			at := spec.Points[panicked[0].(string)]
-			if !at.Pos.IsValid() {
-				at.Pos = pos
-			}
-			text := at.Next(map[string]any{"val": panicked[1]}, s["mem"].([]any))
-			v.Steps = append(v.Steps, step(g, at, at.Pos, text, s))
+	for _, known := range []struct {
+		text string
+		err  error
+	}{
+		{"Overflow when computing", ErrRange},
+		{translate.RangeError, ErrRange},
+		{translate.PanicError, ErrPanic},
+		{translate.FormatError, ErrFormat},
+		{"StackOverflowError", ErrEndless},
+	} {
+		if strings.Contains(failed.Output, known.text) {
+			return known.err
 		}
 	}
-	for i, stack := range stacks(last) {
-		if frames := stack.([]any); len(frames) > 0 {
-			top := frames[len(frames)-1]
-			p := frame(top)
-			if p.Idle {
-				continue
-			}
-			v.Pending = append(v.Pending, step(i+1, p, position(i+1, stack), p.Next(top.(map[string]any), last["mem"].([]any)), last))
-		}
-	}
-	return v
+
+	return fmt.Errorf("checking the module: %w", err)
 }
