@@ -145,6 +145,10 @@ func (c *compiler) indexAddr(cur *run, here spot, inst *ssa.IndexAddr) string {
 
 // index translates array[num] where the array is not in memory.
 func (c *compiler) index(cur *run, here spot, inst *ssa.Index) string {
+	if isString(inst.X.Type()) {
+		return c.indexText(cur, here, inst)
+	}
+
 	array, ok := arrayOf(inst.X.Type())
 	if !ok {
 		c.unsupportedf(c.pos(inst), "the [] operator on %s", inst.X.Type())
@@ -160,7 +164,7 @@ func (c *compiler) index(cur *run, here spot, inst *ssa.Index) string {
 
 func (c *compiler) slice(cur *run, here spot, inst *ssa.Slice) string {
 	if isString(inst.X.Type()) {
-		c.unsupportedf(c.pos(inst), "the [:] operator on %s", inst.X.Type())
+		return c.sliceText(cur, here, inst)
 	}
 
 	expr := c.operand(cur, inst.X, c.pos(inst))
@@ -259,11 +263,10 @@ func (c *compiler) length(cur *run, call *ssa.Call) (string, bool) {
 
 	val, isCap := call.Call.Args[0], builtin.Name() == builtinCap
 	switch typ := val.Type().Underlying().(type) {
+	case *types.Basic:
+		return "Len(" + c.operand(cur, val, c.pos(call)) + ")", isString(typ)
 	case *types.Slice:
-		part := "[2]"
-		if isCap {
-			part = "[3]"
-		}
+		part := map[bool]string{false: "[2]", true: "[3]"}[isCap]
 
 		return c.operand(cur, val, c.pos(call)) + part, true
 	case *types.Array:
@@ -311,11 +314,16 @@ func bulkOp(call *ssa.CallCommon) Op {
 
 // bulk translates an append, copy or clear, and also returns the accesses it
 // makes, in terms of its operands.
-func (c *compiler) bulk(cur *run, call *ssa.Call) (string, []string) {
+func (c *compiler) bulk(cur *run, instr ssa.Instruction) (string, []string) {
+	if inst, ok := instr.(*ssa.Convert); ok {
+		return c.textOfSlice(cur, inst)
+	}
+
+	call := as[ssa.Call](instr)
 	pos, args := c.pos(call), call.Call.Args
 
 	for _, arg := range args {
-		if !isSlice(arg.Type()) {
+		if !isSlice(arg.Type()) && !isString(arg.Type()) {
 			c.unsupportedf(pos, "the builtin %s with %s", call.Call.Value.Name(), arg.Type())
 		}
 	}
@@ -345,6 +353,10 @@ func elemAccess(addr, num string, typ types.Type, write bool) string {
 
 func (c *compiler) copyTo(cur *run, call *ssa.Call, target string, typ types.Type) (string, []string) {
 	from := c.operand(cur, call.Call.Args[1], c.pos(call))
+	if isString(call.Call.Args[1].Type()) {
+		return c.copyText(cur, call, target, from)
+	}
+
 	num := fmt.Sprintf("Min(%s[2], %s[2])", target, from)
 	accesses := []string{elemAccess(target+"[1]", num, typ, true), elemAccess(from+"[1]", num, typ, false)}
 
@@ -398,6 +410,10 @@ func (c *compiler) appended(cur *run, call *ssa.Call, typ types.Type) (string, s
 	}
 
 	from := c.operand(cur, arg, pos)
+	if isString(arg.Type()) {
+		return "Len(" + from + ")", c.text("Bytes(%s)", from), nil
+	}
+
 	num := from + "[2]"
 
 	return num, fmt.Sprintf("Cells(%s, %s[1], %s * %d)", cur.mem, from, num, size(typ)),
@@ -509,6 +525,9 @@ func operands(instr ssa.Instruction) []ssa.Value {
 	}
 
 	var vals []ssa.Value
+	if next, ok := instr.(*ssa.Next); ok && next.IsString {
+		vals = append(vals, rangeOf(next).X)
+	}
 
 	for _, operand := range instr.Operands(nil) {
 		if *operand == nil {

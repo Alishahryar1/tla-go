@@ -362,7 +362,14 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 // the phis, with values vals, and memory. What follows the loop is part of it.
 func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string {
 	frame := cur.top()
-	args := append(slices.DeleteFunc(slices.Clone(vals), func(v string) bool { return v == "" }), cur.mem)
+	args := slices.DeleteFunc(slices.Clone(vals), func(v string) bool { return v == "" })
+	texts := textLoops(frame, target)
+
+	for _, inner := range texts {
+		args = append(args, frame.env[inner])
+	}
+
+	args = append(args, cur.mem)
 
 	name := frame.loops[target]
 	if name != "" { // the next iteration
@@ -380,6 +387,11 @@ func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string 
 			frame.env[phi] = cur.newName(c.name(phi))
 			params = append(params, frame.env[phi])
 		}
+	}
+
+	for _, inner := range texts {
+		frame.env[inner] = cur.newName(c.name(inner))
+		params = append(params, frame.env[inner])
 	}
 
 	cur.mem = cur.newName("mem1")

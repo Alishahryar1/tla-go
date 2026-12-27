@@ -90,6 +90,8 @@ func (c command) arguments(meta string) []string {
 		// Loops in invariants are recursive. This stack is enough for about 1000
 		// iterations, and an endless loop still fails within seconds.
 		"-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir=" + meta,
+		// The second one is for Java 18 and later. Before that, the first sets both.
+		"-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
 		"-cp", c.jar, "tlc2.TLC",
 		"-workers", strconv.Itoa(c.workers), "-metadir", meta, "-noGenerateSpecTE",
 		"-dumpTrace", "json", filepath.Join(meta, traceFile),

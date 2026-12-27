@@ -120,7 +120,7 @@ package could not be checked.
 | ----------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | Concurrency | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                  |                                  |
 | Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                   | Floating-point numbers           |
-| Strings     | Storing, joining and comparing with `==` and `!=`                                                                         | Everything else                  |
+| Strings     | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                              |                                  |
 | Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
 | `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                               | Everything else                  |
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |

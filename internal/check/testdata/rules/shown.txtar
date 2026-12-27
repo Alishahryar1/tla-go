@@ -89,3 +89,10 @@ var totalMu sync.Mutex
 func model() { acct.mu.Lock(); acct.balance = 7 }
 //tla:invariant
 func notSeven() bool { return acct.balance != 7 }
+-- text that is not ASCII --
+//want panic
+//last s = "héllo\xff\n\"\\"
+var s string
+
+//tla:model
+func model() { s = "h\u00e9llo\xff\n\"\\"; panic("stop") }

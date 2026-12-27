@@ -149,10 +149,10 @@ func (t *transition) runWhole() bool {
 		t.communicate()
 	case t.Op == Atomic:
 		t.runAtomic()
-	case t.Op.isOneOf(Append, Copy, Clear):
+	case t.Op.isOneOf(Append, Copy, Clear, ReadText):
 		var text string
 
-		text, t.accesses = t.c.bulk(t.cur, t.call())
+		text, t.accesses = t.c.bulk(t.cur, t.instr)
 		t.next = text + t.c.walk(t.cur, t.spot.next())
 	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext):
 		if next, ok := t.instr.(*ssa.Next); ok {

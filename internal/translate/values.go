@@ -111,38 +111,6 @@ func isBetween(val ssa.Value, low, high int64) bool {
 	return exact && low <= num && num <= high
 }
 
-// quote returns s as a TLA+ string. TLA+ strings hold only ASCII text, so other
-// bytes, and backslashes, are written as escape sequences within the string.
-// Strings that differ stay different.
-func quote(s string) string {
-	var out strings.Builder
-
-	for _, char := range []byte(s) {
-		switch {
-		case char == '\\':
-			out.WriteString(`\\\\`)
-		case char == '"':
-			out.WriteString(`\"`)
-		case char < ' ' || char > '~':
-			fmt.Fprintf(&out, `\\x%02x`, char)
-		default:
-			out.WriteByte(char)
-		}
-	}
-
-	return `"` + out.String() + `"`
-}
-
-// unquote undoes quote, given the value of the TLA+ string.
-func unquote(s string) string {
-	out, err := strconv.Unquote(`"` + strings.ReplaceAll(s, `"`, `\"`) + `"`)
-	if err != nil {
-		return s
-	}
-
-	return out
-}
-
 // wrap makes an integer result behave like Go's type typ. Narrow types wrap
 // around exactly. Wider ones cannot wrap within TLC's integers, so there the
 // check stops with an error instead of going on with a wrong value.
@@ -188,7 +156,7 @@ func (c *compiler) extreme(cur *run, call *ssa.Call) (string, string) {
 	typ, pos := call.Type(), c.pos(call)
 
 	name := call.Call.Value.Name()
-	if !isNumber(typ) {
+	if !isNumber(typ) && !isString(typ) {
 		c.unsupportedf(pos, "the builtin %s with %s", name, typ)
 	}
 
@@ -257,6 +225,10 @@ func (c *compiler) operateOn(oper token.Token, typ types.Type, left, right strin
 		return durationOp(oper, left, right)
 	case isString(typ) && oper == token.ADD:
 		return fmt.Sprintf("(%s \\o %s)", left, right), true
+	case isString(typ):
+		return compare(oper, left, right, func(small, large string) string {
+			return c.text("TextLess(%s, %s)", small, large)
+		})
 	case c.wide(typ):
 		return wideOp(oper, typ, left, right)
 	default:
