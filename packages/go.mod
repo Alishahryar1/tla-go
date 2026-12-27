@@ -10,10 +10,12 @@ require (
 	github.com/avast/retry-go/v4 v4.7.0
 	github.com/cenkalti/backoff/v5 v5.0.3
 	github.com/eapache/go-resiliency v1.7.0
+	github.com/failsafe-go/failsafe-go v0.9.9
 	github.com/gammazero/workerpool v1.3.0
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8
 	github.com/hashicorp/go-multierror v1.1.1
 	github.com/hashicorp/golang-lru/v2 v2.0.7
+	github.com/hashicorp/yamux v0.1.2
 	github.com/jackc/puddle/v2 v2.2.4
 	github.com/jellydator/ttlcache/v3 v3.4.1
 	github.com/juju/ratelimit v1.0.2
@@ -31,6 +33,7 @@ require (
 
 require (
 	github.com/benbjohnson/clock v1.3.0 // indirect
+	github.com/bits-and-blooms/bitset v1.24.4 // indirect
 	github.com/gammazero/deque v1.2.2 // indirect
 	github.com/hashicorp/errwrap v1.0.0 // indirect
 	go.uber.org/atomic v1.7.0 // indirect
