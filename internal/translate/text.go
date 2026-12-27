@@ -166,12 +166,13 @@ func (c *compiler) convertText(cur *run, inst *ssa.Convert) (string, bool) {
 
 	text, cells := cur.let("cells", cells)
 	capacity := c.text("TextCapacity(Len(%s), %d)", cells, types.SizesFor("gc", "amd64").Sizeof(elemType))
-	text += c.bind(cur, inst, fmt.Sprintf("<<Len(%s) + 1, Len(%s), %s>>", cur.mem, cells, capacity))
+	full, capacity := cur.let("capacity", capacity)
+	text += full + c.bind(cur, inst, fmt.Sprintf("<<%s, Len(%s), %s>>", cur.free(capacity), cells, capacity))
 	slice := cur.top().env[inst]
 	cur.fresh[slice] = true
 
-	return text + cur.setMem(fmt.Sprintf("%s \\o %s \\o Zeros(%s[3] - %s[2], <<%s>>)",
-		cur.mem, cells, slice, slice, zeroValue(elemType))), true
+	return text + cur.extend(fmt.Sprintf("%s \\o Zeros(%s[3] - %s[2], <<%s>>)",
+		cells, slice, slice, zeroValue(elemType))), true
 }
 
 func isByte(typ types.Type) bool {

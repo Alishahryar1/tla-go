@@ -19,8 +19,8 @@ import (
 // An unbuffered send hands its value to the receiver in one step of the sender.
 // The receiver goes on, in a step of its own, from a point after the receive.
 
-const channelOperators = `CanReceive(ch) == ch # 0 /\ (Len(mem[ch].buf) > 0 \/ mem[ch].closed)
-CanSend(ch) == ch # 0 /\ (mem[ch].closed \/ Len(mem[ch].buf) < mem[ch].cap)
+const channelOperators = `CanReceive(ch) == ch # 0 /\ (Len(At(mem, ch).buf) > 0 \/ At(mem, ch).closed)
+CanSend(ch) == ch # 0 /\ (At(mem, ch).closed \/ Len(At(mem, ch).buf) < At(mem, ch).cap)
 
 `
 
@@ -185,12 +185,12 @@ func (t *transition) communicate() {
 
 // send adds the ways in which case number num can send.
 func (t *transition) send(num int, comm comm, channel string, blocking bool) {
-	cell := "mem[" + channel + "]"
+	cell := at("mem", channel)
 	open := "~" + cell + ".closed"
 	val, sent := t.operand(comm.val), t.c.commResult(t.instr, num, "0", tlaFalse)
 
 	t.offer(num, t.c.crash(t.cur, t.spot, "send on closed channel"), notNil(channel), cell+".closed")
-	t.offer(num, nextState(sent, fmt.Sprintf("[mem EXCEPT ![%s].buf = Append(@, %s)]", channel, val)),
+	t.offer(num, nextState(sent, fmt.Sprintf("[mem EXCEPT !%s.buf = Append(@, %s)]", place(channel), val)),
 		notNil(channel), open, fmt.Sprintf("Len(%s.buf) < %s.cap", cell, cell))
 	t.alts = append(t.alts, alternative{
 		which: num, guards: []string{notNil(channel), open, cell + ".cap = 0"}, state: nextState(sent, "mem"),
@@ -200,14 +200,14 @@ func (t *transition) send(num int, comm comm, channel string, blocking bool) {
 
 // receive adds the ways in which case number num can receive on its own.
 func (t *transition) receive(num int, comm comm, channel string) {
-	buf := "mem[" + channel + "].buf"
+	buf := at("mem", channel) + ".buf"
 	first := t.c.commResult(t.instr, num, "Head("+buf+")", tlaTrue)
 	none := t.c.commResult(t.instr, num, zeroValue(chanElem(comm.ch)), tlaFalse)
 
-	t.offer(num, nextState(first, fmt.Sprintf("[mem EXCEPT ![%s].buf = Tail(@)]", channel)),
+	t.offer(num, nextState(first, fmt.Sprintf("[mem EXCEPT !%s.buf = Tail(@)]", place(channel))),
 		notNil(channel), "Len("+buf+") > 0")
 	t.offer(num, nextState(none, "mem"),
-		notNil(channel), "Len("+buf+") = 0", "mem["+channel+"].closed")
+		notNil(channel), "Len("+buf+") = 0", at("mem", channel)+".closed")
 }
 
 // alternative is one way for a send, receive or select to go ahead.
@@ -237,8 +237,8 @@ func (c *compiler) makeChan(cur *run, here spot, inst *ssa.MakeChan) string {
 		check = c.crashIf(cur, here, num+" < 0", "makechan: size out of range")
 	}
 
-	text := c.bind(cur, inst, fmt.Sprintf("Len(%s) + 1", cur.mem))
-	text += cur.setMem(fmt.Sprintf("Append(%s, [cap |-> %s, buf |-> <<>>, closed |-> FALSE])", cur.mem, num))
+	text := c.bind(cur, inst, cur.free("1"))
+	text += cur.extend(fmt.Sprintf("<<[cap |-> %s, buf |-> <<>>, closed |-> FALSE]>>", num))
 
 	clock := &c.uses.clock
 	if elem := clock.valueKind(chanElem(inst)); elem != 0 {

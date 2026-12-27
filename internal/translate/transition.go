@@ -41,7 +41,7 @@ func (c *compiler) step(place *point) *step {
 	result := new(step)
 	result.point = place
 
-	cur := newRun(stepping, "base")
+	cur := newRun(stepping, "base", "g")
 	trans := &transition{step: result, c: c, cur: cur}
 
 	switch place.kind {
@@ -177,7 +177,7 @@ func (t *transition) runAtomic() {
 	}
 
 	if t.clock {
-		t.picks = "Moments(mem, Lengths \\cup mem[Clock].lengths)"
+		t.picks = "Moments(mem, Lengths \\cup mem[1][Clock].lengths)"
 		if call.Call.StaticCallee().Name() == "atomicReadClockForStart" {
 			t.picks = "Moments(mem, {})"
 		}
@@ -250,7 +250,7 @@ func (t *transition) deferred(i int) string {
 }
 
 // cell returns the value of the cell that the operation uses.
-func (t *transition) cell() string { return "mem[" + t.addr + "]" }
+func (t *transition) cell() string { return at("mem", t.addr) }
 
 // assign changes that cell, whose old value is @ in val.
 func (t *transition) assign(val string) string { return t.cur.setCell(t.addr, val) }
@@ -337,7 +337,7 @@ func (t *transition) try(free, locked string) string {
 func (t *transition) spawn() string {
 	inst := as[ssa.Go](t.instr)
 	callee, args := t.c.evaluate(t.cur, inst)
-	t.born = t.c.perform(newRun(stepping, noFrames), t.spot, &inst.Call, callee, args)
+	t.born = t.c.perform(newRun(stepping, noFrames, nextGoroutine), t.spot, &inst.Call, callee, args)
 	t.cur.mem = "born.mem"
 
 	return ""
@@ -353,7 +353,7 @@ func (t *transition) spawnDone() string {
 	}
 
 	after := t.c.point(t.spot.key(finish))
-	born := newRun(stepping, fmt.Sprintf("<<[pc |-> %q, wg |-> %s]>>", after.pc, t.addr))
+	born := newRun(stepping, fmt.Sprintf("<<[pc |-> %q, wg |-> %s]>>", after.pc, t.addr), nextGoroutine)
 	added := born.setCell(t.addr, "@ + 1")
 	t.born = added + t.c.enter(born, function, closure, nil)
 	t.cur.mem = "born.mem"
@@ -364,7 +364,7 @@ func (t *transition) spawnDone() string {
 func (t *transition) close() string {
 	return t.crashIf(t.addr+" = 0", "close of nil channel") +
 		t.crashIf(t.cell()+".closed", "close of closed channel") +
-		t.cur.setMem(fmt.Sprintf("[mem EXCEPT ![%s].closed = TRUE]", t.addr))
+		t.cur.setMem(fmt.Sprintf("[mem EXCEPT !%s.closed = TRUE]", place(t.addr)))
 }
 
 func (t *transition) chanLen() string {

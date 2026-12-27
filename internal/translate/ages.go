@@ -122,8 +122,8 @@ AgedFrame(f, ages) ==
   ELSE LET kinds == FrameKinds[f.pc]
        IN [x \in DOMAIN kinds |-> Aged(kinds[x], f[x], ages)] @@ f
 AgedView ==
-  LET clock == mem[Clock]
-      times == (UNION {TimesIn(clock.kinds[i], mem[i]) : i \in DOMAIN clock.kinds})
+  LET clock == mem[1][Clock]
+      times == (UNION {TimesIn(clock.kinds[i], At(mem, i)) : i \in DOMAIN clock.kinds})
                \cup (UNION {UNION {FrameTimes(stacks[g][i]) : i \in DOMAIN stacks[g]} : g \in DOMAIN stacks})
                \cup clock.marks \cup UnitStart(clock.now)
       near == TLCEval({d \in times : ~IsRemote(d)})
@@ -131,11 +131,13 @@ AgedView ==
       reach == Reach + Seconds(clock.lengths)
       \* A ticker keeps its rhythm, however late it is. Its state is a few cells before.
       isLate(i) == LET k == KindTable[clock.kinds[i]]
-                   IN k[1] = "due" /\ mem[i - k[2]] = Periodic /\ clock.now[1] - mem[i][1] >= reach
+                   IN k[1] = "due" /\ At(mem, i - k[2]) = Periodic /\ clock.now[1] - At(mem, i)[1] >= reach
       exact == Exact \/ \E i \in DOMAIN clock.kinds : isLate(i)
       ages == Ages(near, clock.now, grid, IF exact THEN 1000000000 ELSE Steps(reach, grid) + 1)
       aged == [seen |-> clock.seen, marks |-> {AgeOf(d, ages) : d \in clock.marks}, lengths |-> clock.lengths,
                kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)}]
+      agedCell(i, v) == IF i = Clock THEN aged
+                        ELSE IF i \in DOMAIN clock.kinds THEN Aged(clock.kinds[i], v, ages) ELSE v
       \* Whether all this can be calculated, and a step is much longer than the 1ns
       \* that the clock moves to get past a deadline.
       canAge == /\ grid[1] > 0 \/ grid[2] >= 1000
@@ -144,7 +146,7 @@ AgedView ==
                 /\ \A d \in near : clock.now[1] - d[1] \in -MostSeconds(grid)..MostSeconds(grid)
   IN IF ~canAge THEN <<stacks, mem>>
      ELSE <<[g \in DOMAIN stacks |-> [i \in DOMAIN stacks[g] |-> AgedFrame(stacks[g][i], ages)]],
-            [i \in DOMAIN clock.kinds |-> Aged(clock.kinds[i], mem[i], ages)] @@ (Clock :> aged) @@ mem>>
+            [p \in DOMAIN mem |-> [c \in DOMAIN mem[p] |-> agedCell(Address(p, c), mem[p][c])]]>>
 
 `
 
@@ -153,7 +155,7 @@ AgedView ==
 const trackOperators = `Track(m, addr, kinds, size, n) ==
   LET cells == {addr + i * size + k[1] : i \in 0..(n - 1), k \in kinds}
       kindOf(cell) == (CHOOSE k \in kinds : k[1] = (cell - addr) % size)[2]
-  IN [m EXCEPT ![Clock].kinds = [cell \in cells |-> kindOf(cell)] @@ @]
+  IN [m EXCEPT ![1][Clock].kinds = [cell \in cells |-> kindOf(cell)] @@ @]
 `
 
 const (

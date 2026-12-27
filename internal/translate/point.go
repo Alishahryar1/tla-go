@@ -29,10 +29,10 @@ type Point struct {
 }
 
 // show returns the text of a value, given memory.
-type show func(mem []tlc.Value, value tlc.Value) string
+type show func(mem Memory, value tlc.Value) string
 
 // Next returns what a goroutine at p does next, given its frame and memory.
-func (p Point) Next(frame tlc.Value, mem []tlc.Value) string {
+func (p Point) Next(frame tlc.Value, mem Memory) string {
 	if p.val != nil {
 		return p.Panics(frame.Field("val"), mem)
 	}
@@ -41,7 +41,7 @@ func (p Point) Next(frame tlc.Value, mem []tlc.Value) string {
 }
 
 // Panics returns what happens at p, given the value of the panic and memory.
-func (p Point) Panics(val tlc.Value, mem []tlc.Value) string {
+func (p Point) Panics(val tlc.Value, mem Memory) string {
 	if p.val != nil {
 		return p.Text + ": " + p.val(mem, val)
 	}
@@ -53,7 +53,7 @@ func (p Point) Panics(val tlc.Value, mem []tlc.Value) string {
 // it. For a select, that is the case it took, or -1 for the default case. For a
 // loop over a map, it is what came next, for Get of a pool, the item, and for a
 // look at the clock, the moment.
-func (p Point) Did(which tlc.Value, mem []tlc.Value) string {
+func (p Point) Did(which tlc.Value, mem Memory) string {
 	switch {
 	case p.clock:
 		return p.Text + ": " + formatMoment("start", which)
@@ -221,7 +221,7 @@ func (c *compiler) describeShared(place *point, instr ssa.Instruction) {
 
 	if next, ok := instr.(*ssa.Next); ok {
 		typ := mapType(rangeOf(next).X.Type()).Key()
-		place.key = func(mem []tlc.Value, key tlc.Value) string { return c.uses.formatValue(mem, key, typ, 0) }
+		place.key = func(mem Memory, key tlc.Value) string { return c.uses.formatValue(mem, key, typ, 0) }
 	}
 }
 

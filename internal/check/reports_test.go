@@ -68,6 +68,48 @@ func TestLongStringsAddNoStates(t *testing.T) {
 	}
 }
 
+// Variables that have no room in the memory of their goroutine work like all others.
+func TestLargeMemory(t *testing.T) {
+	t.Parallel()
+
+	names := []string{"large variables", "large variables of goroutines", "variables of many goroutines"}
+	for _, name := range names {
+		t.Run(name, func(t *testing.T) {
+			shard.Select(t)
+			t.Parallel()
+
+			if violation := checkReport(t, name).Violation; violation != nil {
+				t.Errorf("found %v", violation)
+			}
+		})
+	}
+}
+
+// A step that changes memory often needs no deeper stack for it.
+func TestLongStep(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	prog := program{name: "table", others: nil, text: "package p\n\nvar table = []struct{ a, b, c int }{" +
+		strings.Repeat("{1, 2, 3}, ", 600) + "}\n\n//tla:model\nfunc model() { if table[599].b != 2 { panic(\"wrong\") } }\n"}
+	if violation := checkOne(t, prog.write(t)).Violation; violation != nil {
+		t.Errorf("found %v", violation)
+	}
+}
+
+// The addresses of variables do not tell which goroutine made its own first.
+func TestOrderOfAllocationsAddsNoStates(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	with := checkReport(t, "goroutines that allocate").States
+	without := checkReport(t, "goroutines that do not allocate").States
+
+	if with != without {
+		t.Errorf("%d states with allocations and %d without them", with, without)
+	}
+}
+
 func TestShowsWhoReceives(t *testing.T) {
 	shard.Select(t)
 	t.Parallel()

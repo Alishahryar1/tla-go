@@ -34,27 +34,27 @@ const clockOperators = `NewClock ==
 \* The longest durations stand for all that are longer. Calculating with them fails.
 Farthest(forward) == IF forward THEN <<2147483647, 1000000000>> ELSE <<-2147483647 - 1, 0>>
 SetClock(m, to, seen) ==
-  [m EXCEPT ![Clock] = [@ EXCEPT !.now = to, !.seen = seen, !.marks = {d \in @ : ~Longer(to, d)}]]
-ReadClock(m, to, lasting) == SetClock(m, to, lasting \/ (m[Clock].seen /\ to = m[Clock].now))
+  [m EXCEPT ![1][Clock] = [@ EXCEPT !.now = to, !.seen = seen, !.marks = {d \in @ : ~Longer(to, d)}]]
+ReadClock(m, to, lasting) == SetClock(m, to, lasting \/ (m[1][Clock].seen /\ to = m[1][Clock].now))
 \* When something that starts now and takes d ends.
 Deadline(m, d) ==
-  LET now == m[Clock].now IN
+  LET now == m[1][Clock].now IN
   IF d[1] >= 2147483646 - now[1] THEN Farthest(TRUE) ELSE AddDuration(now, d)
 Moments(m, lengths) ==
-  LET clock == m[Clock]
+  LET clock == m[1][Clock]
       next(d) == AddDuration(d, <<0, 1>>)
       later == {d \in clock.marks : Longer(d, clock.now)} \cup
                ({Deadline(m, d) : d \in lengths} \ {Farthest(TRUE)})
   IN {clock.now} \cup later \cup {next(d) : d \in later} \cup
      (IF clock.seen \/ clock.now \in clock.marks THEN {next(clock.now)} ELSE {})
 Elapse(m, to) ==
-  IF Longer(to, m[Clock].now) /\ to # Farthest(TRUE) THEN SetClock(m, to, FALSE) ELSE m
+  IF Longer(to, m[1][Clock].now) /\ to # Farthest(TRUE) THEN SetClock(m, to, FALSE) ELSE m
 \* The first tick after now of a ticker that was due at that time.
 NextTick(m, due, every) ==
-  LET late == RemDuration(AddDuration(m[Clock].now, NegDuration(due)), every)
+  LET late == RemDuration(AddDuration(m[1][Clock].now, NegDuration(due)), every)
   IN Deadline(m, AddDuration(every, NegDuration(late)))
 Mark(m, d) ==
-  IF Longer(m[Clock].now, d) THEN m ELSE [m EXCEPT ![Clock].marks = @ \cup {d}]
+  IF Longer(m[1][Clock].now, d) THEN m ELSE [m EXCEPT ![1][Clock].marks = @ \cup {d}]
 `
 
 // zeroTime is the zero value of a time.Time.
@@ -238,7 +238,7 @@ func (c *compiler) learn(cur *run, inst *ssa.BinOp, duration string) string {
 	}
 
 	return cur.setMem(fmt.Sprintf(
-		"IF Longer(%s, <<0, 0>>) THEN [%s EXCEPT ![Clock].lengths = @ \\cup {%s}] ELSE %s",
+		"IF Longer(%s, <<0, 0>>) THEN [%s EXCEPT ![1][Clock].lengths = @ \\cup {%s}] ELSE %s",
 		duration, cur.mem, duration, cur.mem))
 }
 

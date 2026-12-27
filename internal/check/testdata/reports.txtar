@@ -142,3 +142,56 @@ func work(s string) {
 
 //tla:model
 func model() { go work("aaaaaaaaaaaaaaaa"); work("bbbbbbbbbbbbbbbb") }
+-- goroutines that allocate --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var n int
+
+//tla:model
+func model() { for i := range 3 { go func() { size := len(make([]int, i+1)); mu.Lock(); n += size; mu.Unlock() }() } }
+-- goroutines that do not allocate --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var n int
+
+//tla:model
+func model() { for i := range 3 { go func() { size := i + 1; mu.Lock(); n += size; mu.Unlock() }() } }
+-- large variables --
+package p
+
+//tla:model
+func model() {
+	a, b, c := make([]byte, 1<<20), make([]byte, 600000), new(int)
+	a[1<<20-1], b[0], *c = 1, 2, 3
+	b = append(b, 4)
+	d := new(int)
+	if a[0] != 0 || a[1<<20-1] != 1 || b[0] != 2 || b[600000] != 4 || *c != 3 || *d != 0 { panic("lost a value") }
+}
+-- large variables of goroutines --
+package p
+
+//tla:model
+func model() {
+	done := make(chan int)
+	for i := range 2 {
+		go func() { a := make([]byte, 1<<20); a[7] += byte(i) + 1; b := make([]int, 2); b[1] = int(a[7]); done <- b[1] }()
+	}
+	if <-done + <-done != 3 { panic("shared a variable") }
+}
+-- variables of many goroutines --
+package p
+
+//tla:model
+func model() {
+	done := make(chan *int)
+	for i := range 1100 {
+		go func() { p := new(int); *p = i; done <- p }()
+		if *<-done != i { panic("lost a value") }
+	}
+}

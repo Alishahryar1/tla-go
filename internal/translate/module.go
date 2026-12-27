@@ -10,8 +10,6 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
-
-	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // ModuleName is the name of every generated module.
@@ -28,11 +26,11 @@ const (
 // results in terms of the Go code.
 type Spec struct {
 	TLA, Config string
-	Points      map[string]Point                        // by the pc of a stack frame
-	Invariants  map[string]string                       // Go names of invariants by TLA+ name
-	Vars        func(mem []tlc.Value) map[string]string // shows the package variables
-	Wide        bool                                    // whether integers can have 64 bits
-	Begin       string                                  // goroutine 1's first pc until the packages are initialized
+	Points      map[string]Point                   // by the pc of a stack frame
+	Invariants  map[string]string                  // Go names of invariants by TLA+ name
+	Vars        func(mem Memory) map[string]string // shows the package variables
+	Wide        bool                               // whether integers can have 64 bits
+	Begin       string                             // goroutine 1's first pc until the packages are initialized
 }
 
 // Translate translates model and the invariants of p to TLA+. If wide, integers
@@ -105,7 +103,20 @@ Return(below, val) ==
   IF Len(below) = 0 THEN below ELSE [below EXCEPT ![Len(below)].ret = val]
 Store(m, addr, val) ==
   IF Len(val) = 0 THEN m
-  ELSE SubSeq(m, 1, addr - 1) \o val \o SubSeq(m, addr + Len(val), Len(m))
+  ELSE LET c == Cell(addr) IN
+       [m EXCEPT ![Part(addr)] = SubSeq(@, 1, c - 1) \o val \o SubSeq(@, c + Len(val), Len(@))]
+Cells(m, addr, n) == IF n = 0 THEN <<>> ELSE SubSeq(m[Part(addr)], Cell(addr), Cell(addr) + n - 1)
+Exists(m, addr) == addr > 0 /\ Part(addr) <= Len(m) /\ Cell(addr) <= Len(m[Part(addr)])
+\* Whether n more cells have room in the part of goroutine g.
+HasRoom(m, g, n) == g <= 1000 /\ (IF g < Len(m) THEN Len(m[g + 1]) ELSE 0) + n <= PartSize
+\* The address of the next variable that g makes, if it has n cells.
+Free(m, g, n) ==
+  IF ~HasRoom(m, g, n) THEN Len(m[1]) + 1
+  ELSE Address(g + 1, IF g < Len(m) THEN Len(m[g + 1]) + 1 ELSE 1)
+Extend(m, g, cells) ==
+  IF ~HasRoom(m, g, Len(cells)) THEN [m EXCEPT ![1] = @ \o cells]
+  ELSE IF g < Len(m) THEN [m EXCEPT ![g + 1] = @ \o cells]
+  ELSE m \o [i \in 1..(g - Len(m)) |-> <<>>] \o <<cells>>
 
 `
 
@@ -191,7 +202,7 @@ func (m *module) addInvariants(invariants []*ssa.Function) map[string]string {
 		name := fmt.Sprintf("Inv%d_%s", i+1, clean(function.Name()))
 		names[name] = function.Name()
 
-		text := m.c.enter(newRun(invariant, ""), function, "", nil)
+		text := m.c.enter(newRun(invariant, "", nextGoroutine), function, "", nil)
 		fmt.Fprintf(&m.invariants, "%s == Started =>\n  %s\n\n", name, indent(text))
 		m.config.WriteString("  " + name + "\n")
 	}
@@ -202,7 +213,10 @@ func (m *module) addInvariants(invariants []*ssa.Function) map[string]string {
 const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 
 \* stacks[g] is the call stack of goroutine g, empty once it has finished.
-\* mem holds all variables; a pointer is an index into it, and nil is 0.
+\* mem holds all variables; a pointer is the address of one, and nil is 0. Each goroutine
+\* makes its variables in a part of memory of its own, mem[g + 1], so that their addresses
+\* do not tell which goroutine came first. The first part has the package variables, and
+\* whatever has no room in the others.
 \* action is what the last step did: its goroutine, pc and which way it went, and the
 \* goroutine it handed a value to, if any. It only explains traces, so View
 \* leaves it out of what makes two states different.
@@ -210,14 +224,25 @@ VARIABLES stacks, mem, action
 
 vars == <<stacks, mem, action>>
 
+PartSize == 1048576
+FirstPart == 1073741824
+Address(part, cell) == IF part = 1 THEN cell ELSE FirstPart + (part - 2) * PartSize + cell - 1
+Part(addr) == IF addr < FirstPart THEN 1 ELSE ((addr - FirstPart) \div PartSize) + 2
+Cell(addr) == IF addr < FirstPart THEN addr ELSE ((addr - FirstPart) % PartSize) + 1
+At(m, addr) == m[Part(addr)][Cell(addr)]
+
 \* What a trace has of each state. Memory only grows, and a step changes little of it.
-\* So the first state has all of it, and each state has the cells that the next step
-\* changes, with their new values.
+\* So the first state has all of it, and each state has what the next step changes:
+\* the addresses of old cells and of all new ones, with the values from there on.
 Shown ==
   [stacks |-> stacks, action |-> action,
-   mem |-> IF TLCGet("level") = 1 THEN mem ELSE <<>>,
-   changes |-> {<<i, mem'[i]>> : i \in {i \in 1..Len(mem') : i > Len(mem) \/ mem[i] # mem'[i]}}]
-
+   mem |-> IF TLCGet("level") = 1 THEN mem[1] ELSE <<>>,
+   changes |->
+     LET old(p) == IF p <= Len(mem) THEN Len(mem[p]) ELSE 0
+         changed(p) == {c \in 1..old(p) : mem[p][c] # mem'[p][c]}
+         added(p) == IF Len(mem'[p]) = old(p) THEN {}
+                     ELSE {<<Address(p, old(p) + 1), SubSeq(mem'[p], old(p) + 1, Len(mem'[p]))>>}
+     IN UNION {{<<Address(p, c), <<mem'[p][c]>>>> : c \in changed(p)} \cup added(p) : p \in DOMAIN mem'}]
 `
 
 // text returns the whole module.
@@ -246,7 +271,7 @@ func (m *module) text() string {
 
 	fmt.Fprintf(&out, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
-  /\ mem = %s
+  /\ mem = <<%s>>
   /\ stacks = <<%s>>
   /\ action = <<0, "", 0, 0>>
 

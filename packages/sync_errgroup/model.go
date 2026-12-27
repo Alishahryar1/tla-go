@@ -5,7 +5,7 @@ import "golang.org/x/sync/errgroup"
 
 // Model waits for two tasks.
 //
-// want 1241 states
+// want 511 states
 //
 //tla:model
 func Model() {

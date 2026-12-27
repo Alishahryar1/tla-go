@@ -8,8 +8,6 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
-
-	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // initFrames returns the frames that initialize the packages, the last one to
@@ -333,7 +331,7 @@ func (c *compiler) skips(cur *run, node any) bool {
 
 // showVars returns a function that shows the package variables, except those of
 // the standard library, in a memory that TLC reported.
-func (c *compiler) showVars() func(mem []tlc.Value) map[string]string {
+func (c *compiler) showVars() func(mem Memory) map[string]string {
 	type variable struct {
 		name string
 		addr int
@@ -355,11 +353,11 @@ func (c *compiler) showVars() func(mem []tlc.Value) map[string]string {
 		addr += size(typ)
 	}
 
-	return func(mem []tlc.Value) map[string]string {
+	return func(mem Memory) map[string]string {
 		out := make(map[string]string, len(vars))
 
 		for _, shown := range vars {
-			if text := c.uses.format(mem, mem[shown.addr-1:], shown.typ, shownDepth); text != "" {
+			if text := c.uses.format(mem, mem.at(shown.addr, size(shown.typ)), shown.typ, shownDepth); text != "" {
 				out[shown.name] = text
 			}
 		}

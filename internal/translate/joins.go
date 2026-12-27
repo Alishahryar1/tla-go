@@ -229,7 +229,7 @@ func (c *compiler) separate(cur *run, key any, signature *types.Signature, body 
 // apart returns text that defines the result of body in a new run, and its name. If
 // pairs, it is <<value, memory>>.
 func (c *compiler) apart(cur *run, purpose mode, pairs bool, body func(*run) string) (string, string) {
-	inner := newRun(purpose, "")
+	inner := newRun(purpose, "", cur.maker)
 	inner.mem, inner.defined, inner.fresh = cur.mem, cur.defined, maps.Clone(cur.fresh)
 	inner.outer, inner.pairs = cur.outer+len(cur.frames), pairs
 

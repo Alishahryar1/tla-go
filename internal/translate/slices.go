@@ -24,7 +24,6 @@ const nilSlice = "<<0, 0, 0>>"
 
 const sliceOperators = `
 Min(a, b) == IF a < b THEN a ELSE b
-Cells(m, addr, n) == IF n = 0 THEN <<>> ELSE SubSeq(m, addr, addr + n - 1)
 \* The cells of n zero values.
 Zeros(n, zero) == [i \in 1..n * Len(zero) |-> zero[((i - 1) % Len(zero)) + 1]]
 
@@ -50,14 +49,14 @@ Grow(cap, need, bytes, pointers) ==
            ELSE IF cap < 256 THEN 2 * cap ELSE GrowLarge(cap, need)
   IN IF bytes = 0 THEN need ELSE RoundUp(n * bytes, pointers) \div bytes
 \* Appends the n elements in cells to s.
-AppendTo(m, s, n, cells, zero, bytes, pointers) ==
+AppendTo(m, g, s, n, cells, zero, bytes, pointers) ==
   LET size == Len(zero)
       len == s[2] + n
       cap == Grow(s[3], len, bytes, pointers)
   IN IF len <= s[3]
      THEN [val |-> <<s[1], len, s[3]>>, mem |-> Store(m, s[1] + s[2] * size, cells)]
-     ELSE [val |-> <<Len(m) + 1, len, cap>>,
-           mem |-> m \o Cells(m, s[1], s[2] * size) \o cells \o Zeros(cap - len, zero)]
+     ELSE [val |-> <<Free(m, g, cap * size), len, cap>>,
+           mem |-> Extend(m, g, Cells(m, s[1], s[2] * size) \o cells \o Zeros(cap - len, zero))]
 `
 
 func isSlice(typ types.Type) bool {
@@ -159,7 +158,7 @@ func (c *compiler) index(cur *run, here spot, inst *ssa.Index) string {
 	text, first := cur.let("first", fmt.Sprintf("1 + %s * %d", num, size(array.Elem())))
 
 	return c.boundsCheck(cur, here, inst.Index, num, arrayLen(array)) + text +
-		c.bind(cur, inst, load(expr, first, inst.Type()))
+		c.bind(cur, inst, inside(expr, first, inst.Type()))
 }
 
 func (c *compiler) slice(cur *run, here spot, inst *ssa.Slice) string {
@@ -238,10 +237,11 @@ func (c *compiler) makeSlice(cur *run, here spot, inst *ssa.MakeSlice) string {
 		check += c.must(cur, here, num+" <= "+capacity, "makeslice: cap out of range")
 	}
 
-	text := c.bind(cur, inst, fmt.Sprintf("<<Len(%s) + 1, %s, %s>>", cur.mem, num, capacity))
-	cur.fresh[cur.top().env[inst]] = true
 	elemType := sliceType(inst.Type()).Elem()
-	text += cur.setMem(fmt.Sprintf("%s \\o Zeros(%s, %s)", cur.mem, capacity, tuple(zeros(elemType))))
+	cells := fmt.Sprintf("(%s) * %d", capacity, size(elemType))
+	text := c.bind(cur, inst, fmt.Sprintf("<<%s, %s, %s>>", cur.free(cells), num, capacity))
+	cur.fresh[cur.top().env[inst]] = true
+	text += cur.extend(fmt.Sprintf("Zeros(%s, %s)", capacity, tuple(zeros(elemType))))
 
 	return check + text + c.track(cur, cur.top().env[inst]+"[1]", elemType, capacity)
 }
@@ -285,10 +285,10 @@ func (c *compiler) length(cur *run, call *ssa.Call) (string, bool) {
 // chanLength returns the length of a channel, or its capacity, which never changes.
 func chanLength(mem, channel string, isCap bool) string {
 	if isCap {
-		return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE %s[%s].cap)", channel, mem, channel)
+		return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE %s.cap)", channel, at(mem, channel))
 	}
 
-	return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE Len(%s[%s].buf))", channel, mem, channel)
+	return fmt.Sprintf("(IF %s = 0 THEN 0 ELSE Len(%s.buf))", channel, at(mem, channel))
 }
 
 // bulkOp returns whether call is an append, copy or clear, which work on many
@@ -378,7 +378,8 @@ func (c *compiler) appendTo(cur *run, call *ssa.Call, target string, typ types.T
 
 	text := cur.ownWriteTo(target, num+" > 0", fmt.Sprintf("%s[2] + %s <= %s[3]", target, num, target))
 
-	made, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %d, %s)", cur.mem, target, num, cells,
+	made, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %s, %d, %s)",
+		cur.mem, cur.maker, target, num, cells,
 		tuple(zeros(typ)), types.SizesFor("gc", "amd64").Sizeof(typ), boolean(hasPointers(typ))))
 	text += made + c.bind(cur, call, grown+".val")
 

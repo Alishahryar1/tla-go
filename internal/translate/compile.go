@@ -163,6 +163,8 @@ type run struct {
 	base     string // the frames below those entered in this step
 	frames   []*frame
 	mem      string // memory as this step has left it so far
+	changes  int    // how often it has changed
+	maker    string // the goroutine that new variables belong to
 	branches int
 	defined  map[string]bool
 	fresh    map[string]bool // addresses that only this step knows
@@ -171,9 +173,9 @@ type run struct {
 	pairs    bool            // whether the result is <<value, memory>>
 }
 
-func newRun(purpose mode, base string) *run {
+func newRun(purpose mode, base, maker string) *run {
 	return &run{
-		mode: purpose, base: base, frames: nil, mem: "mem", branches: 0,
+		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
 		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false,
 	}
 }
@@ -221,16 +223,37 @@ func (r *run) let(base, expr string) (string, string) {
 	return fmt.Sprintf("LET %s == %s IN\n", name, expr), name
 }
 
+// free returns the address that the next variable gets if it has count cells.
+func (r *run) free(count string) string {
+	return fmt.Sprintf("Free(%s, %s, %s)", r.mem, r.maker, count)
+}
+
+// extend adds a variable with the given cells to memory.
+func (r *run) extend(cells string) string {
+	return r.setMem(fmt.Sprintf("Extend(%s, %s, %s)", r.mem, r.maker, cells))
+}
+
+// setMem makes expr the memory from here on.
+//
+// TLC works out a definition when it is first needed, and memory often is not until
+// the end of the step. It then takes a deeper stack for each change that memory has
+// had. So a long step needs it every now and then on its way.
 func (r *run) setMem(expr string) string {
+	const often = 50
+
 	text, name := r.let("mem1", expr)
 	r.mem = name
+
+	if r.changes++; r.changes%often == 0 {
+		text += fmt.Sprintf("IF Len(%s) = 0 THEN Assert(FALSE, \"no memory\") ELSE\n", name)
+	}
 
 	return text
 }
 
 // setCell gives the cell at addr the value val, in which @ is the old one.
 func (r *run) setCell(addr, val string) string {
-	return r.setMem(fmt.Sprintf("[%s EXCEPT ![%s] = %s]", r.mem, addr, val))
+	return r.setMem(fmt.Sprintf("[%s EXCEPT !%s = %s]", r.mem, place(addr), val))
 }
 
 // state is what a step results in.
