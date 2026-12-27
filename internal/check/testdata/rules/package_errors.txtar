@@ -3,26 +3,26 @@ standard library, and otherwise where it is.
 -- header --
 package p
 
-import ("fmt"; "os"; "p/b"; "slices")
+import ("fmt"; "os"; "p/b"; "slices"; "sort")
 
-var _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int]
+var _, _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int], sort.Slice
 var xs = []int{2, 1}
 -- b/b.go --
 package b
 
-import ("os"; "slices")
+import ("os"; "sort")
 
 type T struct{ n int }
 func Low(n int) int { if z := make([]complex128, n); z[0] == 1 { return 1 }; return n }
 func Env() string { return os.Getenv("A") }
-func Sorted(xs []int) []int { slices.Sort(xs); return xs }
+func Sorted(xs []int) []int { sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] }); return xs }
 -- in the standard library --
-//want unsupported: calling slices.Sort
+//want unsupported: calling sort.Slice
 //at p.go
 //tla:model
-func model() { slices.Sort(xs) }
+func model() { sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] }) }
 -- in a call of it from another package --
-//want unsupported: calling slices.Sort
+//want unsupported: calling sort.Slice
 //at b.go
 //tla:model
 func model() { b.Sorted(xs) }

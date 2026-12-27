@@ -45,18 +45,23 @@ func (g graph) standard(path string) bool { return g[path] != nil && g[path].Mod
 // hasModel reports whether the source of the package at path says all that it
 // does. In the standard library, that is not so for packages that use unsafe or
 // reflect: they work with the runtime, which can set their variables and
-// implement their functions. The three exceptions use it only to compare
-// addresses, to clone a map, and in what is replaced.
+// implement their functions.
 func (g graph) hasModel(path string) bool {
 	pkg := g[path]
 	switch {
 	case pkg == nil || slices.Contains(shimmed(), path) && !slices.Contains(shimmedInPart(), path):
 		return false
-	case !g.standard(path) || path == "slices" || path == "maps" || path == pathStrings || path == pathBytes:
+	case !g.standard(path) || slices.Contains(readable(), path):
 		return true
 	}
 
 	return pkg.Imports["unsafe"] == nil && pkg.Imports["reflect"] == nil
+}
+
+// readable returns the packages that are exceptions to that. They use it only to compare
+// addresses, to clone a map, for errors that the runtime has too, and in what is replaced.
+func readable() []string {
+	return []string{"slices", "maps", pathStrings, pathBytes, pathMath, pathBits}
 }
 
 // importers returns the packages that import path, directly or not, in order.

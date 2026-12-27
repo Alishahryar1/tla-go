@@ -1,0 +1,11 @@
+// Package bits stands in for parts of the standard package in models: for the errors
+// that the runtime sets.
+package bits
+
+type runtimeError string
+
+func (e runtimeError) Error() string { return "runtime error: " + string(e) }
+func (e runtimeError) RuntimeError() {}
+
+var overflowError error = runtimeError("integer overflow")
+var divideError error = runtimeError("integer divide by zero")

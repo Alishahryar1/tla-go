@@ -1,0 +1,204 @@
+// Package math stands in for parts of the standard package in models: for functions
+// that are written in assembly or work on the bits of numbers. They give the same
+// results. The translator knows the functions without a body.
+package math
+
+import "math"
+
+// toBits and fromBits return their arguments, as numbers have the form of their bits.
+func toBits(f float64) uint64
+func fromBits(b uint64) float64
+
+// isNegative reports whether the sign of x is negative, also if x is -0 or NaN.
+func isNegative(x float64) bool
+
+// inner_sqrt returns the square root.
+func inner_sqrt(x float64) float64
+
+// inner_trunc returns x without its fraction.
+func inner_trunc(x float64) float64
+
+// inner_mod returns the remainder of x / y.
+func inner_mod(x, y float64) float64
+
+// fraction and power are the results of Frexp for a finite x that is not zero.
+func fraction(x float64) float64
+func power(x float64) int
+
+// scale returns x * 2**n.
+func scale(x float64, n int) float64
+
+func Float64bits(f float64) uint64 { return toBits(f) }
+
+func Float64frombits(b uint64) float64 { return fromBits(b) }
+
+func Float32bits(f float32) uint32 {
+	b := Float64bits(float64(f))
+	sign, exp, rest := uint32(b>>63)<<31, int(b>>52)&0x7ff-1023, uint32(b>>29)&(1<<23-1)
+	switch {
+	case exp == 1024:
+		return sign | 0xff<<23 | rest
+	case exp >= -126:
+		return sign | uint32(exp+127)<<23 | rest
+	case f == 0:
+		return sign
+	}
+	return sign | (rest|1<<23)>>uint(-126-exp)
+}
+
+func Float32frombits(b uint32) float32 {
+	sign, exp, rest := uint64(b>>31)<<63, uint64(b>>23)&0xff, uint64(b&(1<<23-1))
+	switch exp {
+	case 0:
+		return float32(Copysign(float64(rest)*0x1p-149, Float64frombits(sign|1)))
+	case 0xff:
+		exp = 0x7ff - 1023 + 127
+	}
+	return float32(Float64frombits(sign | (exp+1023-127)<<52 | rest<<29))
+}
+
+func Inf(sign int) float64 {
+	zero := 0.0
+	if sign >= 0 {
+		return 1 / zero
+	}
+	return -1 / zero
+}
+
+func NaN() float64 {
+	zero := 0.0
+	return zero / zero
+}
+
+func Signbit(x float64) bool { return isNegative(x) }
+
+func Copysign(f, sign float64) float64 {
+	if Signbit(f) != Signbit(sign) {
+		return -f
+	}
+	return f
+}
+
+func Abs(x float64) float64 {
+	if Signbit(x) {
+		return -x
+	}
+	return x
+}
+
+func Sqrt(x float64) float64 { return inner_sqrt(x) }
+
+func Trunc(x float64) float64 { return inner_trunc(x) }
+
+func Floor(x float64) float64 {
+	t := inner_trunc(x)
+	if t > x {
+		return t - 1
+	}
+	return t
+}
+
+func Ceil(x float64) float64 { return -Floor(-x) }
+
+func Round(x float64) float64 {
+	t := inner_trunc(x)
+	if Abs(x-t) >= 0.5 {
+		return t + Copysign(1, x)
+	}
+	return t
+}
+
+func RoundToEven(x float64) float64 {
+	t := inner_trunc(x)
+	d := Abs(x - t)
+	if d > 0.5 || d == 0.5 && inner_trunc(t/2) != t/2 {
+		return t + Copysign(1, x)
+	}
+	return t
+}
+
+func Frexp(f float64) (frac float64, exp int) {
+	if f == 0 || f-f != 0 {
+		return f, 0
+	}
+	return fraction(f), power(f)
+}
+
+func Ldexp(frac float64, exp int) float64 {
+	const most = 5000 // more makes no difference
+	return scale(frac, min(max(exp, -most), most))
+}
+
+// Mod does what the standard one does step by step.
+func Mod(x, y float64) float64 { return inner_mod(x, y) }
+
+// Pow calculates like the standard one, which calls itself for one special case.
+func Pow(x, y float64) float64 {
+	size := Abs(x)
+	switch {
+	case y == 0 || x == 1:
+		return 1
+	case y == 1:
+		return x
+	case x != x || y != y:
+		return NaN()
+	case x == 0 || size > math.MaxFloat64:
+		result := 0.0
+		if (x == 0) == (y < 0) {
+			result = Inf(1)
+		}
+		if t := inner_trunc(y); t == y && Abs(y) < 1<<53 && inner_trunc(y/2) != y/2 {
+			return Copysign(result, x)
+		}
+		return result
+	case Abs(y) >= 1<<63:
+		switch {
+		case size == 1:
+			return 1
+		case size < 1 == (y > 0):
+			return 0
+		}
+		return Inf(1)
+	case y == 0.5:
+		return inner_sqrt(x)
+	case y == -0.5:
+		return 1 / inner_sqrt(x)
+	}
+
+	whole := inner_trunc(Abs(y))
+	part := Abs(y) - whole
+	if part != 0 && x < 0 {
+		return NaN()
+	}
+
+	// The result is product * 2**exp.
+	product, exp := 1.0, 0
+	if part != 0 {
+		if part > 0.5 {
+			part--
+			whole++
+		}
+		product = math.Exp(part * math.Log(x))
+	}
+	square, squareExp := Frexp(x)
+	for n := int64(whole); n != 0; n >>= 1 {
+		if squareExp < -1<<12 || 1<<12 < squareExp { // the result is 0 or infinite
+			exp += squareExp
+			break
+		}
+		if n&1 == 1 {
+			product *= square
+			exp += squareExp
+		}
+		square *= square
+		squareExp <<= 1
+		if square < 0.5 {
+			square += square
+			squareExp--
+		}
+	}
+	if y < 0 {
+		product, exp = 1/product, -exp
+	}
+	return Ldexp(product, exp)
+}

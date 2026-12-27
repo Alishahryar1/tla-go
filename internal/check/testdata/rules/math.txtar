@@ -1,0 +1,61 @@
+-- header --
+package p
+
+import (
+	"math"
+	"math/bits"
+	"sync/atomic"
+)
+
+var sum atomic.Uint64
+var done atomic.Int32
+var out float64
+var n int
+var _ = bits.Len
+var _ = math.Abs
+-- adding atomically --
+//want ok
+func add(x float64) {
+	for {
+		old := sum.Load()
+		if sum.CompareAndSwap(old, math.Float64bits(math.Float64frombits(old)+x)) { break }
+	}
+	done.Add(1)
+}
+//tla:model
+func model() { go add(0.5); go add(0.25) }
+//tla:invariant
+func both() bool { return done.Load() < 2 || math.Float64frombits(sum.Load()) == 0.75 }
+-- adding without a loop --
+//want invariant
+func add(x float64) { sum.Store(math.Float64bits(math.Float64frombits(sum.Load())+x)); done.Add(1) }
+//tla:model
+func model() { go add(0.5); go add(0.25) }
+//tla:invariant
+func both() bool { return done.Load() < 2 || math.Float64frombits(sum.Load()) == 0.75 }
+-- in an invariant --
+//want invariant
+//tla:model
+func model() { out = 2; out = 17 }
+//tla:invariant
+func small() bool { return math.Sqrt(out) <= 4 && math.Log(out+1) < 100 && bits.Len(uint(out)) < 6 }
+-- powers in an invariant --
+//want invariant
+//tla:model
+func model() { out = 2; out = 3 }
+//tla:invariant
+func small() bool { return math.Pow(out, 2) < 9 }
+-- waves in an invariant --
+//want invariant
+//tla:model
+func model() { out = 1; out = 2 }
+//tla:invariant
+func rising() bool { return math.Cos(out) >= 0 }
+-- division by zero in bits --
+//want panic: panic (bits.go
+//tla:model
+func model() { q, _ := bits.Div64(0, 1, uint64(n)); n = int(q) }
+-- overflow in bits --
+//want panic: panic (bits.go
+//tla:model
+func model() { q, _ := bits.Div64(uint64(n)+3, 1, 2); n = int(q) }

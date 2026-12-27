@@ -104,3 +104,78 @@ func model() {
 		t.Errorf("found %v", violation)
 	}
 }
+
+// mathModel compares its own results with those in a table, which has to be put in.
+const mathModel = `package p
+
+import "math"
+
+var table = [...]struct {
+	x, y, sqrt, floor, ceil, round, even, log, cbrt, atan, sin, frac, ldexp, hypot, max uint64
+	exp, scale int
+	short uint32
+}{
+%s}
+
+//tla:model
+func model() {
+	for i, row := range table {
+		x, y := math.Float64frombits(row.x), math.Float64frombits(row.y)
+		frac, exp := math.Frexp(x)
+		for j, pair := range [...]struct{ got float64; want uint64 }{
+			{math.Sqrt(math.Abs(x)), row.sqrt}, {math.Floor(x), row.floor}, {math.Ceil(x), row.ceil}, {math.Round(x), row.round},
+			{math.RoundToEven(x), row.even}, {math.Log(max(math.Abs(x), 0x1p-1022)), row.log},
+			{math.Cbrt(x), row.cbrt}, {math.Atan(x), row.atan},
+			{math.Sin(math.Mod(x, 1000)), row.sin}, {frac, row.frac}, {math.Ldexp(x, row.scale), row.ldexp},
+			{math.Hypot(math.Mod(x, 1000), math.Mod(y, 1000)), row.hypot}, {math.Max(x, y), row.max},
+		} {
+			if math.Float64bits(pair.got) != pair.want {
+				panic([2]int{i, j})
+			}
+		}
+		short := math.Float32bits(float32(x))
+		if exp != row.exp || short != row.short || math.Float32bits(math.Float32frombits(short)) != short {
+			panic(i)
+		}
+	}
+}
+`
+
+// TestMathSameAsGo does so for functions of package math. Those that use Exp are not
+// among them, as the one in assembly rounds in other places than the one in Go. For
+// numbers below 2^-1022, the assembly of Log gives wrong results, up to 5% off.
+func TestMathSameAsGo(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const count = 60
+
+	var rows strings.Builder
+
+	seed := numbers(7)
+
+	for range count {
+		val, other := seed.float(), seed.float()
+		size := math.Abs(val)
+		normal := max(size, 0x1p-1022)
+		frac, exp := math.Frexp(val)
+		scale := int(seed.bits()%2400) - 1200
+
+		rows.WriteString("\t{")
+
+		for _, val := range []float64{
+			val, other, math.Sqrt(size), math.Floor(val), math.Ceil(val), math.Round(val), math.RoundToEven(val),
+			math.Log(normal), math.Cbrt(val), math.Atan(val), math.Sin(math.Mod(val, 1000)), frac, math.Ldexp(val, scale),
+			math.Hypot(math.Mod(val, 1000), math.Mod(other, 1000)), math.Max(val, other),
+		} {
+			fmt.Fprintf(&rows, "%#x, ", math.Float64bits(val))
+		}
+
+		fmt.Fprintf(&rows, "%d, %d, %#x},\n", exp, scale, math.Float32bits(float32(val)))
+	}
+
+	prog := program{name: "math", others: nil, text: fmt.Sprintf(mathModel, rows.String())}
+	if violation := checkOne(t, prog.write(t)).Violation; violation != nil {
+		t.Errorf("found %v", violation)
+	}
+}
