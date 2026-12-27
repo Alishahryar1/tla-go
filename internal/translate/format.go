@@ -57,6 +57,10 @@ func (u *usage) formatStruct(
 		return u.formatPool(mem, cells[0].Items())
 	}
 
+	if isBuilder(typ) {
+		return formatBasic(cells[1], types.Typ[types.String])
+	}
+
 	if isCond(typ) {
 		lock := u.format(mem, cells[offset(structure, 1):], structure.Field(1).Type(), depth)
 

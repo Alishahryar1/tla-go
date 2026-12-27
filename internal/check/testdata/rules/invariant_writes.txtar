@@ -106,3 +106,18 @@ func inv() bool { m.Store(1, 2); return true }
 //want unsupported: an invariant that does more
 //tla:invariant
 func inv() bool { add := func() { x++ }; for range 2 { add() }; return true }
+-- a write in a called function whose result is not used --
+//want ErrWrite
+func set(p *int, n int) int { if n > 0 { *p = n; return 1 }; return 0 }
+//tla:invariant
+func inv() bool { set(&x, 1); return true }
+-- a panic in a called function whose result is not used --
+//want ErrPanic
+func check(n int) { if n > 0 { panic("n") } }
+//tla:invariant
+func inv() bool { check(1); return true }
+-- a write through a pointer to a called function's memory --
+//want ok
+func fill(p *int, n int) { if n > 0 { *p = n } else { *p = -n } }
+//tla:invariant
+func inv() bool { n := 0; fill(&n, 3); return n == 3 }

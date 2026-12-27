@@ -124,6 +124,8 @@ package could not be checked.
 | Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
 | `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                               | Everything else                  |
 | Arithmetic  | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                            |                                  |
+| `strings`   | Everything, including `Builder`, whose misuse by several goroutines is found                                              | `Builder.Cap`                    |
+| `unicode`   | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                        | `CaseRanges`                     |
 | `bytes`     | `IndexByte`                                                                                                               | Everything else                  |
 | `errors`    | Everything                                                                                                                |                                  |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                  | Everything else                  |
@@ -133,8 +135,8 @@ package could not be checked.
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
 `container/list`, `slices` and `io`. Packages of the standard library that use
-`unsafe` or `reflect`, such as `os` and `strings`, are not supported, except for
-what the table lists.
+`unsafe` or `reflect`, such as `os`, are not supported, except for what the table
+lists.
 
 Unsupported code is allowed only where it initializes variables that cannot
 affect the model.

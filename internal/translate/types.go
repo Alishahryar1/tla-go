@@ -30,10 +30,11 @@ func elem(pointer types.Type) types.Type { return as[types.Pointer](pointer.Unde
 
 // Import paths of packages with a meaning of their own in models.
 const (
-	pathAtomic = "sync/atomic"
-	pathErrors = "errors"
-	pathSync   = "sync"
-	pathTime   = "time"
+	pathAtomic  = "sync/atomic"
+	pathErrors  = "errors"
+	pathSync    = "sync"
+	pathStrings = "strings"
+	pathTime    = "time"
 )
 
 // The booleans of TLA+.

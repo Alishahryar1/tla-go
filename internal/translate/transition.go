@@ -187,6 +187,8 @@ func (t *transition) runAtomic() {
 		t.accesses = []string{access(t.operand(args[0]), "1", true, true)}
 	}
 
+	t.accesses = append(t.accesses, t.c.textAccesses(t.cur, t.spot)...)
+
 	t.next = t.c.runAtomic(t.cur, t.spot)
 }
 

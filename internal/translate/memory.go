@@ -27,7 +27,7 @@ import (
 // structOf returns typ as a struct whose fields have cells of their own. The
 // types of package sync are opaque: their fields are not for us to look at.
 func structOf(typ types.Type) (*types.Struct, bool) {
-	if isPool(typ) || isCond(typ) {
+	if isPool(typ) || isCond(typ) || isBuilder(typ) {
 		return fieldsOf(typ), true
 	}
 
@@ -334,7 +334,7 @@ func (o owned) leaks(val ssa.Value, use ssa.Instruction) bool {
 func (o owned) leaksIn(val ssa.Value, call *ssa.Call) bool {
 	builtin, ok := call.Call.Value.(*ssa.Builtin)
 	if !ok {
-		return true
+		return !keepsNothing(call.Call.StaticCallee())
 	}
 
 	if builtin.Name() == builtinAppend { // which copies the elements of its second argument

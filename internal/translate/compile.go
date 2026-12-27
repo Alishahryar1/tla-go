@@ -43,6 +43,9 @@ type compiler struct {
 	callKinds []int // of the pending calls, by the number of their defer statement
 	receivers []receiver
 	live      map[*ssa.Function]liveness
+	pure      map[*ssa.Function]bool                    // the answers of isPure
+	choosing  map[*ssa.Function]bool                    // the functions that loop over a map, or call one that does
+	choices   int                                       // how many loops over maps there are in invariants so far
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
 	recovers  bool // whether a goroutine can unwind and the program goes on
@@ -61,6 +64,9 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		callKinds: nil,
 		receivers: nil,
 		live:      map[*ssa.Function]liveness{},
+		pure:      map[*ssa.Function]bool{},
+		choosing:  map[*ssa.Function]bool{},
+		choices:   0,
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
@@ -144,9 +150,10 @@ type mode int
 const (
 	stepping  mode = iota // a step of a goroutine
 	invariant             // an invariant, which must be a single expression
+	whole                 // a call that must be one too, see runsWhole
 )
 
-func (m mode) String() string { return [...]string{"a step", "an invariant"}[m] }
+func (m mode) String() string { return [...]string{"a step", "an invariant", "a call in one step"}[m] }
 
 // run is the state of the current step along one path through the code.
 type run struct {
@@ -158,12 +165,14 @@ type run struct {
 	defined  map[string]bool
 	fresh    map[string]bool // addresses that only this step knows
 	atomic   int             // if not 0, all frames from this one on run in this step
+	outer    int             // how many frames there are around these, see apart
+	pairs    bool            // whether the result is <<value, memory>>
 }
 
 func newRun(purpose mode, base string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0,
+		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false,
 	}
 }
 
@@ -407,6 +416,24 @@ func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string 
 // enter starts running function in a new frame.
 func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args []string) string {
 	function = c.variant(function)
+	if cur.mode == stepping || len(cur.frames) == 0 || len(function.Blocks) == 1 || c.choosing[function] {
+		return c.enterHere(cur, function, closure, args)
+	}
+
+	choices, apart := c.choices, cur.clone()
+
+	text, result := c.enterApart(apart, function, closure, args)
+	if c.choices > choices {
+		c.choosing[function] = true
+
+		return c.enterHere(cur, function, closure, args)
+	}
+
+	return text + c.goOn(apart, function.Signature.Results().Len() > 0, result+"[1]")
+}
+
+// enterHere enters function as a part of the expression so far.
+func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, args []string) string {
 	start := startOf(function.Blocks[0])
 
 	frame := cur.push(function)
@@ -419,7 +446,7 @@ func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args 
 	}
 
 	if cur.mode != stepping {
-		if len(cur.frames) > maxDepth {
+		if cur.outer+len(cur.frames) > maxDepth {
 			c.unsupportedf(function.Pos(), "recursion in %s", cur.mode)
 		}
 	} else if cur.atomic == 0 && (len(cur.frames) > maxInlined || cur.branches > maxBranches) {
@@ -429,6 +456,34 @@ func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args 
 	frame.visited[start.block] = true
 
 	return c.walk(cur, start)
+}
+
+// enterApart enters function as an expression of its own, and returns text that
+// defines the result, and its name. Otherwise, what follows the call would be part of
+// each branch in function, and of each branch after the next call, so that a few
+// calls in a row would make a huge expression.
+//
+// That is wrong if function loops over a map, because what follows must hold for
+// every order, see execNext.
+func (c *compiler) enterApart(cur *run, function *ssa.Function, closure string, args []string) (string, string) {
+	text, result := c.apart(cur, cur.mode, true, function, closure, args)
+	cur.mem = cur.newName("mem1")
+
+	// TLC works out only what is used, but a panic counts in any case.
+	return text + fmt.Sprintf("IF %s = <<>> THEN %s ELSE\nLET %s == %s[2] IN\n",
+		result, result, cur.mem, result), result
+}
+
+// apart translates a call of function as an expression of its own. It returns text
+// that defines the result, and its name.
+func (c *compiler) apart(
+	cur *run, purpose mode, pairs bool, function *ssa.Function, closure string, args []string,
+) (string, string) {
+	inner := newRun(purpose, "")
+	inner.mem, inner.defined, inner.fresh = cur.mem, cur.defined, maps.Clone(cur.fresh)
+	inner.outer, inner.pairs = cur.outer+len(cur.frames), pairs
+
+	return cur.let("result", c.enter(inner, function, closure, args))
 }
 
 // ret returns from the top frame.
@@ -443,7 +498,9 @@ func (c *compiler) ret(cur *run, vals []string) string {
 	}
 
 	switch {
-	case cur.mode == invariant:
+	case cur.pairs:
+		return fmt.Sprintf("<<%s, %s>>", val, cur.mem)
+	case cur.mode != stepping:
 		return val
 	case len(vals) == 0 || cur.base == noFrames:
 		return cur.state(cur.base)
@@ -460,6 +517,11 @@ func (c *compiler) returnTo(cur *run, hasResult bool, val string) string {
 		cur.atomic = 0
 	}
 
+	return c.goOn(cur, hasResult, val)
+}
+
+// goOn goes on in the top frame after the call that it is at.
+func (c *compiler) goOn(cur *run, hasResult bool, val string) string {
 	frame := cur.top()
 	if frame.panic != "" { // on to its next deferred call
 		return c.stop(cur, unwind, startOf(frame.fn.Recover))

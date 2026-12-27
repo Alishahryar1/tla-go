@@ -266,3 +266,12 @@ func (c *compiler) copyText(cur *run, call *ssa.Call, target, from string) (stri
 
 	return text + cur.setMem(c.text("Store(%s, %s[1], Bytes(SubSeq(%s, 1, %s)))", cur.mem, target, from, num)), accesses
 }
+
+// textRules returns textOperators if the module uses them.
+func (u *usage) textRules() string {
+	if !u.texts {
+		return ""
+	}
+
+	return textOperators()
+}

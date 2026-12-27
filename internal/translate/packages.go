@@ -45,14 +45,14 @@ func (g graph) standard(path string) bool { return g[path] != nil && g[path].Mod
 // hasModel reports whether the source of the package at path says all that it
 // does. In the standard library, that is not so for packages that use unsafe or
 // reflect: they work with the runtime, which can set their variables and
-// implement their functions. The two exceptions use it only to compare
-// addresses and to clone a map, and that is reported when it is reached.
+// implement their functions. The three exceptions use it only to compare
+// addresses, to clone a map, and in what is replaced.
 func (g graph) hasModel(path string) bool {
 	pkg := g[path]
 	switch {
-	case pkg == nil || slices.Contains(shimmed(), path):
+	case pkg == nil || slices.Contains(shimmed(), path) && !slices.Contains(shimmedInPart(), path):
 		return false
-	case !g.standard(path) || path == "slices" || path == "maps":
+	case !g.standard(path) || path == "slices" || path == "maps" || path == pathStrings:
 		return true
 	}
 
@@ -153,7 +153,12 @@ func (c *compiler) needsBody(function *ssa.Function, pos token.Pos, doing string
 		c.require(obj.Pkg().Path())
 	}
 
-	c.unsupportedf(pos, "%s %s, which has no model", doing, function)
+	name := function.String()
+	if isShim(function) { // the method M of type T is function T_M
+		name = strings.ReplaceAll(strings.TrimPrefix(name, shimPath), "_", ".")
+	}
+
+	c.unsupportedf(pos, "%s %s, which has no model", doing, name)
 }
 
 // inLibrary reports whether pos is in the standard library. Reports show such

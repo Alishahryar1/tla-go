@@ -367,6 +367,12 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 
 	callee, args := c.evaluate(cur, inst)
 
+	if function := c.wholeFunction(cur, inst); function != nil {
+		c.entered(function, c.pos(inst))
+
+		return c.runWhole(cur, inst, function, args), false
+	}
+
 	cur.top().at = here
 	if function := c.readingFor(inst); function != nil {
 		return c.enter(cur, function, callee, args), true
@@ -411,6 +417,10 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (string, bool) {
 	arg := func() string { return c.operand(cur, inst.Call.Args[0], c.pos(inst)) }
 
+	if text, ok := c.callText(cur, inst, name); ok {
+		return text, true
+	}
+
 	switch name {
 	case "itoa", "utoa":
 		return c.bind(cur, inst, c.uses.text(arg(), inst.Call.Args[0].Type())), true
@@ -428,7 +438,7 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (string, bool) {
 	switch {
 	case oper == Atomic:
-		if cur.mode == stepping && cur.atomic == 0 {
+		if cur.mode == stepping && cur.atomic == 0 && !c.ownsText(cur, here) {
 			return c.stop(cur, shared, here), true
 		}
 
@@ -635,7 +645,7 @@ func (c *compiler) ownWrite(cur *run, addr ssa.Value, expr string, pos token.Pos
 // ownWriteAt returns text that fails if an invariant writes to memory at addr that it
 // did not make. It writes only if all conds hold. The rest of the invariant must follow.
 func (r *run) ownWriteAt(addr string, conds ...string) string {
-	if r.mode == stepping || r.fresh[addr] {
+	if r.mode != invariant || r.fresh[addr] {
 		return ""
 	}
 

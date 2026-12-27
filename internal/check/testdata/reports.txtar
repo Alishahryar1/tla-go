@@ -102,3 +102,43 @@ func model() {
 	<-t.C; <-t.C
 	t.Stop()
 }
+-- short strings --
+package p
+
+import ("strings"; "sync")
+
+var mu sync.Mutex
+var n int
+
+func work(s string) {
+	var b strings.Builder
+	for _, part := range []string{s, "b"} { b.WriteString(strings.ToUpper(part)) }
+	b.WriteString(strings.Join(strings.Fields(" a  b "), ","))
+	size := len(b.String()) + strings.LastIndex(s, "a")
+	mu.Lock()
+	n += size
+	mu.Unlock()
+}
+
+//tla:model
+func model() { go work("a"); work("b") }
+-- long strings --
+package p
+
+import ("strings"; "sync")
+
+var mu sync.Mutex
+var n int
+
+func work(s string) {
+	var b strings.Builder
+	for _, part := range []string{s, "b"} { b.WriteString(strings.ToUpper(part)) }
+	b.WriteString(strings.Join(strings.Fields(" a  b "), ","))
+	size := len(b.String()) + strings.LastIndex(s, "a")
+	mu.Lock()
+	n += size
+	mu.Unlock()
+}
+
+//tla:model
+func model() { go work("aaaaaaaaaaaaaaaa"); work("bbbbbbbbbbbbbbbb") }

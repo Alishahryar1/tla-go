@@ -228,13 +228,9 @@ func (m *module) text() string {
 		ints = wideOperators + wideBitOperators
 	}
 
-	var texts string
-	if m.c.uses.texts {
-		texts = textOperators()
-	}
-
 	for _, part := range [...]string{
-		intOperators, durationOperators, bitOperators, ints, clockOperators, operators, sliceOperators, texts, trackOperators,
+		intOperators, durationOperators, bitOperators, ints, clockOperators, operators,
+		sliceOperators, m.c.uses.textRules(), m.c.uses.runeOperators(), trackOperators,
 		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.recoverRules(), ages,
 	} {
 		out.WriteString(part)

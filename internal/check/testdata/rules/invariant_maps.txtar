@@ -69,3 +69,21 @@ func model() { go move(1); move(2) }
 
 //tla:invariant
 func inv() bool { c := map[string]int{}; for k, v := range m { c[k] = v }; delete(c, "a"); n := len(c); clear(c); return n == 2 && len(c) == 0 }
+-- last one in some order, in a called function --
+//want invariant
+func last() int { n := 0; for _, v := range m { n = v }; return n }
+func twice() int { n := last(); if n > 0 { n *= 2 }; return n }
+//tla:model
+func model() { mu.Lock(); mu.Unlock() }
+
+//tla:invariant
+func inv() bool { return twice() != 4 }
+-- every order, in a called function and a literal --
+//want ok
+func most() int { n := 0; add := func(v int) { if v > n { n = v } }; for _, v := range m { add(v) }; return n }
+func twice() int { n := most(); if n > 0 { n *= 2 }; return n }
+//tla:model
+func model() { mu.Lock(); mu.Unlock() }
+
+//tla:invariant
+func inv() bool { return twice() == 6 && most() == 3 }
