@@ -150,7 +150,8 @@ func (u *clockUse) definitions(addr int) string {
 }
 
 // clockCall translates a call of one of the functions that the replacements of
-// packages leave to the translator, if it is about the clock.
+// packages leave to the translator, if it is about the clock or
+// random numbers.
 func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, bool) {
 	arg := func(i int) string { return c.operand(cur, call.Call.Args[i], c.pos(call)) }
 
@@ -191,7 +192,7 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 		return c.bind(cur, call, val), true
 	}
 
-	return "", false
+	return c.randomCall(cur, call, name)
 }
 
 // use notes what a call that does nothing else says about the program.

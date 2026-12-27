@@ -6,6 +6,7 @@ replace github.com/Alishahryar1/tla-go => ../
 
 require (
 	github.com/Alishahryar1/tla-go v0.0.0
+	github.com/avast/retry-go/v4 v4.7.0
 	github.com/cenkalti/backoff/v5 v5.0.3
 	github.com/eapache/go-resiliency v1.7.0
 	github.com/gammazero/workerpool v1.3.0

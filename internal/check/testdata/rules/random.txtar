@@ -1,0 +1,135 @@
+Random numbers are any that Go may give, and large ones are never the same.
+-- header --
+package p
+
+import (
+	"math/rand"
+	v2 "math/rand/v2"
+	"sync"
+	"time"
+)
+
+var wg sync.WaitGroup
+var mu sync.Mutex
+var n int
+var _, _ = v2.IntN, rand.Intn
+var _ time.Duration
+-- each small number --
+//want panic: five
+//report pick a random number: 5
+//tla:model
+func model() { if rand.Intn(8) == 5 { panic("five") } }
+-- the highest of many --
+//want panic: highest
+//report pick a random number: 999
+//tla:model
+func model() { if v2.IntN(1000) == 999 { panic("highest") } }
+-- never the limit --
+//want ok
+//tla:model
+func model() { if n := rand.Int63n(6); n < 0 || n >= 6 { panic("out of range") }; if f := v2.Float64(); f < 0 || f >= 1 { panic("out of range") } }
+-- half --
+//want panic: half
+//tla:model
+func model() { if rand.Float64() >= 0.5 { panic("half") } }
+-- limit of zero --
+//want panic: invalid argument to Intn
+//tla:model
+func model() { rand.Intn(n) }
+-- limit of zero in version 2 --
+//want panic
+//tla:model
+func model() { v2.New(v2.NewPCG(1, 2)).IntN(n) }
+-- numbers for names --
+//want ok
+var ids = map[int64]bool{}
+func name() { id := rand.Int63(); mu.Lock(); if ids[id] { panic("twice") }; ids[id] = true; mu.Unlock() }
+//tla:model
+func model() { go name(); name() }
+-- the package is safe for goroutines --
+//want ok
+//tla:model
+func model() { go rand.Intn(2); go v2.IntN(2); rand.Intn(2); v2.Uint64() }
+-- the remainder of a large number --
+//want panic: two
+//tla:model
+func model() { if rand.Int()%3 == 2 { panic("two") } }
+-- a bit of a large number --
+//want panic: odd
+type id uint32
+func next() id { return id(v2.Uint32()) }
+//tla:model
+func model() { if next()&1 == 1 { panic("odd") } }
+-- a large number --
+//want panic: large
+//tla:model
+func model() { if rand.Int31() > 1000000 { panic("large") } }
+-- a large number of 64 bits --
+//want panic: large
+//tla:model
+func model() { if v2.Uint64() > 1<<63 { panic("large") } }
+-- bits of a source with a lock --
+//want panic: odd
+type own struct { src rand.Source }
+func (o own) Int63() int64 { return o.src.Int63() }
+func (o own) Seed(seed int64) {}
+//tla:model
+func model() { if rand.New(own{rand.NewSource(1)}).Int31()%2 == 1 { panic("odd") } }
+-- a normal number --
+//want panic: negative
+//tla:model
+func model() { if rand.NormFloat64() < 0 { panic("negative") } }
+-- an exponential number --
+//want ok
+//tla:model
+func model() { if rand.New(rand.NewSource(1)).ExpFloat64() < 0 { panic("negative") } }
+-- random bytes --
+//want ok
+//tla:model
+func model() { b := make([]byte, 2); if n, err := rand.Read(b); n != 2 || err != nil { panic("wrong") } }
+-- a generator is not --
+//want data race
+var r = rand.New(rand.NewSource(1))
+//tla:model
+func model() { go r.Intn(2); r.Intn(2) }
+-- one of version 2 is not either --
+//want data race
+var r = v2.New(v2.NewPCG(1, 2))
+//tla:model
+func model() { go r.IntN(2); r.Uint64() }
+-- a generator with a lock --
+//want ok
+var r = rand.New(rand.NewSource(1))
+func draw() { mu.Lock(); defer mu.Unlock(); n = r.Intn(2) + int(r.Int31n(2)) + r.Perm(2)[0] }
+//tla:model
+func model() { go draw(); draw() }
+-- a source with a lock --
+//want ok
+type locked struct { mu sync.Mutex; src rand.Source }
+func (l *locked) Int63() int64 { l.mu.Lock(); defer l.mu.Unlock(); return l.src.Int63() }
+func (l *locked) Seed(seed int64) { l.mu.Lock(); defer l.mu.Unlock(); l.src.Seed(seed) }
+var r = rand.New(&locked{src: rand.NewSource(1)})
+//tla:model
+func model() { go r.Intn(2); r.Int63() }
+-- each order --
+//want panic: turned
+//tla:model
+func model() { xs := []int{1, 2, 3}; rand.Shuffle(len(xs), func(i, j int) { xs[i], xs[j] = xs[j], xs[i] }); if xs[0] == 3 && xs[1] == 2 { panic("turned") } }
+-- a permutation --
+//want ok
+//tla:model
+func model() { sum := 0; for _, i := range v2.Perm(3) { sum += 1 << i }; for _, i := range rand.Perm(3) { sum += 1 << i }; if sum != 14 { panic("wrong") } }
+-- any type --
+//want ok
+//tla:model
+func model() { if d := v2.N(10 * time.Second); d < 0 || d >= 10*time.Second { panic("out of range") } }
+-- an endless loop --
+//want ok
+//tla:model
+func model() { for { mu.Lock(); n = rand.Intn(3); mu.Unlock() } }
+-- in an invariant --
+//want unsupported
+//tla:model
+func model() { n = 1 }
+//tla:invariant
+func holds() bool { return rand.Intn(2) < 2 }

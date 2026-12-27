@@ -37,6 +37,9 @@ const (
 	pathBytes   = "bytes"
 	pathMath    = "math"
 	pathBits    = "math/bits"
+	pathGodebug = "internal/godebug"
+	pathRand    = "math/rand"
+	pathRandV2  = "math/rand/v2"
 	pathTime    = "time"
 )
 

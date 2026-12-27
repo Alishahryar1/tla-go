@@ -183,6 +183,10 @@ func (t *transition) runAtomic() {
 		}
 	}
 
+	if t.random {
+		t.picks = t.c.randomPicks(t.cur, call)
+	}
+
 	if args := call.Call.Args; len(args) > 0 && isPointer(args[0].Type()) && isSyncMap(elem(args[0].Type())) {
 		t.accesses = []string{access(t.operand(args[0]), "1", true, true)}
 	}

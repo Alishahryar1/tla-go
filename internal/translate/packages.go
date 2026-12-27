@@ -61,7 +61,7 @@ func (g graph) hasModel(path string) bool {
 // readable returns the packages that are exceptions to that. They use it only to compare
 // addresses, to clone a map, for errors that the runtime has too, and in what is replaced.
 func readable() []string {
-	return []string{"slices", "maps", pathStrings, pathBytes, pathMath, pathBits}
+	return []string{"slices", "maps", pathStrings, pathBytes, pathMath, pathBits, pathRand, pathRandV2}
 }
 
 // importers returns the packages that import path, directly or not, in order.

@@ -371,6 +371,7 @@ func (c *compiler) checkMixing(instr ssa.Instruction) {
 	switch instr := instr.(type) {
 	case *ssa.Call:
 		c.checkCall(instr)
+		c.checkRandom(instr)
 	case *ssa.BinOp:
 		c.checkOperator(instr)
 	case *ssa.UnOp:
