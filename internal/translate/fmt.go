@@ -13,6 +13,7 @@ import (
 	"unicode"
 
 	"golang.org/x/tools/go/ssa"
+	"golang.org/x/tools/go/types/typeutil"
 )
 
 // A call of fmt gets a function that puts the text together from its arguments.
@@ -22,8 +23,11 @@ import (
 // reads the variables that fmt reads and calls the methods that fmt calls. That also
 // works for formats and types whose text would not be supported.
 
-// formatCall is what a function of package fmt does.
+// formatCall is what a function of package fmt or log does.
 type formatCall struct {
+	logs    bool   // whether it is one of package log
+	method  bool   // whether it is a method of a Logger
+	panics  bool   // whether it panics with the text
 	writer  bool   // whether its first argument is a writer
 	format  bool   // whether it has a format
 	line    bool   // whether it ends the line
@@ -39,24 +43,52 @@ const (
 // printing has the names of the functions that print, or return what they would print.
 var printing = regexp.MustCompile(`^fmt\.(P|Fp|Sp)rint(f|ln|)$`)
 
+// logging has those of package log.
+var logging = regexp.MustCompile(`^(log|\(\*log\.Logger\))\.(Print|Panic)(f|ln|)$`)
+
 // formatOf returns what function does if that is to format text.
 func formatOf(function *types.Func) (formatCall, bool) {
+	var form formatCall
+
 	name := function.FullName()
 	if name == "fmt.Errorf" {
-		return formatCall{writer: false, format: true, line: false, returns: returnsError}, true
+		form.format, form.returns = true, returnsError
+
+		return form, true
+	}
+
+	if parts := logging.FindStringSubmatch(name); parts != nil {
+		form.logs, form.method, form.panics = true, parts[1] != "log", parts[2] == "Panic"
+		form.format, form.line = parts[3] == "f", parts[3] == "ln"
+
+		return form, true
 	}
 
 	parts := printing.FindStringSubmatch(name)
 	if parts == nil {
-		return formatCall{writer: false, format: false, line: false, returns: ""}, false
+		return form, false
 	}
 
-	form := formatCall{writer: parts[1] == "Fp", format: parts[2] == "f", line: parts[2] == "ln", returns: returnsCount}
+	form.writer, form.format, form.line = parts[1] == "Fp", parts[2] == "f", parts[2] == "ln"
+
+	form.returns = returnsCount
 	if parts[1] == "Sp" {
 		form.returns = returnsString
 	}
 
 	return form, true
+}
+
+// takesSlice reports whether call prints what is in a slice, which a function that is the
+// same for all such calls does.
+func (f formatCall) takesSlice(call *ast.CallExpr) bool {
+	return f.logs && !f.panics && call.Ellipsis.IsValid()
+}
+
+// isSilent reports whether nobody can see the text, given the writer, if there is one
+// other than the terminal, and whether the results are ignored.
+func (f formatCall) isSilent(writer string, ignored bool) bool {
+	return f.logs && !f.panics || f.returns == returnsCount && writer == "" && ignored
 }
 
 // formatIn returns what call does if that is to format text.
@@ -67,20 +99,19 @@ func formatIn(call *ssa.CallCommon) (formatCall, bool) {
 		}
 	}
 
-	return formatCall{writer: false, format: false, line: false, returns: ""}, false
+	var none formatCall
+
+	return none, false
 }
 
 // arguments returns what call passes to the function that callee returns.
 func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
-	form, ok := formatIn(call)
-	if !ok {
+	form, formats := formatIn(call)
+	if _, ok := c.pkg.calls[call.Pos()]; !ok || !formats {
 		return call.Args
 	}
 
-	var args []ssa.Value
-	if form.writer && !isTerminal(call.Args[0]) {
-		args = append(args, call.Args[0])
-	}
+	args := form.receiver(call)
 
 	last := call.Args[len(call.Args)-1]
 	if known, ok := last.(*ssa.Const); ok && known.IsNil() {
@@ -97,6 +128,15 @@ func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
 	}
 
 	return append(args, spread...)
+}
+
+// receiver returns the logger or writer that call has, unless that is the terminal.
+func (f formatCall) receiver(call *ssa.CallCommon) []ssa.Value {
+	if f.method || f.writer && !isTerminal(call.Args[0]) {
+		return call.Args[:1:1]
+	}
+
+	return nil
 }
 
 // leaveOutPrivate replaces the arguments of a function that prints by nil if nobody
@@ -337,7 +377,11 @@ func (g *generator) callFormat(req *request, call formatCall) string {
 		writer = out.addWriter()
 	}
 
-	out.silent = call.returns == returnsCount && writer == "" && g.ignored[req.call]
+	if call.method {
+		out.addLogger()
+	}
+
+	out.silent = call.isSilent(writer, g.ignored[req.call])
 
 	var why string
 	if call.format {
@@ -389,27 +433,47 @@ func (f *formatter) addWriter() string {
 	return "w"
 }
 
+// addLogger adds the logger, which must not be nil.
+func (f *formatter) addLogger() {
+	method := as[types.Func](typeutil.Callee(f.pkg.TypesInfo, f.req.call))
+	f.params = append(f.params, "l "+f.alias(method.Signature().Recv().Type()))
+	f.body.WriteString("\tif l == nil {\n\t\tvar none *int\n\t\t_ = *none\n\t}\n")
+}
+
 // result returns the end of the function, given its writer.
 func (f *formatter) result(writer string) string {
-	if f.silent {
+	switch {
+	case f.silent && f.call.logs:
+		return ""
+	case f.silent:
 		return "\treturn 0, nil\n"
 	}
 
 	text := "\ttext := " + strings.Join(append([]string{`""`}, f.text...), " + ") + "\n"
 
 	switch {
+	case f.call.panics:
+		return text + "\tpanic(text)\n"
 	case f.call.returns == returnsString:
 		return text + "\treturn text\n"
-	case f.call.returns == returnsError && len(f.wrapped) == 0:
-		return text + "\treturn &errorString{text}\n"
-	case f.call.returns == returnsError && len(f.wrapped) == 1:
-		return text + fmt.Sprintf("\treturn &wrapError{text, %s}\n", f.wrapped[0])
 	case f.call.returns == returnsError:
-		return text + fmt.Sprintf("\treturn &wrapErrors{text, notNil([]error{%s})}\n", strings.Join(f.wrapped, ", "))
+		return text + f.resultError()
 	case writer == "":
 		return text + "\treturn len(text), nil\n"
 	default:
 		return text + fmt.Sprintf("\treturn %s.Write([]byte(text))\n", writer)
+	}
+}
+
+// resultError returns the statement that returns the error with the text.
+func (f *formatter) resultError() string {
+	switch len(f.wrapped) {
+	case 0:
+		return "\treturn &errorString{text}\n"
+	case 1:
+		return fmt.Sprintf("\treturn &wrapError{text, %s}\n", f.wrapped[0])
+	default:
+		return fmt.Sprintf("\treturn &wrapErrors{text, notNil([]error{%s})}\n", strings.Join(f.wrapped, ", "))
 	}
 }
 
@@ -460,13 +524,20 @@ var verbs = regexp.MustCompile(`^([-+# 0]*)([0-9]*|\*)(\.(?:[0-9]*|\*))?([a-zA-Z
 // addFormat adds the text of the format and its arguments, or returns why it cannot.
 func (f *formatter) addFormat() string {
 	known := f.pkg.TypesInfo.Types[f.args[0]].Value
-	if known == nil {
-		return "a format that is not constant"
-	}
-
-	format := constant.StringVal(known)
 	f.args = f.args[1:]
 
+	switch {
+	case known != nil:
+		return f.addVerbs(constant.StringVal(known))
+	case f.call.logs && f.silent:
+		return f.addValues()
+	default:
+		return "a format that is not constant"
+	}
+}
+
+// addVerbs does it for a known format.
+func (f *formatter) addVerbs(format string) string {
 	for {
 		literal, after, found := strings.Cut(format, "%")
 		f.text = append(f.text, strconv.Quote(literal))

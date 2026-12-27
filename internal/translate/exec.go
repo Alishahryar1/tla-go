@@ -23,6 +23,9 @@ const PanicError = "tla-go: panic outside a goroutine"
 // model as text.
 const FormatError = "tla-go: value without a model as text"
 
+// LogError is in TLC's output when a logger gets a writer that has no model.
+const LogError = "tla-go: logger that does not write to the terminal"
+
 // WriteError is in TLC's output when an invariant would have changed memory that
 // it did not make.
 const WriteError = "tla-go: an invariant changes what is not its own"

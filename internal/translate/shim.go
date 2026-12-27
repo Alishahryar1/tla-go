@@ -94,10 +94,10 @@ func isShared(path string, imports map[string]*types.Package) bool {
 	return path == pathErrors || path == pathStrings && imports[pathBytes] != nil
 }
 
-// importer finds the packages that a replacement imports: the original, whose
-// types it uses, the types at generated calls, the replacement of strings, and time. The program may not
-// import time itself, and then it is not loaded, so its types come from the
-// signatures of package context.
+// importer finds the packages that a replacement imports: the original, whose types it
+// uses, the types at generated calls, the replacements of strings and errors, and time.
+// The program may not import time itself, and then it is not loaded, so its types come
+// from the signatures of package context.
 type importer struct {
 	original, user *types.Package
 	shims          map[string]*ssa.Package
@@ -112,7 +112,7 @@ func (im importer) Import(path string) (*types.Package, error) {
 		return im.user, nil
 	case im.original.Path():
 		return im.original, nil
-	case pathStrings:
+	case pathStrings, pathErrors:
 		return im.shims[path].Pkg, nil
 	case pathTime:
 		pkg := types.NewPackage(path, path)
@@ -276,12 +276,15 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
-	return append(shimmedInPart(), pathErrors, "context", pathSync, pathTime, "runtime", "runtime/debug")
+	return append(selfContained(), pathErrors, pathOS, pathLog, "context", pathSync, pathTime, "runtime", "runtime/debug")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string {
+func shimmedInPart() []string { return append(selfContained(), pathLog) }
+
+// selfContained returns those of them whose replacements need no other than that of strings.
+func selfContained() []string {
 	return []string{
 		pathStrings, pathBytes, pathMath, pathBits, pathGodebug, pathRand, pathRandV2, "unicode", "unicode/utf8",
 	}

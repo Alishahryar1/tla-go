@@ -219,10 +219,12 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 	}
 
 	switch name {
-	case "timerOf", "tickerOf", "asTimer", "asTicker":
+	case "timerOf", "tickerOf", "asTimer", "asTicker", "loggerOf":
 		return c.bind(cur, call, arg), true
 	case "itemsOf":
 		return c.nilCheck(cur, here, call.Call.Args[0], arg) + c.bind(cur, call, arg), true
+	case "refuse":
+		return c.bind(cur, call, fmt.Sprintf("Assert(FALSE, %q)", LogError)), true
 	case "keepsValues":
 		return c.bind(cur, call, boolean(c.pkg.oldTimers)), true
 	case "fill":

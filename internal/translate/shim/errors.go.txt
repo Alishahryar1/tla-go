@@ -105,8 +105,20 @@ func print_V(v any) {
 		v.Error()
 	case interface{ String() string }:
 		v.String()
+	case []byte:
+		look(v)
 	default:
 		basicText(v)
+	}
+}
+
+func print_Elems(args []any) { look(args) }
+
+// Print_All does it for the arguments of a logger that is not known at the call.
+func Print_All(args []any) {
+	print_Elems(args)
+	for _, v := range args {
+		print_V(v)
 	}
 }
 
