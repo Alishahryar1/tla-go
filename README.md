@@ -142,8 +142,8 @@ affect the model.
 ## Good to know
 
 - **Invariants** may call functions and use loops, for example to check every
-  element of a slice. They cannot change anything except their own variables, and
-  not even those if a function literal uses them too.
+  element of a slice. They cannot change anything except what they made themselves,
+  such as their own variables, slices and maps.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.
