@@ -14,9 +14,7 @@ repos:
         language: system
         pass_filenames: false
         always_run: true # also when a commit only deletes files
-      - id: go-vet
-        name: go vet
-        entry: go vet ./...
-        language: system
-        pass_filenames: false
-        always_run: true
+  - repo: https://github.com/golangci/golangci-lint
+    rev: v2.16.0 # the same as in .github/workflows/ci.yml
+    hooks:
+      - id: golangci-lint # only for what the commit changes

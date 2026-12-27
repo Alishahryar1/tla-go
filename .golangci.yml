@@ -1,0 +1,11 @@
+# The default linters, among them govet, which is go vet.
+version: "2"
+
+linters:
+  exclusions:
+    presets:
+      - std-error-handling # failing to print, close or clean up may go unnoticed
+
+issues: # report all there are
+  max-issues-per-linter: 0
+  max-same-issues: 0
