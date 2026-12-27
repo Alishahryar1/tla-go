@@ -9,12 +9,31 @@ linters:
   settings:
     depguard: # has no list of its own
       rules:
+        packages:
+          files: ["**/packages/*/*.go"]
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/eapache/go-resiliency
+            - github.com/golang/groupcache
+            - github.com/hashicorp/golang-lru
+            - github.com/jackc/puddle
+            - github.com/patrickmn/go-cache
+            - github.com/sony/gobreaker
+            - github.com/sourcegraph/conc
+            - go.uber.org/ratelimit
+            - golang.org/x/sync
+            - golang.org/x/time
+            - mvdan.cc/sh
         main:
+          files: ["!**/packages/*/*.go"]
           list-mode: strict
           allow:
             - $gostd
             - github.com/Alishahryar1/tla-go
             - golang.org/x/tools
+    gomoddirectives:
+      replace-local: true # packages uses the tla-go of the same commit
 
 issues: # report all there are
   max-issues-per-linter: 0

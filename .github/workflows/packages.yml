@@ -1,0 +1,40 @@
+name: Packages
+
+# Checks models of open-source packages. That takes too long for every push to a
+# pull request.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 4 * * *" # with the newest TLC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  packages:
+    name: open-source packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: packages/go.mod
+          cache-dependency-path: packages/go.sum
+      - uses: ./.github/actions/tlc
+      # One at a time, so that they do not slow each other down.
+      - name: Check the packages
+        working-directory: packages
+        shell: bash # fails if the tests do, not only if tee does
+        run: |
+          go test -v -parallel 1 -timeout 25m . | tee "$RUNNER_TEMP/packages.txt"
+      - name: Show states and times
+        if: always()
+        run: |
+          {
+            echo '```'
+            grep -E '^ +packages_test.go' "$RUNNER_TEMP/packages.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

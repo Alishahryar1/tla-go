@@ -14,6 +14,12 @@ repos:
         language: system
         pass_filenames: false
         always_run: true # also when a commit only deletes files
+      - id: go-mod-tidy-packages
+        name: go mod tidy in packages
+        entry: go -C packages mod tidy
+        language: system
+        pass_filenames: false
+        always_run: true
   - repo: https://github.com/golangci/golangci-lint
     rev: v2.16.0 # the same as in .github/workflows/ci.yml
     hooks:
