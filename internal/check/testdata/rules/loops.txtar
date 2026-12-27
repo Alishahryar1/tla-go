@@ -1,0 +1,181 @@
+Loops that go on forever while they look at the clock. A model of one can only be
+checked if it comes back to earlier states, although the time is always new.
+-- header --
+package p
+
+import ("sync/atomic"; "sync"; "time")
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var never bool
+var _ atomic.Int32
+var _ = time.Second
+-- a ticker that reads the clock --
+//want ok
+//tla:model
+func model() { t := time.NewTicker(time.Second); for range t.C { now := time.Now(); mu.Lock(); if now.IsZero() { x = 1 }; mu.Unlock() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a cache --
+//want ok
+type entry struct { expires time.Time }
+var items = map[string]entry{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = entry{time.Now().Add(d)} }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now(); for k, e := range items { if now.After(e.expires) { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+//tla:model
+func model() { stop := make(chan bool); go run(time.Minute, stop); set(time.Minute); stop <- true }
+-- a cache that is never stopped --
+//want ok
+type entry struct { expires time.Time }
+var items = map[string]entry{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = entry{time.Now().Add(d)} }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now(); for k, e := range items { if now.After(e.expires) { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+//tla:model
+func model() { go run(time.Minute, nil); set(2 * time.Minute) }
+-- a cache that loses its entry --
+//want invariant
+type entry struct { expires time.Time }
+var items = map[string]entry{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = entry{time.Now().Add(d)} }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now(); for k, e := range items { if now.After(e.expires) { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+//tla:model
+func model() { go run(time.Minute, nil); set(2 * time.Minute); mu.Lock(); if len(items) == 0 { x = 1 }; mu.Unlock() }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a cache with Unix times --
+//want ok
+var items = map[string]int64{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = time.Now().Add(d).UnixNano() }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now().UnixNano(); for k, e := range items { if e > 0 && now > e { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+//tla:model
+func model() { go run(10*time.Minute, nil); set(5 * time.Minute) }
+-- a cache with Unix times that loses its entry --
+//want invariant
+var items = map[string]int64{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = time.Now().Add(d).UnixNano() }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now().UnixNano(); for k, e := range items { if e > 0 && now > e { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+//tla:model
+func model() { go run(10*time.Minute, nil); set(5 * time.Minute); mu.Lock(); if len(items) == 0 { x = 1 }; mu.Unlock() }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a cache whose entries can last forever --
+//want ok
+type entry struct { expires time.Time }
+var items = map[string]entry{}
+func set(d time.Duration) { mu.Lock(); defer mu.Unlock(); items["a"] = entry{time.Now().Add(d)} }
+func clean() { mu.Lock(); defer mu.Unlock(); now := time.Now(); for k, e := range items { if now.After(e.expires) { delete(items, k) } } }
+func run(every time.Duration, stop chan bool) { t := time.NewTicker(every); defer t.Stop(); for { select { case <-t.C: clean(); case <-stop: return } } }
+const forever time.Duration = -1
+func add(d time.Duration) { if d != forever { set(d) } }
+//tla:model
+func model() { go run(time.Minute, nil); add(time.Minute) }
+-- Unix seconds --
+//want ok
+var last int64
+//tla:model
+func model() { for { time.Sleep(time.Second); now := time.Now().Unix(); mu.Lock(); if now < last { x = 1 }; last = now; mu.Unlock() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- latest Unix seconds --
+//want ok
+var last int64
+//tla:model
+func model() { for { time.Sleep(time.Second); now := time.Now().Unix(); mu.Lock(); last = max(last, now); if last != now { x = 1 }; mu.Unlock() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- Unix seconds that go on --
+//want invariant
+var last atomic.Int64
+//tla:model
+func model() { last.Store(time.Now().Unix()); for range time.Tick(time.Second) { now := time.Now().Unix(); if now-last.Swap(now) == 2 { x = 1 } } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- an interface with a Unix time --
+//want ok
+var last any = int64(0)
+//tla:model
+func model() { for range time.Tick(time.Second) { now := time.Now().UnixNano(); mu.Lock(); if now < last.(int64) { x = 1 }; last = now; mu.Unlock() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- many ticks since the start --
+//want invariant
+//tla:model
+func model() { start := time.Now(); t := time.NewTicker(time.Second); for range t.C { if time.Since(start) > 5*time.Second { mu.Lock(); x = 1; mu.Unlock() } } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- two times far apart --
+//want invariant
+var a, b time.Time
+//tla:model
+func model() { a = time.Now(); for range time.Tick(time.Second) { b = time.Now(); if b.Sub(a) == 4*time.Second { x = 1 } } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- two times never so close --
+//want ok
+var a, b time.Time
+//tla:model
+func model() { for range time.Tick(time.Second) { a = b; b = time.Now(); if b.Before(a) { x = 1 } } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a schedule --
+//want ok
+//tla:model
+func model() { for { next := time.Now().Add(time.Minute); if d := time.Until(next); d > time.Minute { x = 1 }; time.Sleep(time.Until(next)) } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- times in a channel --
+//want ok
+//tla:model
+func model() { c := make(chan time.Time, 1); go func() { for range time.Tick(time.Second) { c <- time.Now() } }(); var last time.Time; for at := range c { if at.Before(last) { x = 1 }; last = at } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- times in a slice --
+//want ok
+//tla:model
+func model() { at := make([]time.Time, 2); for i := 0; ; i = 1 - i { time.Sleep(time.Second); now := time.Now(); if now.Before(at[i]) { x = 1 }; at[i] = now } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a time in a deferred call --
+//want ok
+func log(at time.Time) { mu.Lock(); if time.Now().Before(at) { x = 1 }; mu.Unlock() }
+func work() { defer log(time.Now()); mu.Lock(); mu.Unlock() }
+//tla:model
+func model() { for range time.Tick(time.Second) { work() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a slow request --
+//want invariant
+func work() { start := time.Now(); mu.Lock(); mu.Unlock(); if time.Since(start) >= 3*time.Second { x = 1 } }
+//tla:model
+func model() { for range time.Tick(time.Second) { work() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+
+-- a heartbeat that is late --
+//want invariant
+var beat time.Time
+//tla:model
+func model() { beat = time.Now(); go func() { for range time.Tick(time.Second) { mu.Lock(); beat = time.Now(); mu.Unlock() } }(); for range time.Tick(3 * time.Second) { mu.Lock(); if time.Since(beat) > 9*time.Second { x = 1 }; mu.Unlock() } }
+//tla:invariant
+func holds() bool { return x != 1 }
+

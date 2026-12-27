@@ -1,0 +1,77 @@
+-- header --
+package p
+
+import "sync"
+
+var a, b sync.Mutex
+var x int
+var on bool
+var _ = &a
+var _ = &b
+-- race --
+//want data race
+func inc() { x++ }
+//tla:model
+func model() { go inc(); go inc() }
+-- race between read and write --
+//want data race
+func inc() { a.Lock(); x++; a.Unlock() }
+//tla:model
+func model() { go inc(); if x > 0 { on = true } }
+-- different locks --
+//want data race
+func f() { a.Lock(); x++; a.Unlock() }
+func g() { b.Lock(); x++; b.Unlock() }
+//tla:model
+func model() { go f(); go g() }
+-- concurrent reads --
+//want ok
+func get() { if x > 0 { a.Lock(); a.Unlock() } }
+//tla:model
+func model() { go get(); go get() }
+-- start orders memory --
+//want ok
+func get() { if x > 0 { a.Lock(); a.Unlock() } }
+//tla:model
+func model() { x = 1; go get() }
+-- lock order --
+//want deadlock
+func f() { a.Lock(); b.Lock(); b.Unlock(); a.Unlock() }
+func g() { b.Lock(); a.Lock(); a.Unlock(); b.Unlock() }
+//tla:model
+func model() { go f(); go g() }
+-- lock twice --
+//want deadlock
+//tla:model
+func model() { a.Lock(); a.Lock() }
+-- one goroutine stuck --
+//want deadlock
+func f() { a.Lock() }
+//tla:model
+func model() { go f(); go f() }
+-- finished with a lock held --
+//want ok
+//tla:model
+func model() { a.Lock() }
+-- unlock unlocked --
+//want unlock of unlocked mutex
+//tla:model
+func model() { a.Lock(); a.Unlock(); a.Unlock() }
+-- unlock by another goroutine --
+//want ok
+func f() { a.Unlock() }
+//tla:model
+func model() { a.Lock(); go f(); a.Lock() }
+-- endless loop hides nothing --
+//want ok
+func spin() { for {} }
+//tla:model
+func model() { go spin(); a.Lock(); a.Lock(); }
+//tla:invariant
+func unlocked() bool { return !on }
+-- endless loop and a race --
+//want data race
+func spin() { for { } }
+func inc() { x = 1 }
+//tla:model
+func model() { go spin(); go inc(); go inc() }

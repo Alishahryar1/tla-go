@@ -1,0 +1,743 @@
+After a pause of two or of five seconds, a program can only tell which it was by a
+time from before. So if states are the same but for such a time, wherever it is, they
+must not count as one. A deferred call keeps its arguments until it runs.
+-- header --
+package p
+-- variable --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at time.Time
+//tla:model
+func model() {
+	at = time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- local --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- struct --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+type s struct { n int; at time.Time }
+//tla:model
+func model() {
+	p := &s{1, time.Now()}
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(p.at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- local struct --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+type s struct { n int; at time.Time }
+//tla:model
+func model() {
+	v := s{1, time.Now()}
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(v.at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- array --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at [3]time.Time
+//tla:model
+func model() {
+	at[1] = time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at[1]) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- slice --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := make([]time.Time, 2, 3); at[1] = time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at[1]) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- slice of some length --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	n := 2; at := make([]time.Time, n); at[1] = time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at[1]) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- grown slice --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at []time.Time
+//tla:model
+func model() {
+	at = append(at, time.Time{}, time.Now())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at[1]) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- slice of structs --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+type s struct { n int; at time.Time }
+//tla:model
+func model() {
+	v := make([]s, 1); v = append(v, s{2, time.Now()})
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(v[1].at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- map --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at = map[string]time.Time{}
+//tla:model
+func model() {
+	at["a"] = time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at["a"]) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- map of structs --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+type s struct { n int; at time.Time }
+//tla:model
+func model() {
+	at := map[int]s{1: {1, time.Now()}}
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at[1].at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- channel --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := make(chan time.Time, 1); at <- time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(<-at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- tick --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := <-time.After(time.Second)
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(at) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- captured --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now(); f := func() bool { return time.Since(at) == 5*time.Second }
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if f() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- timer --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.NewTimer(5*time.Second); a := time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Since(a) == 2*time.Second && func() bool { <-at.C; return time.Since(a) == 7*time.Second }() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at int64
+//tla:model
+func model() {
+	at = time.Now().UnixNano()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().UnixNano()-at == 5e9 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix seconds --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at int64
+//tla:model
+func model() {
+	at = time.Now().Unix()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- local Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := uint64(time.Now().UnixMilli())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if uint64(time.Now().UnixMilli())-at == 5000 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- atomic Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at atomic.Int64
+//tla:model
+func model() {
+	at.Store(time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at.Load() == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time in an interface --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at any
+//tla:model
+func model() {
+	at = time.Now().Unix()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at.(int64) == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time in a sync.Map --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at sync.Map
+//tla:model
+func model() {
+	at.Store(1, time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if func() bool { v, ok := at.Load(1); return ok && time.Now().Unix()-v.(int64) == 5 }() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time in a pool --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var at sync.Pool
+//tla:model
+func model() {
+	at.Put(time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if func() bool { v, ok := at.Get().(int64); return ok && time.Now().Unix()-v == 5 }() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time in a context --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+type key struct{}
+//tla:model
+func model() {
+	at := context.WithValue(context.Background(), key{}, time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at.Value(key{}).(int64) == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time as a key --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := map[int64]bool{time.Now().Unix(): true}
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if at[time.Now().Unix()-5] { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- part of a second --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().Unix(); time.Sleep(500*time.Millisecond)
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- remainder of a Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()%1000 == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- short Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := uint16(time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if uint16(time.Now().Unix())-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time as a duration --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Duration(time.Now().UnixNano())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Duration(time.Now().UnixNano())-at == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- since a fixed moment --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().Sub(time.Unix(0, 0))
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Sub(time.Unix(0, 0))-at == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- a fixed moment --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Equal(time.Unix(1700000005, 0)) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- a fixed moment besides Unix times --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().UnixNano()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().UnixNano() > at && time.Now().After(time.Unix(1700000000, 0).Add(4*time.Second)) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- a fixed moment in a variable --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+var from int64 = 1700000005
+//tla:model
+func model() {
+	
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Equal(time.Unix(from, 0)) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- a fixed Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix() == 1700000005 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- deadline --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	ctx, stop := context.WithTimeout(context.Background(), time.Minute); defer stop()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if func() bool { at, _ := ctx.Deadline(); return time.Until(at) == 55*time.Second }() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- later Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := max(time.Now().Unix(), 5)
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- later of two Unix times --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().Unix(); time.Sleep(time.Second); at = max(at, time.Now().Unix())
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if time.Now().Unix()-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- earlier of two Unix times --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().Unix()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if min(time.Now().Unix(), at+9)-at == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- longest gap --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if max(time.Since(at), time.Second) == 5*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- longest Unix gap --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	at := time.Now().Unix()
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if max(time.Now().Unix()-at, 0) == 5 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- text of a Unix time --
+//want invariant
+import ("context"; "fmt"; "sync"; "sync/atomic"; "time")
+
+var _, _, _ = fmt.Sprint, atomic.AddInt32, context.Background
+var _ sync.Mutex
+var x int
+
+//tla:model
+func model() {
+	
+	ready := make(chan bool); close(ready)
+	select { case <-ready: time.Sleep(2*time.Second); case <-ready: time.Sleep(5*time.Second) }
+	<-ready
+	if fmt.Sprintf("%d", time.Now().Unix()) == "1700000005" { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- deferred times are remembered --
+//want invariant
+import "time"
+
+var x int
+
+func since(n int, at time.Time) { if time.Since(at) == 5*time.Second { x = 1 } }
+
+//tla:model
+func model() {
+	defer since(1, time.Now())
+	c := make(chan bool); close(c)
+	select { case <-c: time.Sleep(2*time.Second); case <-c: time.Sleep(5*time.Second) }
+	<-c
+}
+
+//tla:invariant
+func zero() bool { return x == 0 }

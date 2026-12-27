@@ -1,0 +1,137 @@
+Functions: runsDefers notRecovered panicWhileExiting panicPastExit exitWhilePanicking exitAfterRecover exitStopsPanic exitStopsPanicLater exitInMethod exitInValue deferredExit inWaitGroup inOnce yields stacks texts indexByte
+-- programs --
+func run(f func()) { done := make(chan bool); go func() { defer close(done); f() }(); <-done }
+func exit() { runtime.Goexit() }
+
+func runsDefers() (n int) {
+	add := func(d int) { n = n*10 + d }
+	run(func() {
+		defer add(1)
+		func() { defer add(2); exit(); add(9) }()
+		add(9)
+	})
+	return n
+}
+func notRecovered() (n int) {
+	run(func() {
+		defer func() { n = n*10 + 1 }()
+		func() { defer func() { if recover() == nil { n = 2 } }(); runtime.Goexit() }()
+		n = 9
+	})
+	return n
+}
+func panicWhileExiting() (n int) {
+	run(func() {
+		defer func() { n = n*10 + 1 }()
+		func() {
+			defer func() { n = n*10 + 2 }()
+			defer func() { if recover() == "a" { n = n*10 + 3 } }()
+			defer panic("a")
+			runtime.Goexit()
+		}()
+		n = n*10 + 9
+	})
+	return n
+}
+func panicPastExit() (n int) {
+	run(func() {
+		defer func() { if recover() == nil { n = n*10 + 1 } }()
+		func() {
+			defer func() { if recover() == "a" { n = n*10 + 2 } }()
+			func() { defer func() { panic("a") }(); runtime.Goexit() }()
+			n = n*10 + 9
+		}()
+		n = n*10 + 9
+	})
+	return n
+}
+func exitWhilePanicking() (n int) {
+	run(func() {
+		defer func() { if recover() == nil { n = n*10 + 1 } }()
+		func() { defer exit(); panic("a") }()
+		n = 9
+	})
+	return n
+}
+func exitAfterRecover() (n int) {
+	run(func() {
+		defer func() { n = n*10 + 1 }()
+		defer func() { recover(); runtime.Goexit() }()
+		panic("a")
+	})
+	return n
+}
+func exitStopsPanic() (n int) {
+	run(func() { defer func() { n++ }(); defer runtime.Goexit(); panic("a") })
+	return n
+}
+func exitStopsPanicLater() (n int) {
+	run(func() { defer func() { n++ }(); defer func() { func() { defer exit() }() }(); panic("a") })
+	return n
+}
+type exiter interface{ leave() }
+type leaver struct{}
+func (leaver) leave() { exit() }
+func exitInMethod() (n int) {
+	var e exiter = leaver{}
+	run(func() { defer func() { n++ }(); defer func(int) { e.leave() }(1); panic("a") })
+	return n
+}
+func exitInValue() (n int) {
+	f := func(string) { exit() }
+	run(func() { defer func() { n++ }(); defer func(int) { f("") }(1); panic("a") })
+	return n
+}
+func deferredExit() (n int) {
+	run(func() { defer func() { n++ }(); defer runtime.Goexit(); n = 4 })
+	f := runtime.Goexit
+	run(func() { defer func() { n++ }(); f() })
+	go runtime.Goexit()
+	return n
+}
+func inWaitGroup() (n int) {
+	var wg sync.WaitGroup
+	for range 2 { wg.Go(exit) }
+	wg.Go(runtime.Goexit)
+	wg.Wait()
+	return 5
+}
+func inOnce() (n int) {
+	var once sync.Once
+	run(func() { once.Do(func() { n = 1; runtime.Goexit() }); n = 9 })
+	once.Do(func() { n = 9 })
+	return n
+}
+func yields() (n int) { for range 3 { runtime.Gosched(); n++ }; return n }
+func stacks() (n int) {
+	var pcs [8]uintptr
+	if k := runtime.Callers(1, pcs[:]); k > 0 && k <= 8 && pcs[0] != 0 { n = 1 }
+	if runtime.Callers(0, nil) == 0 { n += 2 }
+	if len(debug.Stack()) > 0 { n += 4 }
+	return n
+}
+
+type color int
+type label string
+type named struct{ n int }
+func (c *named) String() string { return "named " + string(label("x")) }
+type broken struct{}
+func (broken) Error() string { return "broken" }
+func (broken) String() string { return "not this" }
+func show(v any) string { return fmt.Sprintf("<%v>", v) }
+func wrap[T any](v T, e any) string { return fmt.Errorf("%v", e).Error() }
+func texts() (n int) {
+	var none error
+	var s fmt.Stringer = &named{1}
+	for _, ok := range []bool{
+		show(5) == "<5>", show(uint8(200)) == "<200>", show(color(-3)) == "<-3>",
+		show("a") == "<a>", show(label("b")) == "<b>", show(true) == "<true>", show(false) == "<false>",
+		show(nil) == "<<nil>>", show(none) == "<<nil>>",
+		show(broken{}) == "<broken>", show(&named{}) == "<named x>", show(errors.New("e")) == "<e>",
+		fmt.Sprintf("%s|%v", s, s) == "named x|named x",
+		fmt.Sprintf("%s", any("c")) == "c", fmt.Sprintf("%s", any(broken{})) == "broken", fmt.Sprintf("%s", any(nil)) == "%!s(<nil>)",
+		wrap(1, "d") == "d", wrap("a", 7) == "7",
+	} { n *= 2; if ok { n++ } }
+	return n
+}
+func indexByte() int { b := []byte{4, 7, 4}; return bytes.IndexByte(b, 7)*100 + bytes.IndexByte(b, 4)*10 + bytes.IndexByte(b, 5) }

@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"go/types"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -39,106 +40,128 @@ type usage struct {
 }
 
 func (u *usage) size() int {
-	n := 0
+	num := 0
+
 	for _, used := range []bool{u.recovers, u.exits} {
 		if used {
-			n++
+			num++
 		}
 	}
-	return n + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
+
+	return num + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
 }
 
-func (u *usage) typeNumber(t types.Type) int {
-	if n, ok := u.numbers.At(t).(int); ok {
-		return n
+func (u *usage) typeNumber(typ types.Type) int {
+	if number, ok := u.numbers.At(typ).(int); ok {
+		return number
 	}
-	u.types = append(u.types, t)
-	u.numbers.Set(t, len(u.types))
+
+	u.types = append(u.types, typ)
+	u.numbers.Set(typ, len(u.types))
+
 	return len(u.types)
 }
 
-func (u *usage) funcNumber(fn *ssa.Function) int {
-	i := slices.Index(u.funcs, fn)
-	if i < 0 {
-		u.funcs = append(u.funcs, fn)
+func (u *usage) funcNumber(function *ssa.Function) int {
+	index := slices.Index(u.funcs, function)
+	if index < 0 {
+		u.funcs = append(u.funcs, function)
+
 		return len(u.funcs)
 	}
-	return i + 1
+
+	return index + 1
 }
 
-// implementers returns the numbers of the types in interfaces that implement t.
-func (u *usage) implementers(t types.Type) []int {
+// implementers returns the numbers of the types in interfaces that implement typ.
+func (u *usage) implementers(typ types.Type) []int {
 	var out []int
-	for i, typ := range u.types {
-		if u.boxed[i+1] && types.Implements(typ, t.Underlying().(*types.Interface)) {
+
+	for i, boxed := range u.types {
+		if u.boxed[i+1] && types.Implements(boxed, interfaceType(typ)) {
 			out = append(out, i+1)
 		}
 	}
+
 	return out
 }
 
-// funcValue returns the value of fn with the captured values.
-func (c *compiler) funcValue(fn *ssa.Function, captured []string, pos token.Pos) string {
-	fn = c.pkg.function(fn)
-	c.needsBody(fn, pos, "using")
-	c.entered(fn, pos)
-	return tuple(append([]string{fmt.Sprint(c.uses.funcNumber(fn))}, captured...))
+// funcValue returns the value of function with the captured values.
+func (c *compiler) funcValue(function *ssa.Function, captured []string, pos token.Pos) string {
+	function = c.pkg.function(function)
+	c.needsBody(function, pos, "using")
+	c.entered(function, pos)
+
+	return tuple(append([]string{strconv.Itoa(c.uses.funcNumber(function))}, captured...))
 }
 
-func (c *compiler) makeInterface(r *run, in *ssa.MakeInterface) string {
-	t := in.X.Type()
-	c.checkType(t, c.pos(in))
-	if hasTime(t) { // interfaces can be compared
-		c.unsupported(c.pos(in), "a %s in an interface", t)
+func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
+	typ := inst.X.Type()
+	c.checkType(typ, c.pos(inst))
+
+	if hasTime(typ) { // interfaces can be compared
+		c.unsupportedf(c.pos(inst), "a %s in an interface", typ)
 	}
-	n := c.uses.typeNumber(t)
-	c.uses.boxed[n] = true
-	return tuple([]string{fmt.Sprint(n), c.operand(r, in.X, c.pos(in))})
+
+	number := c.uses.box(typ)
+
+	return tuple([]string{strconv.Itoa(number), c.operand(cur, inst.X, c.pos(inst))})
 }
 
 // typeAssert translates x.(T), returning the text before the rest of the step.
-func (c *compiler) typeAssert(r *run, b *ssa.BasicBlock, i int, in *ssa.TypeAssert) string {
-	x, t := c.operand(r, in.X, c.pos(in)), in.AssertedType
-	c.checkType(t, c.pos(in))
-	val, holds := x+"[2]", ""
-	if types.IsInterface(t) {
-		var numbers []string
-		for _, n := range c.uses.implementers(t) {
-			numbers = append(numbers, fmt.Sprint(n))
-		}
-		val, holds = x, fmt.Sprintf("%s[1] \\in {%s}", x, strings.Join(numbers, ", "))
+func (c *compiler) typeAssert(cur *run, here spot, inst *ssa.TypeAssert) string {
+	expr, typ := c.operand(cur, inst.X, c.pos(inst)), inst.AssertedType
+	c.checkType(typ, c.pos(inst))
+
+	var val, holds string
+
+	if types.IsInterface(typ) {
+		val, holds = expr, fmt.Sprintf("%s[1] \\in {%s}", expr, joinNumbers(c.uses.implementers(typ)))
 	} else {
-		holds = fmt.Sprintf("%s[1] = %d", x, c.uses.typeNumber(t))
+		val, holds = expr+"[2]", fmt.Sprintf("%s[1] = %d", expr, c.uses.typeNumber(typ))
 	}
-	if in.CommaOk {
-		return c.bind(r, r.top(), in, fmt.Sprintf("IF %s THEN <<%s, TRUE>> ELSE <<%s, FALSE>>", holds, val, zeroValue(t)))
+
+	if inst.CommaOk {
+		return c.bind(cur, inst, fmt.Sprintf("IF %s THEN <<%s, TRUE>> ELSE <<%s, FALSE>>", holds, val, zeroValue(typ)))
 	}
-	short := types.TypeString(t, func(*types.Package) string { return "" })
-	return fmt.Sprintf("IF ~(%s)\nTHEN %s\nELSE ", holds, c.crash(r, b, i, nil, "interface conversion: the value is not of type "+short)) +
-		c.bind(r, r.top(), in, val)
+
+	return c.must(cur, here, holds, "interface conversion: the value is not of type "+shortName(typ)) +
+		c.bind(cur, inst, val)
+}
+
+func joinNumbers(numbers []int) string {
+	texts := make([]string, len(numbers))
+	for i, number := range numbers {
+		texts[i] = strconv.Itoa(number)
+	}
+
+	return strings.Join(texts, ", ")
 }
 
 // uncomparable returns the numbers of the types in interfaces that cannot be
 // compared.
 func (u *usage) uncomparable() []string {
 	var numbers []string
-	for i, t := range u.types {
-		if u.boxed[i+1] && !types.Comparable(t) {
-			numbers = append(numbers, fmt.Sprint(i+1))
+
+	for i, typ := range u.types {
+		if u.boxed[i+1] && !types.Comparable(typ) {
+			numbers = append(numbers, strconv.Itoa(i+1))
 		}
 	}
+
 	return numbers
 }
 
-// compareCheck returns text that crashes if x and y, both interfaces, hold
+// compareCheck returns text that crashes if left and right, both interfaces, hold
 // values of the same type and that type cannot be compared.
-func (c *compiler) compareCheck(r *run, b *ssa.BasicBlock, i int, x, y string) string {
+func (c *compiler) compareCheck(cur *run, here spot, left, right string) string {
 	numbers := c.uses.uncomparable()
 	if len(numbers) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("IF %s[1] = %s[1] /\\ %s[1] \\in {%s}\nTHEN %s\nELSE ", x, y, x, strings.Join(numbers, ", "),
-		c.crash(r, b, i, nil, "comparing uncomparable values"))
+
+	return c.crashIf(cur, here, fmt.Sprintf("%s[1] = %s[1] /\\ %s[1] \\in {%s}",
+		left, right, left, strings.Join(numbers, ", ")), "comparing uncomparable values")
 }
 
 // hasCallee reports whether what call runs depends on a value: an interface, a
@@ -150,104 +173,133 @@ func hasCallee(call *ssa.CallCommon) bool {
 	case *ssa.Builtin:
 		return false
 	}
+
 	return call.StaticCallee() == nil
 }
 
-// evaluate returns the values that call needs: callee, if hasCallee, and the
+// evaluate returns the values that call needs: the callee, if hasCallee, and the
 // arguments.
-func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, args []string) {
+func (c *compiler) evaluate(cur *run, call ssa.CallInstruction) (string, []string) {
 	common, pos := call.Common(), c.pos(call)
-	fn, why := c.pkg.callee(common)
+
+	function, why := c.pkg.callee(common)
 	if why != "" {
 		c.require(c.pkg.calls[common.Pos()].needs)
-		c.unsupported(pos, "%s", why)
+		c.unsupportedf(pos, "%s", why)
 	}
-	if b, ok := common.Value.(*ssa.Builtin); ok && fn == nil {
-		c.unsupported(pos, "the builtin %s", b.Name())
+
+	if function != nil {
+		c.needsBody(function, pos, "calling")
+	} else if builtin, ok := common.Value.(*ssa.Builtin); ok {
+		c.unsupportedf(pos, "the builtin %s", builtin.Name())
 	}
-	if fn != nil {
-		c.needsBody(fn, pos, "calling")
-	}
+
+	var callee string
 	if hasCallee(common) {
-		callee = c.operand(r, common.Value, pos)
+		callee = c.operand(cur, common.Value, pos)
 	}
-	for _, a := range c.arguments(common, pos) {
-		if k, ok := a.(*ssa.Const); ok && fn != nil && isShim(fn) && fn.Name() != "Time_Add" {
-			a = nearestDuration(k)
+
+	rounds := function != nil && isShim(function) && function.Name() != "Time_Add"
+	vals := c.arguments(common, pos)
+
+	args := make([]string, len(vals))
+	for index, val := range vals {
+		if known, ok := val.(*ssa.Const); ok && rounds {
+			val = nearestDuration(known)
 		}
-		c.checkType(a.Type(), pos)
-		args = append(args, c.operand(r, a, pos))
+
+		c.checkType(val.Type(), pos)
+		args[index] = c.operand(cur, val, pos)
 	}
+
 	return callee, args
 }
 
-// perform runs call in new frames, given what evaluate returned. The call is at
-// instruction i of b, or deferred at site.
-func (c *compiler) perform(r *run, b *ssa.BasicBlock, i int, site *ssa.Defer, call *ssa.CallCommon, callee string, args []string) string {
-	pos := c.pos(b.Instrs[i])
-	if site != nil {
-		pos = c.pos(site)
+// perform runs the call at a spot in new frames, given what evaluate returned.
+func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee string, args []string) string {
+	pos := c.pos(here.instr)
+	if here.site != nil {
+		pos = c.pos(here.site)
 	}
-	if fn, _ := c.pkg.callee(call); fn != nil {
-		c.entered(fn, pos)
-		return c.enter(r, fn, callee, args)
+
+	if function, _ := c.pkg.callee(call); function != nil {
+		c.entered(function, pos)
+
+		return c.enter(cur, function, callee, args)
 	}
+
 	targets := c.targets(call)
 	if call.IsInvoke() {
 		args = append([]string{callee + "[2]"}, args...)
 	}
-	crash := c.crash(r, b, i, site, "nil pointer dereference")
+
+	crash := c.crash(cur, here, nilPointer)
 	if len(targets) == 0 {
 		return crash
 	}
+
 	var out strings.Builder
 	fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
-	for k, t := range targets {
-		c.needsBody(t.fn, pos, "calling")
-		c.entered(t.fn, pos)
-		branch := r.clone()
+
+	for num, target := range targets {
+		c.needsBody(target.fn, pos, "calling")
+		c.entered(target.fn, pos)
+
+		branch := cur.clone()
 		if len(targets) > 1 {
 			branch.branches++
 		}
-		body := c.enter(branch, t.fn, callee, args)
-		if k < len(targets)-1 { // no other value is possible, so the last needs no test
-			body = fmt.Sprintf("IF %s[1] = %d\nTHEN %s\nELSE ", callee, t.number, indent(body))
+
+		body := c.enter(branch, target.fn, callee, args)
+		if num < len(targets)-1 { // no other value is possible, so the last needs no test
+			body = fmt.Sprintf("IF %s[1] = %d\nTHEN %s\nELSE ", callee, target.number, indent(body))
 		}
+
 		out.WriteString(body)
 	}
+
 	return out.String()
 }
 
-// typeNameOf returns the name of the type of what the interface value v holds.
-func (u *usage) typeNameOf(v string) string {
-	out := fmt.Sprintf(`IF %s[1] = 0 THEN "<nil>" ELSE `, v)
-	for i, t := range u.types {
-		if name := typeName(t); u.boxed[i+1] && name != "" {
-			out += fmt.Sprintf("IF %s[1] = %d THEN %s ELSE ", v, i+1, quote(name))
+// typeNameOf returns the name of the type of what the interface value val holds.
+func (u *usage) typeNameOf(val string) string {
+	var out strings.Builder
+	fmt.Fprintf(&out, `IF %s[1] = 0 THEN "<nil>" ELSE `, val)
+
+	for i, typ := range u.types {
+		if name := typeName(typ); u.boxed[i+1] && name != "" {
+			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, i+1, quote(name))
 		}
 	}
-	return fmt.Sprintf("%sAssert(FALSE, %q)", out, FormatError)
+
+	fmt.Fprintf(&out, "Assert(FALSE, %q)", FormatError)
+
+	return out.String()
 }
 
-// textOf returns the text of the interface value v if it holds a string or, if
+// textOf returns the text of the interface value val if it holds a string or, if
 // basic, a number or boolean. For other types, the check fails.
-func (u *usage) textOf(v string, basic bool) string {
+func (u *usage) textOf(val string, basic bool) string {
 	var out strings.Builder
-	for i, t := range u.types {
-		text := ""
+
+	for index, typ := range u.types {
+		var text string
+
 		switch {
-		case !u.boxed[i+1]:
-		case isString(t):
-			text = v + "[2]"
-		case basic && isNumber(t) && !isDuration(t):
-			text = u.text(v+"[2]", t)
-		case basic && isBool(t):
-			text = fmt.Sprintf(`IF %s[2] THEN "true" ELSE "false"`, v)
+		case !u.boxed[index+1]:
+		case isString(typ):
+			text = val + "[2]"
+		case basic && isInt(typ):
+			text = u.text(val+"[2]", typ)
+		case basic && isBool(typ):
+			text = fmt.Sprintf(`IF %s[2] THEN "true" ELSE "false"`, val)
 		}
+
 		if text != "" {
-			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", v, i+1, text)
+			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, index+1, text)
 		}
 	}
+
 	return fmt.Sprintf("%sAssert(FALSE, %q)", out.String(), FormatError)
 }
 
@@ -259,19 +311,27 @@ type target struct {
 }
 
 // targets returns what call, which has no callee that is known here, can run.
-func (c *compiler) targets(call *ssa.CallCommon) (targets []target) {
+func (c *compiler) targets(call *ssa.CallCommon) []target {
+	var targets []target
+
 	if call.IsInvoke() {
-		for _, n := range c.uses.implementers(call.Value.Type()) {
-			sel := c.pkg.ssa.Prog.MethodSets.MethodSet(c.uses.types[n-1]).Lookup(call.Method.Pkg(), call.Method.Name())
-			targets = append(targets, target{n, c.pkg.function(c.pkg.ssa.Prog.MethodValue(sel))})
+		prog := c.pkg.ssa.Prog
+
+		for _, number := range c.uses.implementers(call.Value.Type()) {
+			methods := prog.MethodSets.MethodSet(c.uses.types[number-1])
+			method := prog.MethodValue(methods.Lookup(call.Method.Pkg(), call.Method.Name()))
+			targets = append(targets, target{number, c.pkg.function(method)})
 		}
+
 		return targets
 	}
-	for k, fn := range c.uses.funcs {
-		if types.Identical(fn.Signature, call.Signature()) {
-			targets = append(targets, target{k + 1, fn})
+
+	for i, function := range c.uses.funcs {
+		if types.Identical(function.Signature, call.Signature()) {
+			targets = append(targets, target{i + 1, function})
 		}
 	}
+
 	return targets
 }
 
@@ -283,9 +343,19 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 	case call.StaticCallee() == nil:
 		return p.describeValue(call.Value)
 	}
-	fn := call.StaticCallee()
-	if fn.Signature.Recv() != nil && len(call.Args) > 0 {
-		return p.describeValue(call.Args[0]) + "." + fn.Name()
+
+	function := call.StaticCallee()
+	if function.Signature.Recv() != nil && len(call.Args) > 0 {
+		return p.describeValue(call.Args[0]) + "." + function.Name()
 	}
-	return p.qualified(fn.Pkg, fn.Name())
+
+	return p.qualified(function.Pkg, function.Name())
+}
+
+func newUsage(wide bool) *usage {
+	uses := new(usage)
+	uses.boxed = map[int]bool{}
+	uses.wide = wide
+
+	return uses
 }

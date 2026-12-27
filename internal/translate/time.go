@@ -6,7 +6,6 @@ import (
 	"go/token"
 	"go/types"
 	"go/version"
-	"slices"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -53,163 +52,201 @@ RemDuration(x, y) ==
   IN IF x[1] < 0 THEN NegDuration(n) ELSE n
 `
 
-const second = 1_000_000_000
+func isTime(typ types.Type, name string) bool { return isNamed(typ, pathTime, name) }
 
-func isTime(t types.Type, name string) bool {
-	n, ok := types.Unalias(t).(*types.Named)
-	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "time" && n.Obj().Name() == name
-}
+func isDuration(typ types.Type) bool { return isTime(typ, "Duration") }
 
-func isDuration(t types.Type) bool { return isTime(t, "Duration") }
+// durationLiteral returns the duration known, if its seconds are in range.
+func durationLiteral(known *ssa.Const) (string, bool) {
+	total, exact := constant.Int64Val(constant.ToInt(known.Value))
 
-// durationLiteral returns the duration k, if its seconds are in range.
-func durationLiteral(k *ssa.Const) (string, bool) {
-	n, exact := constant.Int64Val(constant.ToInt(k.Value))
-	secs, nanos := n/second, n%second
+	secs, nanos := total/second, total%second
 	if nanos < 0 {
 		secs, nanos = secs-1, nanos+second
 	}
+
 	return fmt.Sprintf("<<%d, %d>>", secs, nanos), exact && secs <= maxTLCInt && secs >= -maxTLCInt
 }
 
 // nearestDuration returns k, an argument for a replacement, or if it is a
 // duration out of range, the nearest one in it. Only the sign matters there.
-func nearestDuration(k *ssa.Const) *ssa.Const {
-	if !isDuration(k.Type()) {
-		return k
+func nearestDuration(known *ssa.Const) *ssa.Const {
+	if !isDuration(known.Type()) {
+		return known
 	}
+
 	limit := constant.MakeInt64(maxTLCInt * second)
-	if constant.Compare(k.Value, token.GTR, limit) {
-		return ssa.NewConst(limit, k.Type())
+	if constant.Compare(known.Value, token.GTR, limit) {
+		return ssa.NewConst(limit, known.Type())
 	}
-	if least := constant.UnaryOp(token.SUB, limit, 0); constant.Compare(k.Value, token.LSS, least) {
-		return ssa.NewConst(least, k.Type())
+
+	if least := constant.UnaryOp(token.SUB, limit, 0); constant.Compare(known.Value, token.LSS, least) {
+		return ssa.NewConst(least, known.Type())
 	}
-	return k
+
+	return known
 }
 
 // durationOp translates an operator on durations.
-func durationOp(op token.Token, x, y string) (string, bool) {
-	text, ok := map[token.Token]string{
-		token.EQL: "(%s = %s)", token.NEQ: "(%s # %s)",
-		token.GTR: "Longer(%s, %s)", token.LEQ: "~Longer(%s, %s)",
-		token.LSS: "Longer(%[2]s, %[1]s)", token.GEQ: "~Longer(%[2]s, %[1]s)",
+func durationOp(oper token.Token, left, right string) (string, bool) {
+	if text, ok := compare(oper, left, right, func(small, large string) string {
+		return fmt.Sprintf("Longer(%s, %s)", large, small)
+	}); ok {
+		return text, true
+	}
+
+	format := [...]string{
 		token.ADD: "AddDuration(%s, %s)", token.SUB: "AddDuration(%s, NegDuration(%s))",
 		token.MUL: "MulDuration(%s, %s)", token.QUO: "QuoDuration(%s, %s)", token.REM: "RemDuration(%s, %s)",
-	}[op]
-	return fmt.Sprintf(text, x, y), ok
+		lastBinary: "",
+	}[oper]
+	if format == "" {
+		return "", false
+	}
+
+	return fmt.Sprintf(format, left, right), true
 }
 
-// convert translates the conversion of x between types of integers.
-func (c *compiler) convert(x string, from, to types.Type) string {
-	if isDuration(from) && isDuration(to) {
-		return x
-	}
-	if !c.uses.wide {
-		if isDuration(to) {
-			return "Duration(" + x + ")"
-		}
-		return wrap(to, c.toInt(x, from))
-	}
-	switch { // by way of a wide integer, unless both have at most 16 bits
-	case isDuration(from):
-		x = "WideNanoseconds(" + x + ")"
-	case !isWide(from) && !isWide(to) && !isDuration(to):
-		return wrap(to, x)
-	case !isWide(from):
-		x = "Wide(" + x + ")"
-	}
+// convert translates the conversion of expr between types of integers.
+func (c *compiler) convert(expr string, from, target types.Type) string {
 	switch {
-	case isDuration(to):
-		return "WideDuration(" + x + ")"
-	case isWide(to):
-		return wrapWide(to, x)
+	case isDuration(from) && isDuration(target):
+		return expr
+	case c.uses.wide:
+		return convertWide(expr, from, target)
+	case isDuration(target):
+		return "Duration(" + expr + ")"
+	default:
+		return wrap(target, c.toInt(expr, from))
 	}
-	return wrap(to, "Low("+x+")")
 }
 
-// count returns the value of v, a number of elements or an index.
-func (c *compiler) count(r *run, v ssa.Value, pos token.Pos) string {
-	if k, ok := v.(*ssa.Const); ok && c.wide(k.Type()) {
-		if n, exact := constant.Int64Val(constant.ToInt(k.Value)); exact && n >= 0 && n <= maxTLCInt {
-			return fmt.Sprint(n)
-		}
+// convertWide does it by way of a wide integer, unless both have at most 16 bits.
+func convertWide(expr string, from, target types.Type) string {
+	switch {
+	case isDuration(from):
+		expr = "WideNanoseconds(" + expr + ")"
+	case !isWide(from) && !isWide(target) && !isDuration(target):
+		return wrap(target, expr)
+	case !isWide(from):
+		expr = "Wide(" + expr + ")"
 	}
-	return c.toInt(c.operand(r, v, pos), v.Type())
+
+	switch {
+	case isDuration(target):
+		return "WideDuration(" + expr + ")"
+	case isWide(target):
+		return wrapWide(target, expr)
+	default:
+		return wrap(target, "Low("+expr+")")
+	}
 }
 
-// hasTime reports whether values of type t have a time.Time in them. In Go, two
-// of those can differ although they are the same moment.
-func hasTime(t types.Type) bool {
-	if isMoment(t) {
+// count returns the value of val, a number of elements or an index.
+func (c *compiler) count(cur *run, val ssa.Value, pos token.Pos) string {
+	if known, ok := val.(*ssa.Const); ok && c.wide(known.Type()) && isBetween(known, 0, maxTLCInt) {
+		return intLiteral(known.Value)
+	}
+
+	return c.toInt(c.operand(cur, val, pos), val.Type())
+}
+
+// anyCell reports whether holds is true for typ or, if it is a struct or an array, for
+// the type of any value in it.
+func anyCell(typ types.Type, holds func(types.Type) bool) bool {
+	if holds(typ) {
 		return true
 	}
-	if st, ok := structOf(t); ok {
-		for f := range st.Fields() {
-			if hasTime(f.Type()) {
+
+	if structure, ok := structOf(typ); ok {
+		for field := range structure.Fields() {
+			if anyCell(field.Type(), holds) {
 				return true
 			}
 		}
+
+		return false
 	}
-	a, ok := arrayOf(t)
-	return ok && hasTime(a.Elem())
+
+	array, ok := arrayOf(typ)
+
+	return ok && anyCell(array.Elem(), holds)
 }
 
-func (c *compiler) noTime(t types.Type, pos token.Pos) {
-	if hasTime(t) {
-		c.unsupported(pos, "comparing values of type %s", t)
+// hasTime reports whether values of type typ have a time.Time in them. In Go, two
+// of those can differ although they are the same moment.
+func hasTime(typ types.Type) bool { return anyCell(typ, isMoment) }
+
+func (c *compiler) noTime(typ types.Type, pos token.Pos) {
+	if hasTime(typ) {
+		c.unsupportedf(pos, "comparing values of type %s", typ)
 	}
 }
 
 // hasOldTimers reports whether timers behave as before Go 1.23 in programs of
-// module m. Go decides that by the version in its go.mod.
-func hasOldTimers(m *packages.Module) bool {
-	return m != nil && (m.GoVersion == "" || version.Compare("go"+m.GoVersion, "go1.23") < 0)
+// module. Go decides that by the version in its go.mod.
+func hasOldTimers(module *packages.Module) bool {
+	return module != nil && (module.GoVersion == "" || version.Compare("go"+module.GoVersion, "go1.23") < 0)
 }
 
 // timerCall translates a call of one of the functions that the replacements of
 // package time and of sync.Map leave to the translator.
-func (c *compiler) timerCall(r *run, in *ssa.Call, name string) (string, bool) {
+func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (string, bool) {
 	var arg string
-	if len(in.Call.Args) > 0 {
-		arg = c.operand(r, in.Call.Args[0], c.pos(in))
+	if len(call.Call.Args) > 0 {
+		arg = c.operand(cur, call.Call.Args[0], c.pos(call))
 	}
-	set := func(expr string) string { return c.bind(r, r.top(), in, expr) }
-	buffer := func(val string) string {
-		return r.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<%s>>]", r.mem, arg, val))
-	}
+
 	switch name {
 	case "timerOf", "tickerOf", "asTimer", "asTicker":
-		return set(arg), true
+		return c.bind(cur, call, arg), true
 	case "itemsOf":
-		b, m := in.Block(), in.Call.Args[0]
-		return c.nilCheck(r, b, slices.Index(b.Instrs, ssa.Instruction(in)), nil, m, arg) + set(arg), true
+		return c.nilCheck(cur, here, call.Call.Args[0], arg) + c.bind(cur, call, arg), true
 	case "keepsValues":
-		return set(map[bool]string{true: "TRUE", false: "FALSE"}[c.pkg.oldTimers]), true
+		return c.bind(cur, call, boolean(c.pkg.oldTimers)), true
 	case "fill":
-		if !c.uses.clock.used || !c.uses.clock.ticks { // do not keep what nobody looks at
-			return buffer(zeroTime), true
-		}
-		text := buffer(fmt.Sprintf("<<TRUE, %s[Clock].now>>", r.mem))
-		return text + r.setMem(fmt.Sprintf("[%s EXCEPT ![Clock].seen = TRUE]", r.mem)), true
+		return c.fill(cur, arg), true
 	case "drain":
-		full := set(fmt.Sprintf("Len(%s[%s].buf) > 0", r.mem, arg))
-		return full + buffer(""), true
+		full := c.bind(cur, call, fmt.Sprintf("Len(%s[%s].buf) > 0", cur.mem, arg))
+
+		return full + cur.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<>>]", cur.mem, arg)), true
+	default:
+		return c.clockCall(cur, call, name)
 	}
-	return c.clockCall(r, in, name)
 }
 
-// fires returns when the timer at address t can fire.
-func fires(fn *ssa.Function, t string) string {
-	st := elem(fn.Params[0].Type()).Underlying().(*types.Struct)
+// fill puts the current time in the channel of a timer.
+func (c *compiler) fill(cur *run, channel string) string {
+	keeps := c.uses.clock.used && c.uses.clock.ticks
+
+	moment := zeroTime // do not keep what nobody looks at
+	if keeps {
+		moment = fmt.Sprintf("<<TRUE, %s[Clock].now>>", cur.mem)
+	}
+
+	text := cur.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<%s>>]", cur.mem, channel, moment))
+	if keeps {
+		text += cur.setMem(fmt.Sprintf("[%s EXCEPT ![Clock].seen = TRUE]", cur.mem))
+	}
+
+	return text
+}
+
+// fires returns when the timer at addr, on which function works, can fire.
+func fires(function *ssa.Function, addr string) string {
+	timer := structType(elem(function.Params[0].Type()))
 	field := func(name string) string {
-		for i := range st.NumFields() {
-			if st.Field(i).Name() == name {
-				return fmt.Sprintf("mem[%s + %d]", t, offset(st, i))
+		for i := range timer.NumFields() {
+			if timer.Field(i).Name() == name {
+				return fmt.Sprintf("mem[%s + %d]", addr, offset(timer, i))
 			}
 		}
+
 		panic("translate: a timer has no field " + name)
 	}
 	state := field("state")
+
 	return fmt.Sprintf("(%s = 1 \\/ (%s = 2 /\\ Len(mem[%s].buf) = 0))", state, state, field("c"))
 }
+
+const second = 1_000_000_000

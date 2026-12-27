@@ -1,0 +1,38 @@
+A Pool may return any of its items or none, so the results do not depend on that.
+Functions: madeByNew withoutNew reused inStruct mixed
+-- programs --
+type buffer struct { n int }
+var buffers = sync.Pool{New: func() any { return &buffer{n: 1} }}
+type server struct { name string; pool sync.Pool; after int }
+func madeByNew() int { return buffers.Get().(*buffer).n }
+func withoutNew() (n int) {
+	var p sync.Pool
+	if p.Get() == nil { n = 1 }
+	p.Put(nil)
+	if p.Get() == nil { n += 2 }
+	p.Put(5)
+	if v := p.Get(); v == nil || v == 5 { n += 4 }
+	return n
+}
+func reused() (n int) {
+	b := buffers.Get().(*buffer)
+	b.n = 1
+	buffers.Put(b)
+	c := buffers.Get().(*buffer)
+	defer buffers.Put(c)
+	return c.n
+}
+func inStruct() int {
+	s := &server{name: "a", after: 3}
+	s.pool.New = func() any { return s.after }
+	s.pool.Put(3)
+	return s.pool.Get().(int) + len([]int{s.after})
+}
+func mixed() (n int) {
+	p := &sync.Pool{}
+	p.Put("a"); p.Put(1); p.Put("a")
+	for range 4 {
+		switch v := p.Get().(type) { case string: if v != "a" { return 100 }; case int: if v != 1 { return 200 } }
+	}
+	return 7
+}

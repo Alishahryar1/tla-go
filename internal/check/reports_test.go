@@ -1,0 +1,163 @@
+package check_test
+
+import (
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"golang.org/x/tools/txtar"
+
+	"github.com/Alishahryar1/tla-go/internal/check"
+	"github.com/Alishahryar1/tla-go/internal/shard"
+)
+
+// checkReport checks a program in testdata/reports.txtar.
+func checkReport(t *testing.T, name string) check.Result {
+	t.Helper()
+
+	archive, err := txtar.ParseFile(filepath.Join("testdata", "reports.txtar"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, prog := range programs(archive) {
+		if prog.name == name {
+			return checkOne(t, prog.write(t))
+		}
+	}
+
+	t.Fatalf("no program %q", name)
+
+	return check.Result{Model: "", States: 0, Violation: nil}
+}
+
+// violationIn returns the violation of a program in testdata/reports.txtar.
+func violationIn(t *testing.T, name string) *check.Violation {
+	t.Helper()
+
+	violation := checkReport(t, name).Violation
+	if violation == nil {
+		t.Fatal("no violation")
+	}
+
+	return violation
+}
+
+// A model that does not use points in time has no clock among its states.
+func TestClockOnlyIfUsed(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const most = 200
+
+	without, with := checkReport(t, "without the clock").States, checkReport(t, "with the clock").States
+	if without > most || with <= without {
+		t.Errorf("%d states without the clock and %d with it", without, with)
+	}
+}
+
+func TestShowsWhoReceives(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "receiver")
+	for _, step := range violation.Steps {
+		if step.Action == "send c (to goroutine 1)" && step.Goroutine == 2 {
+			return
+		}
+	}
+
+	t.Errorf("no step shows goroutine 2 sending to goroutine 1: %+v", violation.Steps)
+}
+
+func TestShowsRWMutex(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "rwmutex")
+	states := make([]string, 0, len(violation.Steps))
+
+	for _, step := range violation.Steps {
+		states = append(states, step.Vars["rw"])
+	}
+
+	const want = "locked unlocked read-locked(1) read-locked(2) read-locked(2)+writer-waiting"
+	if got := strings.Join(states, " "); got != want {
+		t.Errorf("rw is shown as %q, want %q", got, want)
+	}
+}
+
+func TestShowsTime(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "timer")
+
+	var fires int
+
+	for _, step := range violation.Steps {
+		if step.Action == "a timer fires" {
+			fires++
+		}
+	}
+
+	if fires != 1 {
+		t.Errorf("the timer fires in %d steps, want 1: %+v", fires, violation.Steps)
+	}
+
+	for _, step := range violation.Pending {
+		if step.Goroutine != 1 {
+			t.Errorf("the timer is shown as a goroutine: %+v", step)
+		}
+	}
+
+	expectVars(t, "last", violation.Steps[len(violation.Steps)-1].Vars, map[string]string{"limit": "-58m30s"})
+}
+
+func TestShowsPanic(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "panic")
+	if violation.Kind != check.Panic {
+		t.Fatalf("got %+v, want a panic", violation)
+	}
+
+	expectPending(t, violation, 11, "panic: boom")
+}
+
+// A report shows a panic that is recovered among the steps, once.
+func TestShowsRecoveredPanic(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "recovered panic")
+	if violation.Kind != check.Panic {
+		t.Fatalf("got %+v, want a panic", violation)
+	}
+
+	var panics []string
+
+	for _, step := range violation.Steps {
+		if strings.HasPrefix(step.Action, "panic") {
+			panics = append(panics, fmt.Sprintf("%d %s", step.Pos.Line, step.Action))
+		}
+	}
+
+	if len(panics) != 1 || !strings.HasPrefix(panics[0], "9 panic: ") || !strings.Contains(panics[0], "broken") {
+		t.Errorf("panics among the steps: %q, want one on line 9", panics)
+	}
+
+	expectPending(t, violation, 19, "assignment to entry in nil map")
+}
+
+// expectPending checks that a report ends with one goroutine, at line.
+func expectPending(t *testing.T, violation *check.Violation, line int, action string) {
+	t.Helper()
+
+	pending := violation.Pending
+	if len(pending) != 1 || pending[0].Pos.Line != line || pending[0].Action != action {
+		t.Errorf("pending = %+v, want %q on line %d", pending, action, line)
+	}
+}

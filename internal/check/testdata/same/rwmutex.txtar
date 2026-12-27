@@ -1,0 +1,23 @@
+Functions: readAndWrite manyReaders deferredLocks
+-- programs --
+type store struct { sync.RWMutex; vals [2]int }
+func (s *store) get(i int) int { s.RLock(); defer s.RUnlock(); return s.vals[i] }
+func (s *store) set(i, v int) { s.Lock(); s.vals[i] = v; s.Unlock() }
+var shared store
+
+func readAndWrite() int { shared.set(0, 4); shared.set(1, 2); return shared.get(0)*10 + shared.get(1) }
+func manyReaders() (n int) {
+	var rw sync.RWMutex
+	rw.RLock(); rw.RLock(); n = 1
+	rw.RUnlock(); rw.RUnlock()
+	rw.Lock(); n = n*10 + 2; rw.Unlock()
+	rw.RLock(); n = n*10 + 3; rw.RUnlock()
+	return n
+}
+func deferredLocks() (n int) {
+	var rw sync.RWMutex
+	func() { defer rw.Unlock(); defer rw.Lock(); defer rw.RUnlock(); rw.RLock(); n = 1 }()
+	func() { defer rw.RUnlock(); defer rw.RLock(); n += 2 }()
+	rw.Lock()
+	return n
+}

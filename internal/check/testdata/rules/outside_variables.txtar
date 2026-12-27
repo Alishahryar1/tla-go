@@ -1,0 +1,55 @@
+Some variables get their values without any code that says so.
+-- header --
+package p
+
+import (_ "embed"; _ "unsafe"; "p/b")
+
+var _ = b.Text
+-- b/b.go --
+package b
+
+import _ "embed"
+
+//go:embed b.go
+var Text string
+-- embedded file --
+//want unsupported: text, a variable that is set by //go:embed
+//go:embed p.go
+
+var text string
+
+//tla:model
+func model() { if text == "" { panic("empty") } }
+-- embedded file in a group --
+//want unsupported: text, a variable that is set by //go:embed
+var (
+	x int
+	//go:embed p.go
+	text string
+)
+
+//tla:model
+func model() { if text == "" { panic("empty") } }
+-- next to an embedded file --
+//want ok
+var (
+	//go:embed p.go
+	text string
+	x int
+)
+
+//tla:model
+func model() { x++ }
+-- linked variable --
+//want unsupported: zeroVal, a variable that is set by //go:linkname
+//go:linkname zeroVal runtime.zeroVal
+var zeroVal [1024]byte
+
+//tla:model
+func model() { if zeroVal[0] == 0 { panic("zero") } }
+-- in another package --
+//want unsupported: b.Text, a variable that is set by //go:embed
+var x int
+
+//tla:model
+func model() { if b.Text == "" { panic("empty") } }

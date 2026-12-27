@@ -1,0 +1,131 @@
+-- header --
+package p
+
+import "sync"
+
+type Account struct {
+	owner   string
+	mu      sync.Mutex
+	balance int
+	version int
+}
+
+var acct = &Account{balance: 100}
+var other Account
+var total int
+var totalMu sync.Mutex
+-- account checked under one lock --
+//want ok
+func (a *Account) Withdraw(n int) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.balance < n { return false }
+	a.balance -= n
+	return true
+}
+//tla:model
+func model() { for range 3 { go acct.Withdraw(60) } }
+//tla:invariant
+func nonNegative() bool { return acct.balance >= 0 }
+-- account checked under two locks --
+//want invariant: a.balance
+func (a *Account) enough(n int) bool { a.mu.Lock(); defer a.mu.Unlock(); return a.balance >= n }
+func (a *Account) Withdraw(n int) bool {
+	if !a.enough(n) { return false }
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.balance -= n
+	return true
+}
+//tla:model
+func model() { for range 2 { go acct.Withdraw(60) } }
+//tla:invariant
+func nonNegative() bool { return acct.balance >= 0 }
+-- captured variable --
+//want data race: n
+//tla:model
+func model() { n := 0; go func() { n++ }(); go func() { n++ }() }
+-- captured variable with captured lock --
+//want ok
+//tla:model
+func model() {
+	var mu sync.Mutex
+	sum := 0
+	for i := range 3 { go func() { mu.Lock(); defer mu.Unlock(); sum += i; if sum > 3 { total = sum } }() }
+}
+//tla:invariant
+func small() bool { return total <= 3 }
+-- captured variable before go --
+//want ok
+//tla:model
+func model() { n := 0; n++; go func() { n++ }() }
+-- captured variable after go --
+//want data race: n
+//tla:model
+func model() { n := 0; go func() { n++ }(); n++ }
+-- different fields --
+//want ok
+//tla:model
+func model() { go func() { acct.balance++ }(); go func() { acct.version++ }() }
+-- copy of a struct and a write to its field --
+//want data race: from
+type pair struct{ a, b int }
+var from, to pair
+//tla:model
+func model() { go func() { to = from }(); go func() { from.b = 1 }() }
+-- aliased pointers --
+//want data race: p
+func inc(p *int) { *p++ }
+//tla:model
+func model() { p := &acct.balance; go inc(p); go inc(&acct.balance) }
+-- distinct objects --
+//want ok
+func inc(p *int) { *p++ }
+//tla:model
+func model() { go inc(&acct.balance); go inc(&other.balance); go inc(new(int)) }
+-- lock of the wrong object --
+//want data race: total
+func (a *Account) add() { a.mu.Lock(); defer a.mu.Unlock(); total++ }
+//tla:model
+func model() { go acct.add(); go other.add() }
+-- transfer deadlock --
+//want deadlock: lock b.mu
+func transfer(a, b *Account) {
+	a.mu.Lock(); defer a.mu.Unlock()
+	b.mu.Lock(); defer b.mu.Unlock()
+	a.balance--; b.balance++
+}
+//tla:model
+func model() { go transfer(acct, &other); go transfer(&other, acct) }
+-- return without unlock --
+//want deadlock: lock acct.mu
+func leak(n int) { acct.mu.Lock(); if n == 0 { return }; acct.mu.Unlock() }
+//tla:model
+func model() { go leak(0); go leak(1) }
+-- deferred twice --
+//want unlock of unlocked mutex: unlock acct.mu
+//tla:model
+func model() { acct.mu.Lock(); defer acct.mu.Unlock(); defer acct.mu.Unlock() }
+-- nil pointer --
+//want panic: nil pointer
+var missing *Account
+//tla:model
+func model() { missing.balance = 1 }
+-- nil depends on timing --
+//want panic: nil pointer
+var current *Account
+func set() { totalMu.Lock(); current = acct; totalMu.Unlock() }
+func use() { totalMu.Lock(); defer totalMu.Unlock(); current.balance++ }
+//tla:model
+func model() { go set(); go use() }
+-- nil checked first --
+//want ok
+var current *Account
+func set() { totalMu.Lock(); current = acct; totalMu.Unlock() }
+func use() { totalMu.Lock(); defer totalMu.Unlock(); if current != nil { current.balance++ } }
+//tla:model
+func model() { go set(); go use() }
+-- explicit panic --
+//want panic: full
+//tla:model
+func model() { defer totalMu.Unlock(); totalMu.Lock(); if acct.balance == 100 { panic("full") } }

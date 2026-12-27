@@ -7,7 +7,10 @@ import (
 	"go/token"
 	"go/types"
 	"math/big"
-	"strings"
+	"slices"
+	"strconv"
+
+	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // TLC's integers have 32 bits, and it stops with an error when a result does
@@ -22,24 +25,29 @@ import (
 // Integers that are not values of the program stay as they are, such as
 // addresses, the lengths of slices and the counters of wait groups.
 
-// isWide reports whether integers of type t have two forms.
-func isWide(t types.Type) bool {
-	return isInt(t) && narrowType(t) == ""
+// isWide reports whether integers of type typ have two forms.
+func isWide(typ types.Type) bool {
+	return isInt(typ) && narrowType(typ) == ""
 }
 
-// narrowType returns the operator that makes an integer fit t, a type of 8 or
+// narrowType returns the operator that makes an integer fit typ, a type of 8 or
 // 16 bits, and nothing for other types.
-func narrowType(t types.Type) string {
-	return map[types.BasicKind]string{types.Int8: "Int8", types.Int16: "Int16", types.Uint8: "Uint8", types.Uint16: "Uint16"}[t.Underlying().(*types.Basic).Kind()]
+func narrowType(typ types.Type) string {
+	return [...]string{
+		types.Int8: "Int8", types.Int16: "Int16", types.Uint8: "Uint8", types.Uint16: "Uint16",
+		types.UntypedNil: "", // the last one
+	}[basicType(typ).Kind()]
 }
 
-func isUnsigned(t types.Type) bool {
-	b, ok := t.Underlying().(*types.Basic)
-	return ok && b.Info()&types.IsUnsigned != 0
+// isUnsigned reports whether typ is an unsigned type of integers.
+func isUnsigned(typ types.Type) bool {
+	basic, ok := typ.Underlying().(*types.Basic)
+
+	return ok && basic.Info()&types.IsUnsigned != 0
 }
 
-// signed returns whether t is signed, in TLA+.
-func signed(t types.Type) string { return strings.ToUpper(fmt.Sprint(!isUnsigned(t))) }
+// signed returns whether typ is signed, in TLA+.
+func signed(typ types.Type) string { return boolean(!isUnsigned(typ)) }
 
 const narrowOperators = `Zero == 0
 `
@@ -123,101 +131,146 @@ WideDuration(x) ==
      ELSE IF IsNegative(x) THEN NegDuration(d) ELSE d
 `
 
-// wide reports whether integers of type t are wide in this translation.
-func (c *compiler) wide(t types.Type) bool { return c.uses.wide && isWide(t) }
+// wide reports whether integers of type typ are wide in this translation.
+func (c *compiler) wide(typ types.Type) bool { return c.uses.wide && isWide(typ) }
 
 // errTooLarge is what translation panics with if it needs wide integers.
 var errTooLarge = errors.New("an integer needs more than 32 bits")
 
-// fromInt returns the value of Go type int for x, an integer of TLA+.
-func (c *compiler) fromInt(x string) string {
+// fromInt returns the value of Go type int for expr, an integer of TLA+.
+func (c *compiler) fromInt(expr string) string {
 	if c.uses.wide {
-		return "Wide(" + x + ")"
+		return "Wide(" + expr + ")"
 	}
-	return x
-}
 
-// toInt returns x, of type t, as an integer of TLA+. If it is not in range, the
-// result is the last integer on its side: this is for indexes and the like.
-func (c *compiler) toInt(x string, t types.Type) string {
-	switch {
-	case isDuration(t) && c.uses.wide:
-		return "Narrow(WideNanoseconds(" + x + "))"
-	case isDuration(t):
-		return "Nanoseconds(" + x + ")"
-	case c.wide(t):
-		return "Narrow(" + x + ")"
-	}
-	return x
-}
-
-// text returns the text of x, an integer of type t.
-func (u *usage) text(x string, t types.Type) string {
-	if len(u.clock.units) > 0 && isInt(t) && isWide(t) { // the text can have a time in it
-		u.clock.mixed = true
-	}
-	if u.wide && isWide(t) {
-		return fmt.Sprintf("WideText(%s, %s)", x, signed(t))
-	}
-	return "ToString(" + x + ")"
-}
-
-func wideInt(n int64) string { return wideLiteral(constant.MakeInt64(n)) }
-
-// wideLiteral returns k as a wide integer.
-func wideLiteral(k constant.Value) string {
-	n, _ := new(big.Int).SetString(constant.ToInt(k).ExactString(), 10)
-	n.And(n, new(big.Int).SetUint64(1<<64-1)) // also gives the two's complement
-	digits := make([]string, 5)
-	for i := range digits {
-		digits[i] = fmt.Sprint(new(big.Int).And(new(big.Int).Rsh(n, uint(13*i)), big.NewInt(8191)))
-	}
-	return "<<" + strings.Join(digits, ", ") + ">>"
-}
-
-// formatInt shows an integer of type t, in either form.
-func formatInt(cell any, t types.Type) string {
-	digits, ok := cell.([]any)
-	if !ok {
-		return fmt.Sprint(cell)
-	}
-	var n uint64
-	for i, d := range digits {
-		n |= uint64(d.(float64)) << (13 * i)
-	}
-	if isUnsigned(t) {
-		return fmt.Sprint(n)
-	}
-	return fmt.Sprint(int64(n))
-}
-
-// wrapWide makes a wide integer fit type t.
-func wrapWide(t types.Type, expr string) string {
-	switch t.Underlying().(*types.Basic).Kind() {
-	case types.Int32, types.UntypedRune:
-		return "WideInt32(" + expr + ")"
-	case types.Uint32:
-		return "WideUint32(" + expr + ")"
-	}
 	return expr
 }
 
-// wideOp translates an operator on wide integers of type t.
-func wideOp(op token.Token, t types.Type, x, y string) (string, bool) {
-	text, ok := map[token.Token]string{
-		token.EQL: "(%s = %s)", token.NEQ: "(%s # %s)",
-		token.LSS: "WideLess(%s, %s, %s)", token.GEQ: "~WideLess(%s, %s, %s)",
-		token.GTR: "WideLess(%[2]s, %[1]s, %[3]s)", token.LEQ: "~WideLess(%[2]s, %[1]s, %[3]s)",
-		token.ADD: "WideAdd(%s, %s)", token.SUB: "WideSub(%s, %s)", token.MUL: "WideMul(%s, %s)",
-		token.QUO: "WideQuo(%s, %s, %s)", token.REM: "WideRem(%s, %s, %s)",
-	}[op]
-	args := []any{x, y}
-	if strings.Count(text, "%") == 3 {
-		args = append(args, signed(t))
+// toInt returns expr, of type typ, as an integer of TLA+. If it is not in range,
+// the result is the last integer on its side: this is for indexes and the like.
+func (c *compiler) toInt(expr string, typ types.Type) string {
+	switch {
+	case isDuration(typ) && c.uses.wide:
+		return "Narrow(WideNanoseconds(" + expr + "))"
+	case isDuration(typ):
+		return "Nanoseconds(" + expr + ")"
+	case c.wide(typ):
+		return "Narrow(" + expr + ")"
+	default:
+		return expr
 	}
-	text = fmt.Sprintf(text, args...)
-	if op == token.ADD || op == token.SUB || op == token.MUL || op == token.QUO {
-		text = wrapWide(t, text)
-	}
-	return text, ok
 }
+
+// text returns the text of expr, an integer of type typ.
+func (u *usage) text(expr string, typ types.Type) string {
+	if len(u.clock.units) > 0 && isInt(typ) && isWide(typ) { // the text can have a time in it
+		u.clock.mixed = true
+	}
+
+	if u.wide && isWide(typ) {
+		return fmt.Sprintf("WideText(%s, %s)", expr, signed(typ))
+	}
+
+	return "ToString(" + expr + ")"
+}
+
+func wideInt(num int64) string { return wideLiteral(constant.MakeInt64(num)) }
+
+// wideLiteral returns known as a wide integer.
+func wideLiteral(known constant.Value) string {
+	rest := bigInt(known)
+	if rest.Sign() < 0 { // in two's complement
+		rest.Add(rest, new(big.Int).Lsh(big.NewInt(1), wideBits))
+	}
+
+	var (
+		digits = make([]string, digitCount)
+		base   = big.NewInt(digitBase)
+		digit  = new(big.Int)
+	)
+
+	for i := range digits {
+		rest.DivMod(rest, base, digit)
+		digits[i] = digit.String()
+	}
+
+	return tuple(digits)
+}
+
+// bigInt returns known, which must be an integer.
+func bigInt(known constant.Value) *big.Int {
+	switch num := constant.Val(constant.ToInt(known)).(type) {
+	case int64:
+		return big.NewInt(num)
+	case *big.Int:
+		return new(big.Int).Set(num)
+	default:
+		panic(fmt.Sprintf("translate: %v is not an integer", known))
+	}
+}
+
+// formatInt shows an integer of type typ, in either form.
+func formatInt(cell tlc.Value, typ types.Type) string {
+	if !cell.IsList() {
+		return strconv.Itoa(cell.Int())
+	}
+
+	num := new(big.Int)
+	for _, digit := range slices.Backward(cell.Items()) {
+		num.Lsh(num, digitBits).Add(num, big.NewInt(int64(digit.Int())))
+	}
+
+	if !isUnsigned(typ) && num.Bit(wideBits-1) == 1 {
+		num.Sub(num, new(big.Int).Lsh(big.NewInt(1), wideBits))
+	}
+
+	return num.String()
+}
+
+// wrapWide makes a wide integer fit typ.
+func wrapWide(typ types.Type, expr string) string {
+	kind := basicType(typ).Kind()
+	if kind == types.Int32 || kind == types.UntypedRune {
+		return "WideInt32(" + expr + ")"
+	}
+
+	if kind == types.Uint32 {
+		return "WideUint32(" + expr + ")"
+	}
+
+	return expr
+}
+
+// wideOp translates an operator on wide integers of type typ.
+func wideOp(oper token.Token, typ types.Type, left, right string) (string, bool) {
+	if text, ok := compare(oper, left, right, func(small, large string) string {
+		return fmt.Sprintf("WideLess(%s, %s, %s)", small, large, signed(typ))
+	}); ok {
+		return text, true
+	}
+
+	name := [...]string{
+		token.ADD: "WideAdd", token.SUB: "WideSub", token.MUL: "WideMul", token.QUO: "WideQuo", token.REM: "WideRem",
+		lastBinary: "",
+	}[oper]
+
+	switch {
+	case name == "":
+		return "", false
+	case oper == token.REM: // which always fits
+		return fmt.Sprintf("WideRem(%s, %s, %s)", left, right, signed(typ)), true
+	case oper == token.QUO:
+		return wrapWide(typ, fmt.Sprintf("WideQuo(%s, %s, %s)", left, right, signed(typ))), true
+	default:
+		return wrapWide(typ, fmt.Sprintf("%s(%s, %s)", name, left, right)), true
+	}
+}
+
+// The form of wide integers.
+const (
+	digitCount = 5
+	digitBits  = 13
+	digitBase  = 1 << digitBits
+	wideBits   = 64
+	decimal    = 10
+)

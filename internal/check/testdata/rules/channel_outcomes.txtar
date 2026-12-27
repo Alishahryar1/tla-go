@@ -1,0 +1,292 @@
+Every outcome that Go allows must be reachable, and no other. The receiver may not
+have started to wait, even if it is about to.
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x, y int
+var c = make(chan int)
+var buf = make(chan int, 1)
+-- select takes any ready case 1 --
+//want invariant
+//tla:model
+func model() {
+	d := make(chan int, 1); buf <- 1; d <- 2
+	select { case v := <-buf: y = v; case v := <-d: y = v }
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- select takes any ready case 2 --
+//want invariant
+//tla:model
+func model() {
+	d := make(chan int, 1); buf <- 1; d <- 2
+	select { case v := <-buf: y = v; case v := <-d: y = v }
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- select takes any ready case 3 --
+//want ok
+//tla:model
+func model() {
+	d := make(chan int, 1); buf <- 1; d <- 2
+	select { case v := <-buf: y = v; case v := <-d: y = v }
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- select takes any ready case 4 --
+//want ok
+//tla:model
+func model() {
+	d := make(chan int, 1); buf <- 1; d <- 2
+	select { case v := <-buf: y = v; case v := <-d: y = v }
+}
+
+//tla:invariant
+func never() bool { return y != 4 }
+-- either sender first 1 --
+//want invariant
+//tla:model
+func model() {
+	go func() { c <- 1 }(); go func() { c <- 2 }()
+	y = <-c*2 - 1; <-c
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- either sender first 2 --
+//want ok
+//tla:model
+func model() {
+	go func() { c <- 1 }(); go func() { c <- 2 }()
+	y = <-c*2 - 1; <-c
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- either sender first 3 --
+//want invariant
+//tla:model
+func model() {
+	go func() { c <- 1 }(); go func() { c <- 2 }()
+	y = <-c*2 - 1; <-c
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- either sender first 4 --
+//want ok
+//tla:model
+func model() {
+	go func() { c <- 1 }(); go func() { c <- 2 }()
+	y = <-c*2 - 1; <-c
+}
+
+//tla:invariant
+func never() bool { return y != 4 }
+-- default although a receiver is coming 1 --
+//want invariant
+//tla:model
+func model() {
+	r := make(chan int, 1)
+	go func() { mu.Lock(); x = 1; mu.Unlock(); select { case v := <-c: r <- v; case <-buf: r <- 0 } }()
+	mu.Lock(); ready := x == 1; mu.Unlock()
+	sent := false
+	select { case c <- 1: sent = true; default: buf <- 1 }
+	<-r
+	switch { case ready && sent: y = 1; case ready: y = 2; case sent: y = 3; default: y = 4 }
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- default although a receiver is coming 2 --
+//want invariant
+//tla:model
+func model() {
+	r := make(chan int, 1)
+	go func() { mu.Lock(); x = 1; mu.Unlock(); select { case v := <-c: r <- v; case <-buf: r <- 0 } }()
+	mu.Lock(); ready := x == 1; mu.Unlock()
+	sent := false
+	select { case c <- 1: sent = true; default: buf <- 1 }
+	<-r
+	switch { case ready && sent: y = 1; case ready: y = 2; case sent: y = 3; default: y = 4 }
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- default although a receiver is coming 3 --
+//want invariant
+//tla:model
+func model() {
+	r := make(chan int, 1)
+	go func() { mu.Lock(); x = 1; mu.Unlock(); select { case v := <-c: r <- v; case <-buf: r <- 0 } }()
+	mu.Lock(); ready := x == 1; mu.Unlock()
+	sent := false
+	select { case c <- 1: sent = true; default: buf <- 1 }
+	<-r
+	switch { case ready && sent: y = 1; case ready: y = 2; case sent: y = 3; default: y = 4 }
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- default although a receiver is coming 4 --
+//want invariant
+//tla:model
+func model() {
+	r := make(chan int, 1)
+	go func() { mu.Lock(); x = 1; mu.Unlock(); select { case v := <-c: r <- v; case <-buf: r <- 0 } }()
+	mu.Lock(); ready := x == 1; mu.Unlock()
+	sent := false
+	select { case c <- 1: sent = true; default: buf <- 1 }
+	<-r
+	switch { case ready && sent: y = 1; case ready: y = 2; case sent: y = 3; default: y = 4 }
+}
+
+//tla:invariant
+func never() bool { return y != 4 }
+-- non-blocking receive from a waiting sender 1 --
+//want invariant
+//tla:model
+func model() {
+	go func() { select { case c <- 2: case <-buf: } }()
+	select { case v := <-c: y = v; default: buf <- 1; y = 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- non-blocking receive from a waiting sender 2 --
+//want invariant
+//tla:model
+func model() {
+	go func() { select { case c <- 2: case <-buf: } }()
+	select { case v := <-c: y = v; default: buf <- 1; y = 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- non-blocking receive from a waiting sender 3 --
+//want ok
+//tla:model
+func model() {
+	go func() { select { case c <- 2: case <-buf: } }()
+	select { case v := <-c: y = v; default: buf <- 1; y = 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- non-blocking receive from a waiting sender 4 --
+//want ok
+//tla:model
+func model() {
+	go func() { select { case c <- 2: case <-buf: } }()
+	select { case v := <-c: y = v; default: buf <- 1; y = 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 4 }
+-- two non-blocking sides never meet 1 --
+//want invariant
+//tla:model
+func model() {
+	done := make(chan bool, 1)
+	go func() { select { case c <- 1: x = 3; default: x = 1 }; done <- true }()
+	got := 0
+	select { case <-c: got = 1; default: }
+	<-done
+	y = x + got
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- two non-blocking sides never meet 2 --
+//want ok
+//tla:model
+func model() {
+	done := make(chan bool, 1)
+	go func() { select { case c <- 1: x = 3; default: x = 1 }; done <- true }()
+	got := 0
+	select { case <-c: got = 1; default: }
+	<-done
+	y = x + got
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- two non-blocking sides never meet 3 --
+//want ok
+//tla:model
+func model() {
+	done := make(chan bool, 1)
+	go func() { select { case c <- 1: x = 3; default: x = 1 }; done <- true }()
+	got := 0
+	select { case <-c: got = 1; default: }
+	<-done
+	y = x + got
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- two non-blocking sides never meet 4 --
+//want ok
+//tla:model
+func model() {
+	done := make(chan bool, 1)
+	go func() { select { case c <- 1: x = 3; default: x = 1 }; done <- true }()
+	got := 0
+	select { case <-c: got = 1; default: }
+	<-done
+	y = x + got
+}
+
+//tla:invariant
+func never() bool { return y != 4 }
+-- closed while waiting 1 --
+//want ok
+//tla:model
+func model() {
+	go func() { buf <- 2; close(buf) }()
+	a := <-buf; b, ok := <-buf
+	if !ok { y = a + b + 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 1 }
+-- closed while waiting 2 --
+//want ok
+//tla:model
+func model() {
+	go func() { buf <- 2; close(buf) }()
+	a := <-buf; b, ok := <-buf
+	if !ok { y = a + b + 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 2 }
+-- closed while waiting 3 --
+//want invariant
+//tla:model
+func model() {
+	go func() { buf <- 2; close(buf) }()
+	a := <-buf; b, ok := <-buf
+	if !ok { y = a + b + 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 3 }
+-- closed while waiting 4 --
+//want ok
+//tla:model
+func model() {
+	go func() { buf <- 2; close(buf) }()
+	a := <-buf; b, ok := <-buf
+	if !ok { y = a + b + 1 }
+}
+
+//tla:invariant
+func never() bool { return y != 4 }

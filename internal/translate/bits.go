@@ -43,57 +43,68 @@ WideShiftRight(x, n, signed) ==
 
 func isShift(op token.Token) bool { return op == token.SHL || op == token.SHR }
 
-// bitOp translates a bit operator on integers of type t. For a shift, y is an
-// integer of TLA+, and otherwise it has type t as well.
-func (c *compiler) bitOp(op token.Token, t types.Type, x, y string) (string, bool) {
-	if isDuration(t) {
+// bitOp translates a bit operator on integers of type typ. For a shift, right is
+// an integer of TLA+, and otherwise it has type typ as well.
+func (c *compiler) bitOp(oper token.Token, typ types.Type, left, right string) (string, bool) {
+	if isDuration(typ) {
 		if !c.uses.wide {
 			panic(errTooLarge)
 		}
-		x = "WideNanoseconds(" + x + ")"
-		if !isShift(op) {
-			y = "WideNanoseconds(" + y + ")"
+
+		if !isShift(oper) {
+			right = "WideNanoseconds(" + right + ")"
 		}
-		text, ok := c.bitOp(op, types.Typ[types.Int64], x, y)
+
+		text, ok := c.bitOp(oper, types.Typ[types.Int64], "WideNanoseconds("+left+")", right)
+
 		return "WideDuration(" + text + ")", ok
 	}
+
+	if isShift(oper) {
+		return c.shift(oper, typ, left, right), true
+	}
+
 	prefix := "Bit"
-	if c.wide(t) {
+	if c.wide(typ) {
 		prefix = "Wide"
 	}
-	switch op {
-	case token.AND:
-		return fmt.Sprintf("%sAnd(%s, %s)", prefix, x, y), true
-	case token.OR:
-		return fmt.Sprintf("%sOr(%s, %s)", prefix, x, y), true
-	case token.XOR:
-		return fmt.Sprintf("%sXor(%s, %s)", prefix, x, y), true
-	case token.AND_NOT:
-		return fmt.Sprintf("%[1]sAnd(%[2]s, %[1]sNot(%[3]s))", prefix, x, y), true
-	case token.SHL:
-		switch {
-		case c.wide(t):
-			return wrapWide(t, fmt.Sprintf("WideShiftLeft(%s, %s)", x, y)), true
-		case isWide(t):
-			return fmt.Sprintf("ShiftLeft(%s, %s)", x, y), true
-		}
-		return wrap(t, fmt.Sprintf("ShortShiftLeft(%s, %s)", x, y)), true
-	case token.SHR:
-		if c.wide(t) {
-			return fmt.Sprintf("WideShiftRight(%s, %s, %s)", x, y, signed(t)), true
-		}
-		return fmt.Sprintf("ShiftRight(%s, %s)", x, y), true
+
+	format := [...]string{
+		token.AND: "%[1]sAnd(%[2]s, %[3]s)", token.OR: "%[1]sOr(%[2]s, %[3]s)", token.XOR: "%[1]sXor(%[2]s, %[3]s)",
+		token.AND_NOT: "%[1]sAnd(%[2]s, %[1]sNot(%[3]s))",
+		lastBinary:    "",
+	}[oper]
+	if format == "" {
+		return "", false
 	}
-	return "", false
+
+	return fmt.Sprintf(format, prefix, left, right), true
 }
 
-// bitNot translates ^x, where x is an integer of type t.
-func (c *compiler) bitNot(t types.Type, x string) string {
-	switch {
-	case isDuration(t):
-		return "AddDuration(NegDuration(" + x + "), NegDuration(<<0, 1>>))"
-	case c.wide(t):
-		return wrapWide(t, "WideNot("+x+")")
+// shift translates a shift by count.
+func (c *compiler) shift(oper token.Token, typ types.Type, expr, count string) string {
+	switch left := oper == token.SHL; {
+	case left && c.wide(typ):
+		return wrapWide(typ, fmt.Sprintf("WideShiftLeft(%s, %s)", expr, count))
+	case left && isWide(typ):
+		return fmt.Sprintf("ShiftLeft(%s, %s)", expr, count)
+	case left:
+		return wrap(typ, fmt.Sprintf("ShortShiftLeft(%s, %s)", expr, count))
+	case c.wide(typ):
+		return fmt.Sprintf("WideShiftRight(%s, %s, %s)", expr, count, signed(typ))
+	default:
+		return fmt.Sprintf("ShiftRight(%s, %s)", expr, count)
 	}
-	return wrap(t, "BitNot("+x+")")
+}
+
+// bitNot translates ^expr, an integer of type typ.
+func (c *compiler) bitNot(typ types.Type, expr string) string {
+	switch {
+	case isDuration(typ):
+		return "AddDuration(NegDuration(" + expr + "), NegDuration(<<0, 1>>))"
+	case c.wide(typ):
+		return wrapWide(typ, "WideNot("+expr+")")
+	default:
+		return wrap(typ, "BitNot("+expr+")")
+	}
 }

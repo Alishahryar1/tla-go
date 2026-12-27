@@ -1,0 +1,93 @@
+Functions: basics deleting comparing keysOfAnyType ranging onceEach failures inStruct concurrent
+-- programs --
+func bits(bs ...bool) (n int) { for _, b := range bs { n *= 2; if b { n++ } }; return n }
+func basics() int {
+	var m sync.Map
+	_, none := m.Load("a")
+	m.Store("a", 1)
+	m.Store("a", 2)
+	v, ok := m.Load("a")
+	was, loaded := m.LoadOrStore("a", 3)
+	is, loadedB := m.LoadOrStore("b", 4)
+	old, had := m.Swap("b", 5)
+	_, hadC := m.Swap("c", 6)
+	five, _ := m.Load("b")
+	six, _ := m.Load("c")
+	return bits(five == 5, six == 6, none, v == 2, ok, was == 2, loaded, is == 4, loadedB, old == 4, had, hadC)
+}
+func deleting() int {
+	var m sync.Map
+	m.Store(1, "x"); m.Store(2, "y"); m.Store(3, "z")
+	v, ok := m.LoadAndDelete(1)
+	_, again := m.LoadAndDelete(1)
+	m.Delete(2)
+	m.Delete(9)
+	_, two := m.Load(2)
+	_, three := m.Load(3)
+	m.Clear()
+	_, cleared := m.Load(3)
+	return bits(v == "x", ok, again, two, three, cleared)
+}
+func comparing() int {
+	m := &sync.Map{}
+	m.Store(1, 10)
+	a, b, c := m.CompareAndSwap(1, 11, 12), m.CompareAndSwap(1, 10, 12), m.CompareAndSwap(2, nil, 1)
+	d, e, f := m.CompareAndDelete(1, 10), m.CompareAndDelete(1, 12), m.CompareAndDelete(1, nil)
+	_, ok := m.Load(1)
+	return bits(a, b, c, d, e, f, ok)
+}
+type key struct { a int; b string }
+func keysOfAnyType() (n int) {
+	var m sync.Map
+	x := 0
+	m.Store(1, 1); m.Store("1", 2); m.Store(int8(1), 3); m.Store(key{1, "a"}, 4); m.Store(&x, 5); m.Store(nil, 6)
+	for _, k := range []any{1, "1", int8(1), key{1, "a"}, &x, nil, uint(1), key{1, "b"}} {
+		n *= 10
+		if v, ok := m.Load(k); ok { n += v.(int) }
+	}
+	return n
+}
+func ranging() (sum int) {
+	var m sync.Map
+	for i := range 3 { m.Store(i, i*i+1) }
+	m.Range(func(k, v any) bool { sum += k.(int)*10 + v.(int); return true })
+	calls := 0
+	m.Range(func(k, v any) bool { calls++; return false })
+	for k := range m.Range { m.Delete(k); calls += 10 }
+	m.Range(func(k, v any) bool { calls += 100; return true })
+	return sum*1000 + calls
+}
+func onceEach() (calls int) {
+	var m sync.Map
+	m.Store(1, 0); m.Store(2, 0)
+	m.Range(func(k, v any) bool { m.Delete(k); m.Store(k, 1); calls++; return calls < 9 })
+	m.Range(func(k, v any) bool { calls = calls*10 + v.(int); return true })
+	one, two := 0, 0
+	m.Range(func(k, v any) bool { m.Clear(); m.Store(k, 1); if k == 1 { one++ } else { two++ }; return one+two < 5 })
+	return calls*10 + bits(one <= 1, two <= 1)
+}
+func badKey(f func()) (n int) { defer func() { if recover() != nil { n = 1 } }(); f(); return 0 }
+func failures() int {
+	var m, none = &sync.Map{}, (*sync.Map)(nil)
+	m.Store(1, []int{1})
+	return bits(badKey(func() { m.Store([]int{1}, 1) }) == 1, badKey(func() { m.Load(func() {}) }) == 1,
+		badKey(func() { m.CompareAndSwap(1, []int{1}, 2) }) == 1, badKey(func() { m.CompareAndSwap(1, 5, 2) }) == 1,
+		badKey(func() { none.Load(1) }) == 1, badKey(func() { none.Range(nil) }) == 1)
+}
+type registry struct { name string; byID sync.Map; n int }
+func inStruct() int {
+	r := &registry{name: "r"}
+	r.byID.Store(7, r)
+	v, _ := r.byID.Load(7)
+	v.(*registry).n = 3
+	return r.n
+}
+func concurrent() int {
+	var m sync.Map
+	var wg sync.WaitGroup
+	for i := range 3 { wg.Go(func() { m.Store(i, i); m.LoadOrStore("n", 5) }) }
+	wg.Wait()
+	n := 0
+	m.Range(func(k, v any) bool { n += v.(int); return true })
+	return n
+}

@@ -1,0 +1,32 @@
+-- header --
+package p
+
+import ("sync"; "sync/atomic"; "time")
+
+var _ time.Duration
+var n atomic.Int32
+var wg sync.WaitGroup
+var x int
+-- negative shift --
+//want panic: negative shift amount
+//tla:model
+func model() { k := x - 1; x = 1 << k }
+-- lost flag --
+//want panic: lost
+//tla:model
+func model() { wg.Go(func() { n.Store(n.Load() | 1) }); n.Store(n.Load() | 2); wg.Wait(); if n.Load() != 3 { panic("lost") } }
+-- atomic flags --
+//want ok
+//tla:model
+func model() { wg.Go(func() { n.Or(1) }); n.Or(2); wg.Wait(); if n.Load() != 3 { panic("lost") } }
+-- in an invariant --
+//want ok
+//tla:model
+func model() { for range 4 { x += 2 } }
+//tla:invariant
+func even() bool { return x&1 == 0 && x>>4 == 0 && x^x == 0 }
+-- backoff is a limit --
+//want panic: between
+var try = 3
+//tla:model
+func model() { start := time.Now(); d := time.Second << try; if e := time.Since(start); e > d && e < time.Minute { panic("between") } }

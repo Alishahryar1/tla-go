@@ -1,0 +1,41 @@
+Each addition is two critical sections, so one of them can be lost.
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var count, finished int
+
+func add() {
+	mu.Lock(); n := count; mu.Unlock()
+	mu.Lock(); count = n + 1; finished++; mu.Unlock()
+}
+-- 0 --
+//want ok
+//tla:model
+func model() { for range 2 { go add() } }
+
+//tla:invariant
+func never() bool { return !(finished == 2 && count == 0) }
+-- 1 --
+//want invariant
+//tla:model
+func model() { for range 2 { go add() } }
+
+//tla:invariant
+func never() bool { return !(finished == 2 && count == 1) }
+-- 2 --
+//want invariant
+//tla:model
+func model() { for range 2 { go add() } }
+
+//tla:invariant
+func never() bool { return !(finished == 2 && count == 2) }
+-- 3 --
+//want ok
+//tla:model
+func model() { for range 2 { go add() } }
+
+//tla:invariant
+func never() bool { return !(finished == 2 && count == 3) }

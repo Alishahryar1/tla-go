@@ -1,0 +1,187 @@
+-- header --
+package p
+
+import ("context"; "errors"; "time")
+
+var _, _ = errors.New, time.Second
+var x, y int
+var ctx, cancel = context.WithCancel(context.Background())
+var c = make(chan int)
+-- never cancelled --
+//want deadlock: receive from ctx.Done()
+//tla:model
+func model() { <-ctx.Done() }
+-- background is never done --
+//want deadlock: receive from
+//tla:model
+func model() { <-context.Background().Done() }
+-- cancelled elsewhere --
+//want ok
+//tla:model
+func model() { go cancel(); <-ctx.Done() }
+-- timeout ends the wait --
+//want ok
+//tla:model
+func model() { t, stop := context.WithTimeout(ctx, 30*time.Second); defer stop(); <-t.Done() }
+-- leak after cancel --
+//want deadlock: send c
+//tla:model
+func model() { go func() { c <- 1 }(); go cancel(); select { case <-c: case <-ctx.Done(): } }
+-- no leak when the sender listens --
+//want ok
+//tla:model
+func model() {
+	go func() { select { case c <- 1: case <-ctx.Done(): } }()
+	go cancel()
+	select { case <-c: case <-ctx.Done(): }
+}
+-- cancel orders memory --
+//want ok
+//tla:model
+func model() { go func() { x = 1; cancel() }(); <-ctx.Done(); x = 2 }
+-- waiting for one context does not wait for the goroutine --
+//want data race: write x
+//tla:model
+func model() { go func() { cancel(); x = 1 }(); <-ctx.Done(); x = 2 }
+-- a child may lag behind its parent --
+//want invariant: cancel
+//tla:model
+func model() { child, _ := context.WithCancel(ctx); go cancel(); <-ctx.Done(); if child.Err() == nil { x = 1 } }
+//tla:invariant
+func never() bool { return x == 0 }
+-- children are cancelled when cancel returns --
+//want ok
+//tla:model
+func model() { a, _ := context.WithCancel(ctx); b, _ := context.WithCancel(a); go cancel(); cancel(); if b.Err() == nil { panic("late") } }
+-- children are cancelled in any order --
+//want invariant
+//tla:model
+func model() {
+	a, _ := context.WithCancel(ctx); b, _ := context.WithCancel(ctx)
+	go cancel()
+	<-a.Done()
+	if b.Err() == nil { x = 1 }
+}
+//tla:invariant
+func never() bool { return x == 0 }
+-- children are cancelled in the other order --
+//want invariant
+//tla:model
+func model() {
+	a, _ := context.WithCancel(ctx); b, _ := context.WithCancel(ctx)
+	go cancel()
+	<-b.Done()
+	if a.Err() == nil { x = 1 }
+}
+//tla:invariant
+func never() bool { return x == 0 }
+-- either reason --
+//want invariant: timeout
+//tla:model
+func model() { t, stop := context.WithTimeout(ctx, time.Second); stop(); if t.Err() == context.DeadlineExceeded { x = 1 } }
+//tla:invariant
+func never() bool { return x == 0 }
+-- cancel wins over the timeout --
+//want invariant: cancel a context
+//tla:model
+func model() { t, stop := context.WithTimeout(ctx, time.Second); stop(); if t.Err() == context.Canceled { x = 1 } }
+//tla:invariant
+func never() bool { return x == 0 }
+-- one reason only --
+//want ok
+//tla:model
+func model() { t, stop := context.WithTimeout(ctx, time.Second); stop(); a := t.Err(); if a == nil || a != t.Err() { panic("changed") } }
+-- a wrapped context starts nothing --
+//want ok
+type mine struct { context.Context; id int }
+//tla:model
+func model() { child, _ := context.WithCancel(mine{ctx, 1}); if child.Err() != nil { panic("early") } }
+-- a wrapped context passes cancellation on --
+//want ok
+type mine struct { context.Context; id int }
+//tla:model
+func model() { child, _ := context.WithCancel(mine{ctx, 1}); go cancel(); <-child.Done() }
+-- a context of another kind --
+//want ok
+type mine struct { context.Context; done chan struct{} }
+func (m mine) Done() <-chan struct{} { return m.done }
+func (m mine) Err() error { return context.Canceled }
+//tla:model
+func model() { m := mine{context.Background(), make(chan struct{})}; child, _ := context.WithCancel(m); go func() { close(m.done) }(); <-child.Done() }
+-- a context of another kind leaks its follower --
+//want deadlock
+type mine struct { context.Context; done chan struct{} }
+func (m mine) Done() <-chan struct{} { return m.done }
+//tla:model
+func model() { context.WithCancel(mine{context.Background(), make(chan struct{})}) }
+-- nil parent --
+//want panic: nil parent
+//tla:model
+func model() { context.WithCancel(nil) }
+-- context in an invariant --
+//want ok
+//tla:model
+func model() { go func() { x = 1; cancel() }() }
+//tla:invariant
+func inOrder() bool { return ctx.Err() == nil || x == 1 }
+-- uncomparable values --
+//want panic: uncomparable
+type bad struct { f func() }
+//tla:model
+func model() { var a, b any = bad{}, bad{}; if a == b { x = 1 } }
+-- deferred nil function --
+//want panic: nil pointer
+var f func()
+//tla:model
+func model() { defer f(); x = 1 }
+-- nil function in a goroutine --
+//want panic: nil pointer
+var f func()
+//tla:model
+func model() { go f() }
+-- panic in init --
+//want panic: nil pointer
+func init() { var p *int; x = *p }
+//tla:model
+func model() { y = x }
+-- goroutine from init races with the model --
+//want data race: write x
+func init() { go func() { x = 1 }() }
+//tla:model
+func model() { x = 2 }
+-- invariants do not hold during init --
+//want ok
+func init() { x = 1; y = 1 }
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func same() bool { return x == y && x == 1 }
+-- nil interface --
+//want panic: nil pointer
+var e error
+//tla:model
+func model() { _ = e.Error() }
+-- nil function --
+//want panic: nil pointer
+var f func()
+//tla:model
+func model() { f() }
+-- wrong type --
+//want panic: interface conversion
+var v any = 1
+//tla:model
+func model() { _ = v.(bool) }
+-- race through an interface --
+//want data race: b.n
+type box struct{ n int }
+func (b *box) add() { b.n++ }
+//tla:model
+func model() { var i interface{ add() } = &box{}; go i.add(); i.add() }
+-- hook called in init --
+//want invariant: write y
+var hook = func() { x = 5 }
+func init() { hook() }
+//tla:model
+func model() { if x == 5 { y = 1 } }
+//tla:invariant
+func never() bool { return y == 0 }

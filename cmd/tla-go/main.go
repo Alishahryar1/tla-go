@@ -4,9 +4,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"log"
 	"maps"
 	"os"
 	"path/filepath"
@@ -28,92 +30,167 @@ Exit status: 0 no violations, 1 violation found, 2 could not check.
 flags:
 `
 
+// checkCommand is the only command.
+const checkCommand = "check"
+
+// The exit status.
+const (
+	exitOK = iota
+	exitViolation
+	exitFailed
+)
+
+const defaultTimeout = 10 * time.Minute
+
+var (
+	errUsage = errors.New("wrong arguments") // which usage explains
+	errNoTLC = errors.New("TLC not found. Download tla2tools.jar from " +
+		"https://github.com/tlaplus/tlaplus/releases and pass it with -tlc or $TLA2TOOLS_JAR")
+)
+
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	flags := flag.NewFlagSet("tla-go check", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.Usage = func() {
-		fmt.Fprint(stderr, usage)
-		flags.PrintDefaults()
-	}
-	jar := flags.String("tlc", os.Getenv("TLA2TOOLS_JAR"), "path to tla2tools.jar (default $TLA2TOOLS_JAR)")
-	spec := flags.String("spec", "", "keep the generated TLA+ in this directory")
-	workers := flags.Int("workers", 1, "TLC threads; with more than 1 the trace may not be the shortest")
-	timeout := flags.Duration("timeout", 10*time.Minute, "give up after this long")
-	if len(args) == 0 || args[0] != "check" {
-		flags.Usage()
-		return 2
-	}
-	if err := flags.Parse(args[1:]); err != nil {
-		return 2
-	}
-	dir := "."
-	if flags.NArg() > 1 {
-		flags.Usage()
-		return 2
-	} else if flags.NArg() == 1 {
-		dir = flags.Arg(0)
-	}
-	if *jar == "" {
-		fmt.Fprintln(stderr, "tla-go: TLC not found. Download tla2tools.jar from https://github.com/tlaplus/tlaplus/releases and pass it with -tlc or $TLA2TOOLS_JAR.")
-		return 2
+	opts, err := parse(args, stderr)
+	if errors.Is(err, errUsage) {
+		return exitFailed
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), *timeout)
+	logger := log.New(stderr, "tla-go: ", 0)
+	if err != nil {
+		logger.Print(err)
+
+		return exitFailed
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
 	defer cancel()
-	results, err := check.Check(ctx, dir, check.Options{Jar: *jar, Workers: *workers, SpecDir: *spec})
-	status := 0
-	for _, r := range results {
-		report(stdout, r, dir)
-		if r.Violation != nil {
-			status = 1
+
+	results, failure := check.Check(ctx, opts.dir, opts.check)
+
+	status := exitOK
+
+	var out strings.Builder
+
+	for _, result := range results {
+		report(&out, result, opts.dir)
+
+		if result.Violation != nil {
+			status = exitViolation
 		}
 	}
+
+	_, err = io.WriteString(stdout, out.String())
+
+	err = errors.Join(failure, err)
 	if err != nil {
-		fmt.Fprintf(stderr, "tla-go: %v\n", err)
-		return 2
+		logger.Print(err)
+
+		return exitFailed
 	}
+
 	return status
 }
 
-// report writes the result of checking the package in dir.
-func report(w io.Writer, r check.Result, dir string) {
-	v := r.Violation
-	if v == nil {
-		fmt.Fprintf(w, "ok    %s: no violations in any of its %d states\n", r.Model, r.States)
-		return
-	}
-	what := string(v.Kind)
-	if v.Rule != "" {
-		what = fmt.Sprintf("%s %s is broken", v.Kind, v.Rule)
-	}
-	fmt.Fprintf(w, "FAIL  %s: %s\n\n", r.Model, what)
-	for i, s := range v.Steps {
-		fmt.Fprintf(w, "  %2d. %s   %s\n", i+1, line(s, dir), values(s.Vars))
-	}
-	if v.Kind != check.Invariant && len(v.Pending) > 0 {
-		fmt.Fprintf(w, "\n  now stuck or about to run:\n")
-		for _, s := range v.Pending {
-			fmt.Fprintf(w, "      %s\n", line(s, dir))
-		}
-	}
-	fmt.Fprintln(w)
+// options is what the arguments ask for.
+type options struct {
+	dir     string
+	timeout time.Duration
+	check   check.Options
 }
 
-func line(s check.Step, dir string) string {
-	where := fmt.Sprintf("%s:%d", filepath.Base(s.Pos.Filename), s.Pos.Line)
-	in := filepath.Dir(s.Pos.Filename)
-	if abs, err := filepath.Abs(dir); err == nil && in != abs { // in another package
-		where = filepath.Base(in) + "/" + where
+// parse reads the arguments. If they are wrong, it writes why and returns errUsage.
+func parse(args []string, stderr io.Writer) (*options, error) {
+	opts := &options{dir: ".", timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: ""}}
+
+	flags := flag.NewFlagSet("tla-go "+checkCommand, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {
+		log.New(stderr, "", 0).Print(usage)
+		flags.PrintDefaults()
 	}
-	return fmt.Sprintf("goroutine %d  %-14s %-28s", s.Goroutine, where, s.Action)
+	flags.StringVar(&opts.check.Jar, "tlc", os.Getenv("TLA2TOOLS_JAR"),
+		"path to tla2tools.jar (default $TLA2TOOLS_JAR)")
+	flags.StringVar(&opts.check.SpecDir, "spec", "", "keep the generated TLA+ in this directory")
+	flags.IntVar(&opts.check.Workers, "workers", 1, "TLC threads; with more than 1 the trace may not be the shortest")
+	flags.DurationVar(&opts.timeout, "timeout", defaultTimeout, "give up after this long")
+
+	if len(args) == 0 || args[0] != checkCommand {
+		flags.Usage()
+
+		return nil, errUsage
+	}
+
+	err := flags.Parse(args[1:])
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUsage, err)
+	}
+
+	if flags.NArg() > 1 {
+		flags.Usage()
+
+		return nil, errUsage
+	}
+
+	if flags.NArg() == 1 {
+		opts.dir = flags.Arg(0)
+	}
+
+	if opts.check.Jar == "" {
+		return nil, errNoTLC
+	}
+
+	return opts, nil
+}
+
+// report writes the result of checking the package in dir.
+func report(out *strings.Builder, result check.Result, dir string) {
+	violation := result.Violation
+	if violation == nil {
+		fmt.Fprintf(out, "ok    %s: no violations in any of its %d states\n", result.Model, result.States)
+
+		return
+	}
+
+	what := string(violation.Kind)
+	if violation.Rule != "" {
+		what = fmt.Sprintf("%s %s is broken", violation.Kind, violation.Rule)
+	}
+
+	fmt.Fprintf(out, "FAIL  %s: %s\n\n", result.Model, what)
+
+	for i, step := range violation.Steps {
+		fmt.Fprintf(out, "  %2d. %s   %s\n", i+1, line(step, dir), values(step.Vars))
+	}
+
+	if violation.Kind != check.Invariant && len(violation.Pending) > 0 {
+		out.WriteString("\n  now stuck or about to run:\n")
+
+		for _, step := range violation.Pending {
+			fmt.Fprintf(out, "      %s\n", line(step, dir))
+		}
+	}
+
+	out.WriteString("\n")
+}
+
+func line(step check.Step, dir string) string {
+	where := fmt.Sprintf("%s:%d", filepath.Base(step.Pos.Filename), step.Pos.Line)
+	from := filepath.Dir(step.Pos.Filename)
+
+	abs, err := filepath.Abs(dir)
+	if err == nil && from != abs { // in another package
+		where = filepath.Base(from) + "/" + where
+	}
+
+	return fmt.Sprintf("goroutine %d  %-14s %-28s", step.Goroutine, where, step.Action)
 }
 
 func values(vars map[string]string) string {
-	var out []string
+	out := make([]string, 0, len(vars))
 	for _, name := range slices.Sorted(maps.Keys(vars)) {
 		out = append(out, name+"="+vars[name])
 	}
+
 	return strings.Join(out, " ")
 }

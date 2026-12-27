@@ -1,0 +1,174 @@
+-- header --
+package p
+
+import "sync"
+
+var _ sync.Mutex
+var s, u []int
+var arr [4]int
+var x, y int
+var mu sync.Mutex
+var wg sync.WaitGroup
+-- append without a lock --
+//want data race: s
+//tla:model
+func model() { for i := range 2 { go func() { s = append(s, i) }() } }
+-- append under a lock --
+//want ok
+//tla:model
+func model() { for i := range 2 { wg.Go(func() { mu.Lock(); defer mu.Unlock(); s = append(s, i) }) }; wg.Wait(); x = len(s); y = 1 }
+//tla:invariant
+func both() bool { return y == 0 || x == 2 && s[0]+s[1] == 1 }
+-- two appends into spare capacity --
+//want data race: append to base
+//tla:model
+func model() { base := make([]int, 1, 4); go func() { u = append(base, 1) }(); go func() { _ = append(base, 2) }() }
+-- two appends that must grow --
+//want ok
+//tla:model
+func model() { base := make([]int, 1); go func() { u = append(base, 1) }(); go func() { _ = append(base, 2) }() }
+-- two appends with limited capacity --
+//want ok
+//tla:model
+func model() { base := make([]int, 1, 4); base = base[:1:1]; go func() { u = append(base, 1) }(); go func() { _ = append(base, 2) }() }
+-- growing reads the old elements --
+//want data race: append to base
+//tla:model
+func model() { base := make([]int, 2); go func() { u = append(base, 1) }(); base[1] = 5 }
+-- appended elements are read --
+//want data race: append to u
+//tla:model
+func model() { from := make([]int, 2); go func() { u = append(u, from...) }(); from[1] = 5 }
+-- a result that is shared after it is returned --
+//want data race: got[1]
+func fill(n int) []int { out := make([]int, 0, 4); for i := range n { out = append(out, i) }; return out }
+//tla:model
+func model() { got := fill(2); go func() { got[1] = 7 }(); x = got[1] }
+-- a slice filled by its own function --
+//want ok
+func fill(n int) []int { out := make([]int, 0, 4); for i := range n { out = append(out, i) }; return out }
+//tla:model
+func model() { for range 2 { go func() { got := fill(2); if got[1] != 1 { panic("wrong") } }() } }
+-- a slice shared while it is filled --
+//want data race: part[0]
+//tla:model
+func model() { out := make([]int, 0, 4); for i := range 2 { out = append(out, i); part := out; go func() { part[0] = 5 }() } }
+-- an append overwrites another --
+//want invariant: append to s
+func with(n int) []int { return append(s, n) }
+func init() { s = make([]int, 1, 2) }
+//tla:model
+func model() { a := with(1); _ = with(2); x = a[1] }
+//tla:invariant
+func kept() bool { return x != 2 }
+-- different elements --
+//want ok
+//tla:model
+func model() { s = make([]int, 3); for i := range s { go func() { s[i] = i }() } }
+-- overlapping parts --
+//want data race: write b[0]
+//tla:model
+func model() { a, b := arr[:3], arr[2:]; go func() { a[2] = 1 }(); go func() { b[0] = 2 }() }
+-- separate parts --
+//want ok
+//tla:model
+func model() { a, b := arr[:2], arr[2:]; go func() { a[1] = 1 }(); go func() { b[0] = 2 }() }
+-- copy of a whole array --
+//want data race: arr
+//tla:model
+func model() { go func() { b := arr; x = b[0] }(); arr[3] = 1 }
+-- copy races with a write --
+//want data race: copy to a
+//tla:model
+func model() { a := make([]int, 3); go func() { copy(a, arr[:2]) }(); a[1] = 1 }
+-- copy does not touch the rest --
+//want ok
+//tla:model
+func model() { a := make([]int, 3); go func() { copy(a, arr[:2]) }(); a[2] = 1 }
+-- copy races with its source --
+//want data race: copy to a
+//tla:model
+func model() { a := make([]int, 3); go func() { copy(a, arr[:]) }(); arr[1] = 1 }
+-- clear races with a read --
+//want data race: clear a
+//tla:model
+func model() { a := make([]int, 2); go func() { clear(a) }(); x = a[1] }
+-- nothing to append --
+//want ok
+//tla:model
+func model() { base := make([]int, 1, 4); go func() { _ = append(base, base[:0]...) }(); base[0] = 1 }
+-- empty elements never race --
+//want ok
+type pair struct { a int; e struct{}; b int }
+//tla:model
+func model() { p := &pair{}; go func() { p.e = struct{}{} }(); *p = pair{a: 1} }
+-- index out of range --
+//want panic: index out of range
+//tla:model
+func model() { s = make([]int, 2); i := 2; s[i] = 1 }
+-- negative index --
+//want panic: index out of range
+//tla:model
+func model() { i := x - 1; arr[i] = 1 }
+-- index of a value out of range --
+//want panic: index out of range
+func f() [2]int { return [2]int{} }
+//tla:model
+func model() { i := x + 2; x = f()[i] }
+-- slice out of range --
+//want panic: slice bounds out of range
+//tla:model
+func model() { s = make([]int, 2, 3); n := 4; s = s[:n] }
+-- slice bounds in the wrong order --
+//want panic: slice bounds out of range
+//tla:model
+func model() { i := 2; s = arr[i:x] }
+-- slice of a nil array --
+//want panic: nil pointer
+var p *[2]int
+//tla:model
+func model() { s = p[:] }
+-- negative length --
+//want panic: makeslice
+//tla:model
+func model() { s = make([]int, x-1) }
+-- capacity below the length --
+//want panic: makeslice
+//tla:model
+func model() { n := 3; s = make([]int, n, x+2) }
+-- length above a constant capacity --
+//want panic: makeslice
+//tla:model
+func model() { n := x + 5; s = make([]int, n, 4) }
+-- conversion to a longer array --
+//want panic: convert slice
+//tla:model
+func model() { s = make([]int, 1); arr = [4]int(s) }
+-- checked, then used later --
+//want panic: index out of range
+func pop() { mu.Lock(); n := len(s); mu.Unlock(); if n == 0 { return }; mu.Lock(); defer mu.Unlock(); x = s[len(s)-1]; s = s[:len(s)-1] }
+//tla:model
+func model() { s = []int{1}; go pop(); go pop() }
+-- checked and used under one lock --
+//want ok
+func pop() { mu.Lock(); defer mu.Unlock(); if len(s) == 0 { return }; x = s[len(s)-1]; s = s[:len(s)-1] }
+//tla:model
+func model() { s = []int{1}; go pop(); go pop() }
+-- results collected by index --
+//want ok
+//tla:model
+func model() { out := make([]int, 2); for i := range out { wg.Go(func() { out[i] = i + 1 }) }; wg.Wait(); x = out[0] + out[1]; y = 1 }
+//tla:invariant
+func sum() bool { return y == 0 || x == 3 }
+-- one mutex for each element --
+//want ok
+var mus [2]sync.Mutex
+func add(i int) { mus[i].Lock(); defer mus[i].Unlock(); arr[i]++ }
+//tla:model
+func model() { go add(0); go add(1); go add(1) }
+-- the wrong mutex for an element --
+//want data race: arr[j]
+var mus [2]sync.Mutex
+func add(i, j int) { mus[i].Lock(); defer mus[i].Unlock(); arr[j]++ }
+//tla:model
+func model() { go add(0, 1); go add(1, 1) }

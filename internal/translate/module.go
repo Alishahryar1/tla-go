@@ -1,13 +1,17 @@
 package translate
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
-	"go/token"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
+
+	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // ModuleName is the name of every generated module.
@@ -24,11 +28,11 @@ const (
 // results in terms of the Go code.
 type Spec struct {
 	TLA, Config string
-	Points      map[string]Point                  // by the pc of a stack frame
-	Invariants  map[string]string                 // Go names of invariants by TLA+ name
-	Vars        func(mem []any) map[string]string // shows the package variables
-	Wide        bool                              // whether integers can have 64 bits
-	Begin       string                            // goroutine 1's first pc until the packages are initialized
+	Points      map[string]Point                        // by the pc of a stack frame
+	Invariants  map[string]string                       // Go names of invariants by TLA+ name
+	Vars        func(mem []tlc.Value) map[string]string // shows the package variables
+	Wide        bool                                    // whether integers can have 64 bits
+	Begin       string                                  // goroutine 1's first pc until the packages are initialized
 }
 
 // Translate translates model and the invariants of p to TLA+. If wide, integers
@@ -37,41 +41,59 @@ type Spec struct {
 func (p *Package) Translate(model *ssa.Function, wide bool) (*Spec, error) {
 	for {
 		// Loading more packages replaces all functions, also the model.
-		spec, more, err := p.attempt(p.ssa.Func(model.Name()), wide)
-		if err == errTooLarge {
+		result := p.attempt(p.ssa.Func(model.Name()), wide)
+		if errors.Is(result.err, errTooLarge) {
 			wide = true
+
 			continue
 		}
-		if err != nil || more == nil {
-			return spec, err
+
+		if result.err != nil || result.more == nil {
+			return result.spec, result.err
 		}
-		paths := append(slices.Collect(maps.Keys(p.followed)), more...)
+
+		paths := append(slices.Collect(maps.Keys(p.followed)), result.more...)
 		slices.Sort(paths)
-		if err := p.load(paths); err != nil {
+
+		err := p.load(paths)
+		if err != nil {
 			return nil, err
 		}
 	}
 }
 
-// attempt translates model, or returns what other packages that needs.
-func (p *Package) attempt(model *ssa.Function, wide bool) (spec *Spec, more []string, err error) {
-	defer func() {
-		switch r := recover().(type) {
-		case nil:
-		case *UnsupportedError:
-			err = r
-		case loadError:
-			err = r.error
-		case *needed:
-			more = r.paths
-		default:
-			if r != errTooLarge {
-				panic(r)
-			}
-			err = errTooLarge
-		}
+// attempt translates model.
+func (p *Package) attempt(model *ssa.Function, wide bool) *attempt {
+	result := new(attempt)
+
+	func() {
+		defer func() { result.stopped(recover()) }()
+
+		result.spec = p.translate(model, wide)
 	}()
-	return p.translate(model, wide), nil, nil
+
+	return result
+}
+
+// stopped notes why the translation has panicked, if it has.
+func (a *attempt) stopped(reason any) {
+	switch reason := reason.(type) {
+	case nil:
+	case *UnsupportedError:
+		a.err = reason
+	case loadError:
+		a.err = reason.error
+	case *needed:
+		a.more = reason.paths
+	case error:
+		if !errors.Is(reason, errTooLarge) {
+			panic(reason)
+		}
+
+		a.err = errTooLarge
+	default:
+		panic(reason)
+	}
 }
 
 const operators = `
@@ -88,7 +110,7 @@ Store(m, addr, val) ==
 `
 
 func (p *Package) translate(model *ssa.Function, wide bool) *Spec {
-	uses := &usage{boxed: map[int]bool{}, wide: wide}
+	uses := newUsage(wide)
 	for {
 		before := uses.size()
 		if spec := p.translateWith(model, uses); uses.size() == before {
@@ -97,68 +119,123 @@ func (p *Package) translate(model *ssa.Function, wide bool) *Spec {
 	}
 }
 
+// module is the text of a model in the making.
+type module struct {
+	c          *compiler
+	model      *ssa.Function
+	first      *point
+	start      []string // the first frames of goroutine 1
+	steps      []*step
+	crashes    []string // the pcs at which the program has crashed
+	invariants strings.Builder
+	config     strings.Builder
+}
+
 func (p *Package) translateWith(model *ssa.Function, uses *usage) *Spec {
-	c := &compiler{
-		pkg:       p,
-		uses:      uses,
-		recovers:  uses.recovers || uses.exits,
-		exits:     uses.exits,
-		inits:     map[*ssa.Function]*relevance{},
-		points:    map[pointKey]*point{},
-		names:     map[ssa.Value]string{},
-		sites:     map[*ssa.Defer]int{},
-		live:      map[*ssa.Function]liveness{},
-		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
+	comp := newCompiler(p, uses)
+
+	mod := new(module)
+	mod.c, mod.model = comp, model
+	mod.first = comp.point(startOf(model.Blocks[0]).key(begin))
+	mod.start = append([]string{fmt.Sprintf("[pc |-> %q]", mod.first.pc)}, comp.initFrames()...)
+
+	mod.addSteps()
+
+	names := mod.addInvariants(p.Invariants)
+
+	slices.SortFunc(uses.globals, p.compareGlobals)
+
+	points := make(map[string]Point, len(comp.points))
+	for _, point := range comp.points {
+		points[point.pc] = point.Point
 	}
-	first := c.point(pointKey{kind: begin, block: model.Blocks[0]})
-	start := []string{fmt.Sprintf("[pc |-> %q]", first.pc)}
-	start = append(start, c.initFrames()...)
-	var steps []step
-	var crashes []string
-	for len(c.queue) > 0 {
-		next := c.queue[0]
-		c.queue = c.queue[1:]
+
+	vars := comp.showVars()
+
+	return &Spec{
+		TLA:        mod.text(),
+		Config:     mod.config.String(),
+		Points:     points,
+		Invariants: names,
+		Vars:       vars,
+		Wide:       uses.wide,
+		Begin:      mod.first.pc,
+	}
+}
+
+// addSteps translates the steps from all points that can be reached.
+func (m *module) addSteps() {
+	for len(m.c.queue) > 0 {
+		next := m.c.queue[0]
+		m.c.queue = m.c.queue[1:]
+
 		switch next.kind {
 		case crash:
-			crashes = append(crashes, fmt.Sprintf("%q", next.pc))
+			m.crashes = append(m.crashes, strconv.Quote(next.pc))
 		case exit: // only for reports
-		default:
-			steps = append(steps, c.step(next))
+		case shared, local, begin, resume, deferred, finish, unwind:
+			m.steps = append(m.steps, m.c.step(next))
 		}
 	}
-	spec := &Spec{Wide: uses.wide, Points: map[string]Point{}, Invariants: map[string]string{}, Begin: first.pc}
-	var invariants strings.Builder
-	config := fmt.Sprintf("INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n", NoPanic, NoBadUnlock, NoDataRace)
-	for i, inv := range p.Invariants {
-		name := fmt.Sprintf("Inv%d_%s", i+1, clean(inv.Name()))
-		fmt.Fprintf(&invariants, "%s == Started =>\n  %s\n\n", name, indent(c.enter(newRun(invariant, "", "mem"), inv, "", nil)))
-		config += "  " + name + "\n"
-		spec.Invariants[name] = inv.Name()
-	}
-	slices.SortFunc(uses.globals, func(a, b *ssa.Global) int { return int(a.Pos() - b.Pos()) })
-	for _, p := range c.points {
-		spec.Points[p.pc] = p.Point
-	}
-	spec.Vars = c.showVars()
+}
 
-	var b strings.Builder
-	fmt.Fprintf(&b, "---- MODULE %s ----\n", ModuleName)
-	fmt.Fprintf(&b, "\\* Generated by tla-go from %s. Do not edit.\n", model.Name())
-	b.WriteString("EXTENDS Integers, Sequences, FiniteSets, TLC\n\n")
-	b.WriteString("\\* stacks[g] is the call stack of goroutine g, empty once it has finished.\n")
-	b.WriteString("\\* mem holds all variables; a pointer is an index into it, and nil is 0.\n")
-	b.WriteString("\\* action is what the last step did: its goroutine, pc and which way it went, and the\n")
-	b.WriteString("\\* goroutine it handed a value to, if any. It only explains traces, so View\n")
-	b.WriteString("\\* leaves it out of what makes two states different.\n")
-	b.WriteString("VARIABLES stacks, mem, action\n\nvars == <<stacks, mem, action>>\n\n")
-	ages := c.ageRules()
-	b.WriteString("\\* The addresses of the package variables.\n" + c.addresses() + "\n")
+// addInvariants translates the invariants and returns their Go names by their names
+// in the model.
+func (m *module) addInvariants(invariants []*ssa.Function) map[string]string {
+	names := make(map[string]string, len(invariants))
+
+	fmt.Fprintf(&m.config, "INIT Init\nNEXT Next\nVIEW View\nINVARIANTS\n  %s\n  %s\n  %s\n",
+		NoPanic, NoBadUnlock, NoDataRace)
+
+	for i, function := range invariants {
+		name := fmt.Sprintf("Inv%d_%s", i+1, clean(function.Name()))
+		names[name] = function.Name()
+
+		text := m.c.enter(newRun(invariant, ""), function, "", nil)
+		fmt.Fprintf(&m.invariants, "%s == Started =>\n  %s\n\n", name, indent(text))
+		m.config.WriteString("  " + name + "\n")
+	}
+
+	return names
+}
+
+const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
+
+\* stacks[g] is the call stack of goroutine g, empty once it has finished.
+\* mem holds all variables; a pointer is an index into it, and nil is 0.
+\* action is what the last step did: its goroutine, pc and which way it went, and the
+\* goroutine it handed a value to, if any. It only explains traces, so View
+\* leaves it out of what makes two states different.
+VARIABLES stacks, mem, action
+
+vars == <<stacks, mem, action>>
+
+`
+
+// text returns the whole module.
+func (m *module) text() string {
+	var out strings.Builder
+
+	fmt.Fprintf(&out, "---- MODULE %s ----\n", ModuleName)
+	fmt.Fprintf(&out, "\\* Generated by tla-go from %s. Do not edit.\n", m.model.Name())
+	out.WriteString(header)
+
+	ages := m.c.ageRules()
+	out.WriteString("\\* The addresses of the package variables.\n" + m.c.addresses() + "\n")
+
 	ints := narrowOperators
-	if uses.wide {
+	if m.c.uses.wide {
 		ints = wideOperators + wideBitOperators
 	}
-	b.WriteString(intOperators + durationOperators + bitOperators + ints + clockOperators + operators + sliceOperators + trackOperators + channelOperators + mapOperators + poolOperators + uses.unhashableOperator() + c.recoverRules() + ages)
-	fmt.Fprintf(&b, `\* Goroutine 1 initializes the packages and then runs the model.
+
+	for _, part := range [...]string{
+		intOperators, durationOperators, bitOperators, ints, clockOperators, operators, sliceOperators, trackOperators,
+		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.recoverRules(), ages,
+	} {
+		out.WriteString(part)
+	}
+
+	fmt.Fprintf(&out, `\* Goroutine 1 initializes the packages and then runs the model.
 Init ==
   /\ mem = %s
   /\ stacks = <<%s>>
@@ -166,112 +243,143 @@ Init ==
 
 Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 
-`, c.zeroMemory(), tuple(start), first.pc)
-	writeChannelRules(&b, c.receivers)
-	for _, s := range steps {
-		writeStep(&b, s)
+`, m.c.zeroMemory(), tuple(m.start), m.first.pc)
+	writeChannelRules(&out, m.c.receivers)
+
+	for _, step := range m.steps {
+		step.write(&out)
 	}
 
+	m.writeNext(&out)
+	m.writeBuiltinRules(&out)
+	out.WriteString(m.invariants.String())
+	out.WriteString("====\n")
+
+	return out.String()
+}
+
+// writeNext writes what can happen in a state: a step of any goroutine, or nothing
+// once all have finished, except for those that wait in the background.
+func (m *module) writeNext(out *strings.Builder) {
 	var idle []string
-	for _, s := range steps {
-		if s.Idle {
-			idle = append(idle, fmt.Sprintf("%q", s.pc))
+
+	for _, step := range m.steps {
+		if step.Idle {
+			idle = append(idle, strconv.Quote(step.pc))
 		}
 	}
-	fmt.Fprintf(&b, "Finished ==\n  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n  /\\ UNCHANGED vars\n\n",
+
+	out.WriteString("Finished ==\n")
+	fmt.Fprintf(out, "  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n",
 		strings.Join(idle, ", "))
-	b.WriteString("Next ==\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
-	if len(steps) == 0 {
-		b.WriteString("       /\\ FALSE\n")
+	out.WriteString("  /\\ UNCHANGED vars\n\n")
+	out.WriteString("Next ==\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
+
+	if len(m.steps) == 0 {
+		out.WriteString("       /\\ FALSE\n")
 	}
-	for i, s := range steps {
+
+	for i, step := range m.steps {
 		op := "/\\ \\/"
 		if i > 0 {
 			op = "   \\/"
 		}
-		fmt.Fprintf(&b, "       %s At_%s(g)\n", op, s.pc)
+
+		fmt.Fprintf(out, "       %s At_%s(g)\n", op, step.pc)
 	}
-	b.WriteString("  \\/ Finished\n\n")
-	writeBuiltinRules(&b, steps, crashes)
-	b.WriteString(invariants.String())
-	b.WriteString("====\n")
-	spec.TLA, spec.Config = b.String(), config
-	return spec
+
+	out.WriteString("  \\/ Finished\n\n")
 }
 
-func indentBy(n int, s string) string {
-	return strings.ReplaceAll(s, "\n", "\n"+strings.Repeat(" ", n))
-}
+// stepMargin is how far the new state in a step is indented.
+const stepMargin = 8
 
-func writeStep(b *strings.Builder, s step) {
+func (s *step) write(out *strings.Builder) {
 	text := s.Text
 	if text == "" {
 		text = "local code"
 	}
-	fmt.Fprintf(b, "\\* line %d: %s\n", s.Pos.Line, text)
-	fmt.Fprintf(b, "At_%s(g) ==\n  LET f == Last(stacks[g])\n      base == Front(stacks[g])\n", s.pc)
-	if s.Op == Send || s.Op == Receive || s.Op == Select {
-		writeAlternatives(b, s)
-		return
+
+	fmt.Fprintf(out, "\\* line %d: %s\n", s.Pos.Line, text)
+	fmt.Fprintf(out, "At_%s(g) ==\n  LET f == Last(stacks[g])\n      base == Front(stacks[g])\n", s.pc)
+
+	switch {
+	case s.Op.isOneOf(Send, Receive, Select):
+		s.writeAlternatives(out)
+	case s.picks != "":
+		fmt.Fprintf(out, "      next(pick) ==\n        %s\n  IN\n  /\\ f.pc = %q\n", indentBy(stepMargin, s.next), s.pc)
+		fmt.Fprintf(out, "  /\\ \\E pick \\in %s :\n       LET new == next(pick) IN\n", s.picks)
+		out.WriteString("       /\\ mem' = new.mem\n       /\\ stacks' = [stacks EXCEPT ![g] = new.stack]\n")
+		fmt.Fprintf(out, "       /\\ action' = <<g, %q, pick, 0>>\n\n", s.pc)
+	default:
+		s.writeSingle(out)
 	}
-	if s.picks != "" {
-		fmt.Fprintf(b, "      next(pick) ==\n        %s\n  IN\n  /\\ f.pc = %q\n", indentBy(8, s.next), s.pc)
-		fmt.Fprintf(b, "  /\\ \\E pick \\in %s :\n       LET new == next(pick) IN\n", s.picks)
-		fmt.Fprintf(b, "       /\\ mem' = new.mem\n       /\\ stacks' = [stacks EXCEPT ![g] = new.stack]\n       /\\ action' = <<g, %q, pick, 0>>\n\n", s.pc)
-		return
-	}
-	stacks := "[stacks EXCEPT ![g] = next.stack]"
-	if s.born != "" {
-		fmt.Fprintf(b, "      born ==\n        %s\n", indentBy(8, s.born))
-		stacks = "Append(" + stacks + ", born.stack)"
-	}
-	fmt.Fprintf(b, "      next ==\n        %s\n  IN\n", indentBy(8, s.next))
-	fmt.Fprintf(b, "  /\\ f.pc = %q\n", s.pc)
-	if s.guard != "" {
-		fmt.Fprintf(b, "  /\\ %s\n", s.guard)
-	}
-	fmt.Fprintf(b, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n", stacks, s.pc)
 }
 
-// access returns an access to n cells of memory from addr on, as TLA+.
-func access(addr, n string, write, atomic bool) string {
-	return fmt.Sprintf("<<%s, %s, %s, %s>>", addr, n, strings.ToUpper(fmt.Sprint(write)), strings.ToUpper(fmt.Sprint(atomic)))
+// writeSingle writes a step that can go only one way.
+func (s *step) writeSingle(out *strings.Builder) {
+	stacks := "[stacks EXCEPT ![g] = next.stack]"
+
+	if s.born != "" {
+		fmt.Fprintf(out, "      born ==\n        %s\n", indentBy(stepMargin, s.born))
+
+		stacks = "Append(" + stacks + ", born.stack)"
+	}
+
+	fmt.Fprintf(out, "      next ==\n        %s\n  IN\n", indentBy(stepMargin, s.next))
+	fmt.Fprintf(out, "  /\\ f.pc = %q\n", s.pc)
+
+	if s.guard != "" {
+		fmt.Fprintf(out, "  /\\ %s\n", s.guard)
+	}
+
+	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n", stacks, s.pc)
+}
+
+// access returns an access to count cells of memory from addr on, as TLA+.
+func access(addr, count string, write, atomic bool) string {
+	return fmt.Sprintf("<<%s, %s, %s, %s>>", addr, count, boolean(write), boolean(atomic))
 }
 
 // writeBuiltinRules writes the rules that hold for every correct Go program.
 //
 // A program has a data race exactly when some interleaving of it reaches a
 // state where two goroutines are both about to access the same memory, at
-// least one of them to write and not both with package sync/atomic. The Go memory model promises that programs
-// without data races behave as if their goroutines were interleaved, so this
-// check is also what makes it valid to explore only interleavings.
+// least one of them to write and not both with package sync/atomic. The Go
+// memory model promises that programs without data races behave as if their
+// goroutines were interleaved, so this check is also what makes it valid to
+// explore only interleavings.
 //
 // One kind of race is missed: when all that orders two accesses is that a
 // select took its default case because a buffer was full or empty. Go does not
 // count that as synchronization, but in an interleaving it does order them.
-func writeBuiltinRules(b *strings.Builder, steps []step, crashes []string) {
-	accesses, unlocks := []string{}, []string{}
-	for _, s := range steps {
-		if len(s.accesses) > 0 {
-			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> {%s}", s.pc, strings.Join(s.accesses, ", ")))
+func (m *module) writeBuiltinRules(out *strings.Builder) {
+	var accesses, unlocks []string
+
+	for _, step := range m.steps {
+		if len(step.accesses) > 0 {
+			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> {%s}", step.pc, strings.Join(step.accesses, ", ")))
 		}
-		switch s.Op {
-		case Unlock, WriteUnlock, ReadUnlock:
-			unlocks = append(unlocks, fmt.Sprintf("(f.pc = %q => %s)", s.pc, s.guard))
+
+		if step.Op.isOneOf(Unlock, WriteUnlock, ReadUnlock) {
+			unlocks = append(unlocks, fmt.Sprintf("(f.pc = %q => %s)", step.pc, step.guard))
 		}
 	}
-	access := "{}"
+
+	all := "{}"
 	if len(accesses) > 0 {
-		access = "CASE " + strings.Join(append(accesses, "OTHER -> "+access), "\n    [] ")
+		all = "CASE " + strings.Join(append(accesses, "OTHER -> {}"), "\n    [] ")
 	}
+
 	if len(unlocks) == 0 {
-		unlocks = []string{"TRUE"}
+		unlocks = []string{tlaTrue}
 	}
-	fmt.Fprintf(b, "%s ==\n  \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\notin {%s}\n\n",
-		NoPanic, strings.Join(crashes, ", "))
-	fmt.Fprintf(b, "%s ==\n  \\A g \\in Goroutines : Running(g) =>\n    LET f == Last(stacks[g]) IN\n    /\\ %s\n\n",
+
+	fmt.Fprintf(out, "%s ==\n  \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\notin {%s}\n\n",
+		NoPanic, strings.Join(m.crashes, ", "))
+	fmt.Fprintf(out, "%s ==\n  \\A g \\in Goroutines : Running(g) =>\n    LET f == Last(stacks[g]) IN\n    /\\ %s\n\n",
 		NoBadUnlock, strings.Join(unlocks, "\n    /\\ "))
-	fmt.Fprintf(b, `\* The first cell, the number of cells, whether it is a write and whether atomic.
+	fmt.Fprintf(out, `\* The first cell, the number of cells, whether it is a write and whether atomic.
 Accesses(g) ==
   LET f == Last(stacks[g]) IN
   %s
@@ -286,5 +394,35 @@ Accesses(g) ==
                     /\ a[1] < b[1] + b[2]
                     /\ b[1] < a[1] + a[2])
 
-`, access, NoDataRace)
+`, all, NoDataRace)
+}
+
+// attempt is the outcome of a translation.
+type attempt struct {
+	spec *Spec
+	more []string // the other packages that the model needs, if there is no spec
+	err  error
+}
+
+// compareGlobals orders variables as in the source, those of the package itself first.
+// It cannot compare their token.Pos, which depends on the file that was read first.
+func (p *Package) compareGlobals(left, right *ssa.Global) int {
+	if left.Pkg != right.Pkg {
+		if left.Pkg == p.ssa {
+			return -1
+		}
+
+		if right.Pkg == p.ssa {
+			return 1
+		}
+	}
+
+	from, other := p.fset.Position(left.Pos()), p.fset.Position(right.Pos())
+
+	return cmp.Or(
+		strings.Compare(left.Pkg.Pkg.Path(), right.Pkg.Pkg.Path()),
+		strings.Compare(from.Filename, other.Filename),
+		cmp.Compare(from.Offset, other.Offset),
+		strings.Compare(left.Name(), right.Name()),
+	)
 }

@@ -1,0 +1,92 @@
+The results do not depend on how long anything takes.
+Functions: moments zeroTimes clockValues sleeping timerValue ticks resetAfterFunc contextTimeout longTimer waitForDeadline
+-- programs --
+func moments() (n int) {
+	a := time.Now()
+	b := time.Now()
+	if !b.Before(a) && b.Sub(a) >= 0 && a.Sub(b) <= 0 && a.Compare(b) <= 0 { n = 1 }
+	c := a.Add(time.Hour)
+	if c.After(a) && a.Before(c) && !c.Equal(a) && c.Compare(a) == 1 && c.Sub(a) == time.Hour { n += 2 }
+	if c.Add(-time.Hour).Equal(a) && a.Compare(a) == 0 && a.Sub(c) == -time.Hour { n += 4 }
+	if time.Since(a) >= 0 && time.Until(a) <= 0 && time.Until(c) <= time.Hour && time.Since(c) >= -time.Hour { n += 8 }
+	if a.UTC().Equal(a) && a.Local().Equal(a) { n += 16 }
+	return n
+}
+type event struct { at time.Time; n int }
+func zeroTimes() (n int) {
+	var none time.Time
+	now := time.Now()
+	if none.IsZero() && !now.IsZero() && none.Before(now) && now.After(none) && none.Compare(now) == -1 { n = 1 }
+	if none.Equal(time.Time{}) && none.Sub(none) == 0 && !none.Add(1).IsZero() && none.Add(1).Before(now) { n += 2 }
+	if now.Sub(none) > 1000*time.Hour && none.Sub(now) < -1000*time.Hour && time.Since(none) > time.Hour && time.Until(none) < 0 { n += 4 }
+	e := event{n: 1}
+	if e.at.IsZero() { n += 8 }
+	e.at = now
+	es := append([]event{{}}, e)
+	if es[0].at.IsZero() && es[1].at.Equal(now) && len(es) == 2 { n += 16 }
+	m := map[int]time.Time{1: now}
+	if m[1].Equal(now) && m[2].IsZero() { n += 32 }
+	p := &e.at
+	if p.Equal(now) && !p.IsZero() { n += 64 }
+	return n
+}
+type stamped struct { time.Time }
+func clockValues() (n int) {
+	clock := time.Now
+	a := stamped{clock()}
+	if !a.IsZero() && !clock().Before(a.Time) { n = 1 }
+	later := a.Add
+	if later(time.Second).After(a.Time) { n += 2 }
+	return n
+}
+func sleeping() int {
+	start := time.Now()
+	time.Sleep(2 * time.Millisecond)
+	if time.Since(start) >= 2*time.Millisecond { return 1 }
+	return 0
+}
+func timerValue() int {
+	start := time.Now()
+	at := <-time.After(3 * time.Millisecond)
+	if !at.IsZero() && time.Since(start) >= 3*time.Millisecond && !time.Now().Before(at) { return 1 }
+	return 0
+}
+func ticks() (n int) {
+	start := time.Now()
+	t := time.NewTicker(time.Millisecond)
+	<-t.C; <-t.C
+	if time.Since(start) >= 2*time.Millisecond { n = 1 }
+	start = time.Now()
+	t.Reset(3 * time.Millisecond)
+	<-t.C
+	if time.Since(start) >= 3*time.Millisecond { n += 2 }
+	t.Stop()
+	return n
+}
+func resetAfterFunc() int {
+	done := make(chan bool, 2) // if the hour is over before Reset, f runs twice
+	start := time.Now()
+	f := time.AfterFunc(time.Hour, func() { done <- time.Since(start) >= time.Millisecond })
+	f.Reset(time.Millisecond)
+	if <-done { return 1 }
+	return 0
+}
+func contextTimeout() int {
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
+	defer cancel()
+	<-ctx.Done()
+	if time.Since(start) >= 2*time.Millisecond { return 1 }
+	return 0
+}
+func longTimer() int {
+	start := time.Now()
+	t := time.NewTimer(1<<63 - 1)
+	if t.Stop() && time.Since(start) >= 0 { return 1 }
+	return 0
+}
+func waitForDeadline() int {
+	deadline := time.Now().Add(time.Millisecond)
+	for time.Now().Before(deadline) { }
+	return 1
+}

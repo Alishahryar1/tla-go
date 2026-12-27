@@ -1,0 +1,51 @@
+Whether a second of Unix time passes depends on when the current one began.
+-- header --
+package p
+
+import "time"
+-- deadline can pass --
+//want panic: late
+//tla:model
+func model() { end := time.Now().Add(time.Second).UnixNano(); if time.Now().UnixNano() > end { panic("late") } }
+-- time can pass --
+//want panic: late
+//tla:model
+func model() { start := time.Now().UnixNano(); if time.Now().UnixNano()-start > int64(time.Minute) { panic("late") } }
+-- never goes back --
+//want ok
+//tla:model
+func model() { start := time.Now().UnixNano(); if time.Now().UnixNano() < start { panic("back") } }
+-- after sleeping --
+//want ok
+//tla:model
+func model() { start := time.Now().UnixNano(); time.Sleep(time.Second); if time.Now().UnixNano()-start < 1e9 { panic("early") } }
+-- until a moment --
+//want panic: just then
+//tla:model
+func model() { end := time.Unix(0, time.Now().UnixNano()+int64(time.Second)); if time.Now().Equal(end) { panic("just then") } }
+-- until a moment worked out --
+//want panic: just then
+var n int64 = 3
+//tla:model
+func model() { end := time.Unix(0, time.Now().UnixNano()+n*1e6); if time.Now().Equal(end) { panic("just then") } }
+-- part of a duration --
+//want panic: between
+var parts = 2
+//tla:model
+func model() { d := time.Second / time.Duration(parts); start := time.Now(); if e := time.Since(start); e > d && e < time.Second { panic("between") } }
+-- unix seconds begin --
+//want invariant
+var x int
+
+//tla:model
+func model() {
+	c := make(chan bool); close(c)
+	select { case <-c: time.Sleep(600*time.Millisecond); case <-c: time.Sleep(50*time.Millisecond) }
+	<-c
+	at := time.Now().Unix()
+	time.Sleep(900*time.Millisecond)
+	if time.Now().Unix() == at { x = 1 }
+}
+
+//tla:invariant
+func zero() bool { return x == 0 }

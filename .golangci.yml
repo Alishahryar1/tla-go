@@ -1,11 +1,22 @@
-# The default linters, among them govet, which is go vet.
 version: "2"
 
 linters:
-  exclusions:
-    presets:
-      - std-error-handling # failing to print, close or clean up may go unnoticed
+  default: all # also those that a new version adds
+  disable: # deprecated, and replaced by
+    - exhaustruct # exhaustruct_v5
+    - gomodguard # gomodguard_v2
+    - wsl # wsl_v5
+  settings:
+    depguard: # has no list of its own
+      rules:
+        main:
+          list-mode: strict
+          allow:
+            - $gostd
+            - github.com/Alishahryar1/tla-go
+            - golang.org/x/tools
 
 issues: # report all there are
   max-issues-per-linter: 0
   max-same-issues: 0
+  uniq-by-line: false

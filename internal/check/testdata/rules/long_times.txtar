@@ -1,0 +1,189 @@
+After any number of seconds, a program can tell how many there were in more ways than
+by comparing with the durations in it. Then states that differ in it must not count as
+one, even if it is long.
+-- header --
+package p
+
+import "time"
+
+var x int
+-- as an integer --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	if int64(time.Since(at)) == 6e9 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- in milliseconds --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	if time.Since(at).Milliseconds() == 6000 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- divided --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	if time.Since(at)/time.Second == 6 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- kept --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	d := time.Since(at); b := time.Now(); for range 6 { time.Sleep(time.Second) }; if d == time.Since(b) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- returned --
+//want invariant
+func age(t time.Time) time.Duration { return time.Since(t) }
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	d := time.Duration(0); for range 6 { d += time.Second }; if age(at) == d { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- counted by adding --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	now := time.Now(); n := 0; for at.Before(now) { at = at.Add(time.Second); n++ }; if n == 6 { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- against a sum --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	d := time.Duration(0); for range 6 { d += time.Second }; if time.Since(at) == d { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- against a product --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	n := 0; for range 6 { n++ }; if time.Since(at) == time.Duration(n)*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time that grows --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now().Unix()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	for range 6 { at++ }; if at == time.Now().Unix() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix times against a count --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now().Unix()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	n := 0; for range 6 { n++ }; if time.Now().Unix()-at == int64(n) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time plus a count --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now().Unix()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	n := 0; for range 6 { n++ }; if at+int64(n) == time.Now().Unix() { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- Unix time minus a count --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	at := time.Now().Unix()
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	n := 0; for range 6 { n++ }; if at == time.Now().Unix()-int64(n) { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- by a ticker that is late, 1 --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	t := time.NewTicker(4*time.Second)
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	for range 30 { time.Sleep(time.Second) }; <-ready; b := time.Now(); <-t.C; <-t.C; if at := <-t.C; at.Sub(b) == time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- by a ticker that is late, 2 --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	t := time.NewTicker(4*time.Second)
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	for range 30 { time.Sleep(time.Second) }; <-ready; b := time.Now(); <-t.C; <-t.C; if at := <-t.C; at.Sub(b) == 2*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }
+-- by a ticker that is late, 3 --
+//want invariant
+
+//tla:model
+func model() {
+	ready := make(chan bool); close(ready)
+	t := time.NewTicker(4*time.Second)
+	for more := true; more; { select { case <-ready: time.Sleep(time.Second); case <-ready: more = false } }
+	for range 30 { time.Sleep(time.Second) }; <-ready; b := time.Now(); <-t.C; <-t.C; if at := <-t.C; at.Sub(b) == 3*time.Second { x = 1 }
+}
+//tla:invariant
+func zero() bool { return x == 0 }

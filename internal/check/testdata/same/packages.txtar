@@ -1,0 +1,112 @@
+Functions: methods interfaces variables errorTypes names generics nested values inGoroutine lists zeroList rings sliceFuncs mapFuncs endOfFile
+-- programs --
+type count int
+func (c count) scale() int { return 100 } // not the method of shape.Shape
+func (c count) Area() int { return int(c) }
+
+func methods() int { s := shape.Square{Side: 2}; s.Grow(1); return s.Area()*10 + shape.Grown() }
+func interfaces() int {
+	var s shape.Shape = shape.Scaled(3, 1)
+	var v any = count(1)
+	_, ok := v.(shape.Shape)
+	if ok { return -1 }
+	a := v.(interface{ Area() int })
+	return s.Area()*100 + shape.Scale(s)*10 + a.Area()
+}
+func variables() int { shape.Limit++; return shape.Limit*100 + outer.Total }
+func errorTypes() int {
+	err := shape.Check(50)
+	var big *shape.TooBig
+	if !errors.As(err, &big) || shape.Check(1) != nil { return 0 }
+	if err.Error() != "check: 50 is too big" { return 1 }
+	return big.Size
+}
+func names() int { if fmt.Sprintf("%v", shape.Name("a")) == "<a>" { return 1 }; return 0 }
+func generics() int {
+	pushed := 0
+	s := stack.New(func(n int) { pushed += n })
+	s.Push(3); s.Push(4)
+	v, _ := s.Pop()
+	names := stack.Map([]int{1, 2}, func(n int) string { return "a" })
+	t := stack.New[string](nil); t.Push("b")
+	w, ok := t.Pop()
+	if !ok || w != "b" { return 0 }
+	return pushed*100 + v*10 + len(names)
+}
+func nested() int { p := &outer.Pair{Name: "a"}; n := outer.Bump(p); return n*100 + p.Add(0)*10 + outer.Sum() }
+func values() int { f := shape.Count; g := (*outer.Pair).Add; p := new(outer.Pair); defer shape.Count(); return f()*10 + g(p, 2) }
+func inGoroutine() int { c := make(chan int); go func() { c <- shape.Count() }(); return <-c }
+
+func lists() int {
+	l := list.New()
+	b := l.PushBack(2); l.PushFront(1); l.PushBack(3); l.MoveToFront(b)
+	n := 0
+	for e := l.Front(); e != nil; e = e.Next() { n = n*10 + e.Value.(int) }
+	return n*10 + l.Remove(b).(int) + l.Len()
+}
+func zeroList() int { var l list.List; l.PushBack("a"); return l.Len() }
+func rings() int { r := ring.New(3); for i := range 3 { r.Value = i; r = r.Next() }; n := 0; r.Do(func(v any) { n = n*10 + v.(int) }); return n + 1 }
+func sliceFuncs() int {
+	s := []int{1, 2, 3}
+	slices.Reverse(s)
+	if !slices.Contains(s, 2) || slices.Equal(s, []int{1}) { return 0 }
+	return s[0]*100 + slices.Index(s, 1)*10 + slices.IndexFunc(s, func(n int) bool { return n < 3 })
+}
+func mapFuncs() int { m := map[string]int{"a": 1}; maps.Copy(m, map[string]int{"b": 2}); maps.DeleteFunc(m, func(k string, v int) bool { return v == 1 }); return m["b"]*10 + len(m) }
+func endOfFile() int { err := fmt.Errorf("read: %w", io.EOF); if errors.Is(err, io.EOF) && err.Error() == "read: EOF" { return 1 }; return 0 }
+-- deep/inner/inner.go --
+package inner
+
+type Counter struct { n int }
+func (c *Counter) Add(n int) int { c.n += n; return c.n }
+var next = 1
+func Next() int { next++; return next }
+func Each(f func(int)) { for i := range 4 { f(i) } }
+-- deep/outer/outer.go --
+package outer
+
+import "p/deep/inner"
+
+type Pair struct { inner.Counter; Name string }
+var Total = inner.Next() * 10
+func Bump(p *Pair) int { defer p.Add(1); go func() {}(); return p.Add(5) }
+func Sum() int { n := 0; inner.Each(func(i int) { n += i }); return n }
+-- shape/shape.go --
+package shape
+
+import "fmt"
+
+type Shape interface { Area() int; scale() int }
+type Square struct { Side int; factor int }
+func (s Square) Area() int { return s.Side * s.Side * s.scale() }
+func (s Square) scale() int { return s.factor + 1 }
+func (s *Square) Grow(n int) { s.Side += n; grown++ }
+func Scaled(side, factor int) Shape { return Square{side, factor} }
+func Scale(s Shape) int { return s.scale() }
+
+var count, grown = start(), 0
+var Limit = count * 2
+func start() int { return 3 }
+func Count() int { return count }
+func Grown() int { return grown }
+
+type TooBig struct{ Size int }
+func (e *TooBig) Error() string { return fmt.Sprintf("%d is too big", e.Size) }
+func Check(n int) error { if n > Limit { return fmt.Errorf("check: %w", &TooBig{n}) }; return nil }
+
+type Name string
+func (n Name) String() string { return "<" + string(n) + ">" }
+-- stack/stack.go --
+package stack
+
+type Stack[T any] struct { items []T; onPush func(T) }
+func New[T any](onPush func(T)) *Stack[T] { return &Stack[T]{onPush: onPush} }
+func (s *Stack[T]) Push(v T) { s.items = append(s.items, v); if s.onPush != nil { s.onPush(v) } }
+func (s *Stack[T]) Pop() (T, bool) {
+	var zero T
+	if len(s.items) == 0 { return zero, false }
+	v := s.items[len(s.items)-1]
+	s.items = s.items[:len(s.items)-1]
+	return v, true
+}
+func Map[A, B any](in []A, f func(A) B) []B { var out []B; for _, v := range in { out = append(out, f(v)) }; return out }

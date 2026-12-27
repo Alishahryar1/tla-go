@@ -14,50 +14,61 @@ type valueSet map[ssa.Value]bool
 type liveness map[*ssa.BasicBlock]valueSet // live at the end of each block
 
 // newLiveness finds them for fn. The values in always are needed everywhere.
-func newLiveness(fn *ssa.Function, always valueSet) liveness {
-	l := liveness{}
-	for _, b := range fn.Blocks {
-		l[b] = valueSet{}
-		maps.Copy(l[b], always)
+func newLiveness(function *ssa.Function, always valueSet) liveness {
+	live := liveness{}
+	for _, block := range function.Blocks {
+		live[block] = valueSet{}
+		maps.Copy(live[block], always)
 	}
+
 	for changed := true; changed; {
 		changed = false
-		for _, b := range fn.Blocks {
-			out := l[b]
+
+		for _, block := range function.Blocks {
+			out := live[block]
 			before := len(out)
-			for i, succ := range b.Succs {
+
+			for index, succ := range block.Succs {
 				phis := firstNonPhi(succ)
-				in := l.at(succ, phis)
+
+				in := live.at(succ, phis)
 				for _, instr := range succ.Instrs[:phis] {
-					delete(in, instr.(*ssa.Phi))
+					delete(in, as[ssa.Phi](instr))
 				}
+
 				maps.Copy(out, in)
+
 				for _, instr := range succ.Instrs[:phis] {
-					addLocal(out, instr.(*ssa.Phi).Edges[predIndex(b, i)])
+					addLocal(out, as[ssa.Phi](instr).Edges[predIndex(block, index)])
 				}
 			}
+
 			changed = changed || len(out) != before
 		}
 	}
-	return l
+
+	return live
 }
 
 // at returns the values live just before instruction i of b, which must not be
 // a phi.
-func (l liveness) at(b *ssa.BasicBlock, i int) valueSet {
-	live := maps.Clone(l[b])
-	for k := len(b.Instrs) - 1; k >= i; k-- {
-		instr := b.Instrs[k]
+func (l liveness) at(block *ssa.BasicBlock, i int) valueSet {
+	live := maps.Clone(l[block])
+	for k := len(block.Instrs) - 1; k >= i; k-- {
+		instr := block.Instrs[k]
 		if _, ok := instr.(*ssa.DebugRef); ok {
 			continue
 		}
+
 		if v, ok := instr.(ssa.Value); ok {
 			delete(live, v)
 		}
+
 		for _, v := range operands(instr) {
 			addLocal(live, v)
 		}
 	}
+
 	return live
 }
 
@@ -70,32 +81,37 @@ func addLocal(set valueSet, v ssa.Value) {
 }
 
 // firstNonPhi returns the index of the first instruction of b after its phis.
-func firstNonPhi(b *ssa.BasicBlock) int {
-	for i, instr := range b.Instrs {
+func firstNonPhi(block *ssa.BasicBlock) int {
+	for i, instr := range block.Instrs {
 		if _, ok := instr.(*ssa.Phi); !ok {
 			return i
 		}
 	}
-	return len(b.Instrs)
+
+	return len(block.Instrs)
 }
 
 // predIndex returns which predecessor of b.Succs[i] the i'th edge out of b is.
 // Both edges of an if can lead to the same block.
-func predIndex(b *ssa.BasicBlock, i int) int {
-	succ := b.Succs[i]
+func predIndex(block *ssa.BasicBlock, i int) int {
+	succ := block.Succs[i]
 	skip := 0
-	for _, s := range b.Succs[:i] {
+
+	for _, s := range block.Succs[:i] {
 		if s == succ {
 			skip++
 		}
 	}
+
 	for j, pred := range succ.Preds {
-		if pred == b {
+		if pred == block {
 			if skip == 0 {
 				return j
 			}
+
 			skip--
 		}
 	}
+
 	panic("translate: inconsistent control-flow graph")
 }

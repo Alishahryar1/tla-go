@@ -17,14 +17,15 @@ import (
 // Outcome is what TLC found.
 type Outcome int
 
+// What TLC can find.
 const (
-	OK        Outcome = iota // every state was explored and no rule was broken
+	Passed    Outcome = iota // every state was explored and no rule was broken
 	Invariant                // an invariant was broken
 	Deadlock                 // a state has no next state
 )
 
-// State is a state of the model: its variables, decoded from JSON.
-type State map[string]any
+// State is a state of the model: the values of its variables by their names.
+type State map[string]Value
 
 // Result is the result of a run that finished.
 type Result struct {
@@ -54,87 +55,153 @@ const (
 var (
 	brokenInvariant = regexp.MustCompile(`Invariant (\S+) is violated`)
 	distinctStates  = regexp.MustCompile(`([0-9,]+) distinct states found`)
+	errNoStates     = errors.New("it has no states")
 )
+
+// traceFile is where TLC writes the trace, in its directory for states.
+const traceFile = "trace.json"
 
 // Run checks module.tla with module.cfg in dir.
 func Run(ctx context.Context, jar, dir, module string, workers int) (*Result, error) {
-	if workers < 1 {
-		workers = 1
-	}
 	jar, err := filepath.Abs(jar)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("finding TLC: %w", err)
 	}
+
 	meta, err := os.MkdirTemp("", "tla-go-states-")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("making a directory for TLC: %w", err)
 	}
-	defer os.RemoveAll(meta)
-	trace := filepath.Join(meta, "trace.json")
 
-	// Loops in invariants are recursive. This stack is enough for about 1000
-	// iterations, and an endless loop still fails within seconds.
-	cmd := exec.CommandContext(ctx, "java", "-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir="+meta, "-cp", jar, "tlc2.TLC",
-		"-workers", strconv.Itoa(workers), "-metadir", meta, "-noGenerateSpecTE",
-		"-dumpTrace", "json", trace, "-config", module+".cfg", module+".tla")
-	cmd.Dir = dir
-	out, err := cmd.CombinedOutput()
+	result, err := runIn(ctx, meta, dir, command{jar: jar, module: module, workers: max(workers, 1)})
+
+	return result, errors.Join(err, os.RemoveAll(meta))
+}
+
+// command is a call of TLC.
+type command struct {
+	jar, module string
+	workers     int
+}
+
+// arguments returns the arguments for java. TLC keeps its own files in meta.
+func (c command) arguments(meta string) []string {
+	return []string{
+		// Loops in invariants are recursive. This stack is enough for about 1000
+		// iterations, and an endless loop still fails within seconds.
+		"-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir=" + meta,
+		"-cp", c.jar, "tlc2.TLC",
+		"-workers", strconv.Itoa(c.workers), "-metadir", meta, "-noGenerateSpecTE",
+		"-dumpTrace", "json", filepath.Join(meta, traceFile),
+		"-config", c.module + ".cfg", c.module + ".tla",
+	}
+}
+
+func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) {
+	java := exec.CommandContext(ctx, "java")
+	java.Args = append(java.Args, cmd.arguments(meta)...)
+	java.Dir = dir
+	out, err := java.CombinedOutput()
+
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("TLC did not finish: %w", ctx.Err())
 	}
-	var exit *exec.ExitError
-	if err != nil && !errors.As(err, &exit) {
+
+	if _, failed := errors.AsType[*exec.ExitError](err); err != nil && !failed {
 		return nil, fmt.Errorf("running TLC: %w", err)
 	}
 
-	output, code := string(out), cmd.ProcessState.ExitCode()
-	r := &Result{}
-	if all := distinctStates.FindAllStringSubmatch(output, -1); all != nil {
-		r.States, _ = strconv.Atoi(strings.ReplaceAll(all[len(all)-1][1], ",", ""))
-	}
-	switch code {
-	case exitOK:
-		return r, nil
-	case exitDeadlock:
-		r.Outcome = Deadlock
-	case exitSafety:
-		m := brokenInvariant.FindStringSubmatch(output)
-		if m == nil {
-			return nil, &Error{code, output}
-		}
-		r.Outcome, r.Invariant = Invariant, m[1]
-	default:
+	output, code := string(out), java.ProcessState.ExitCode()
+
+	result, ok := parse(output, code)
+	if !ok {
 		return nil, &Error{code, output}
 	}
-	if r.Trace, err = readTrace(trace); err != nil {
+
+	if result.Outcome == Passed {
+		return result, nil
+	}
+
+	result.Trace, err = readTrace(meta)
+	if err != nil {
 		return nil, fmt.Errorf("reading TLC's trace: %w", err)
 	}
-	return r, nil
+
+	return result, nil
 }
 
-func readTrace(file string) ([]State, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, err
+// parse returns what TLC found, or false if it failed.
+func parse(output string, code int) (*Result, bool) {
+	result := new(Result)
+
+	if all := distinctStates.FindAllStringSubmatch(output, -1); all != nil {
+		states, err := strconv.Atoi(strings.ReplaceAll(all[len(all)-1][1], ",", ""))
+		if err != nil {
+			return nil, false
+		}
+
+		result.States = states
 	}
+
+	switch code {
+	case exitOK:
+		return result, true
+	case exitDeadlock:
+		result.Outcome = Deadlock
+
+		return result, true
+	case exitSafety:
+		match := brokenInvariant.FindStringSubmatch(output)
+		if match == nil {
+			return nil, false
+		}
+
+		result.Outcome, result.Invariant = Invariant, match[1]
+
+		return result, true
+	default:
+		return nil, false
+	}
+}
+
+// readTrace reads the trace that TLC wrote in the directory meta.
+func readTrace(meta string) ([]State, error) {
+	data, err := os.ReadFile(filepath.Join(filepath.Clean(meta), traceFile))
+	if err != nil {
+		return nil, fmt.Errorf("TLC wrote none: %w", err)
+	}
+
 	var doc struct {
 		Counterexample struct {
-			State [][2]json.RawMessage // number and variables
+			State [][2]json.RawMessage `json:"state"` // number and variables
+		} `json:"counterexample"`
+	}
+
+	err = json.Unmarshal(data, &doc)
+	if err != nil {
+		return nil, fmt.Errorf("parsing it: %w", err)
+	}
+
+	pairs := doc.Counterexample.State
+	if len(pairs) == 0 {
+		return nil, errNoStates
+	}
+
+	states := make([]State, len(pairs))
+
+	for index, pair := range pairs {
+		var decoded map[string]any
+
+		err := json.Unmarshal(pair[1], &decoded)
+		if err != nil {
+			return nil, fmt.Errorf("parsing state %d: %w", index+1, err)
+		}
+
+		states[index] = make(State, len(decoded))
+		for name, value := range decoded {
+			states[index][name] = NewValue(value)
 		}
 	}
-	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, err
-	}
-	var states []State
-	for _, pair := range doc.Counterexample.State {
-		var s State
-		if err := json.Unmarshal(pair[1], &s); err != nil {
-			return nil, err
-		}
-		states = append(states, s)
-	}
-	if len(states) == 0 {
-		return nil, errors.New("it has no states")
-	}
+
 	return states, nil
 }

@@ -1,0 +1,40 @@
+A panic that nothing can recover is reported where it happens, before the deferred
+calls run. Variables that never change are constants to the translator, but the Go
+compiler does not check them.
+-- header --
+package p
+
+import "time"
+
+var _ time.Duration
+var x int
+
+func three() [3]int { return [3]int{} }
+-- channel size --
+//want panic: makechan: size out of range
+//tla:model
+func model() { n := -1; c := make(chan int, n); close(c) }
+-- division --
+//want panic: integer divide by zero
+//tla:model
+func model() { z := 0; x = 7 / z }
+-- duration --
+//want panic: integer divide by zero
+//tla:model
+func model() { var d time.Duration; x = int(time.Second / d) }
+-- index --
+//want panic: index out of range
+//tla:model
+func model() { i := 3; var a [3]int; a[i] = 1; x = a[0] }
+-- index of value --
+//want panic: index out of range
+//tla:model
+func model() { i := 3; x = three()[i] }
+-- negative index --
+//want panic: index out of range
+//tla:model
+func model() { i := -1; var a [3]int; x = a[i] }
+-- remainder --
+//want panic: integer divide by zero
+//tla:model
+func model() { var z int; x = x % z }

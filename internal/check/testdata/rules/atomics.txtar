@@ -1,0 +1,113 @@
+-- header --
+package p
+
+import ("sync"; "sync/atomic")
+
+type config struct { a, b int }
+var n atomic.Int32
+var ready atomic.Bool
+var current atomic.Pointer[config]
+var value atomic.Value
+var once sync.Once
+var wg sync.WaitGroup
+var x int
+var raw int32
+-- counter --
+//want ok
+//tla:model
+func model() { for range 2 { wg.Go(func() { n.Add(1) }) }; wg.Wait(); if n.Load() != 2 { panic("lost") } }
+-- load and then store --
+//want panic: store to n
+//tla:model
+func model() { for range 2 { wg.Go(func() { n.Store(n.Load() + 1) }) }; wg.Wait(); if n.Load() != 2 { panic("lost") } }
+-- load in an invariant --
+//want invariant: add to n
+//tla:model
+func model() { for range 2 { go func() { n.Add(1); defer n.Add(-1); x := 1; _ = x }() } }
+//tla:invariant
+func alone() bool { return n.Load() <= 1 }
+-- functions --
+//want ok
+//tla:model
+func model() { go atomicAdd(); atomicAdd(); if atomic.LoadInt32(&raw) == 0 { panic("lost") } }
+func atomicAdd() { atomic.AddInt32(&raw, 1) }
+-- plain read --
+//want data race: add to raw
+//tla:model
+func model() { go func() { atomic.AddInt32(&raw, 1) }(); if raw > 0 { x = 1 } }
+-- plain write --
+//want data race: load raw
+//tla:model
+func model() { go func() { x = int(atomic.LoadInt32(&raw)) }(); raw = 1 }
+-- plain read of an atomic read --
+//want ok
+//tla:model
+func model() { go func() { n.Store(atomic.LoadInt32(&raw)) }(); if raw > 0 { x = 1 } }
+-- publish --
+//want ok
+//tla:model
+func model() { go func() { x = 5; ready.Store(true) }(); if ready.Load() && x != 5 { panic("early") } }
+-- publish too early --
+//want data race: write x
+//tla:model
+func model() { go func() { ready.Store(true); x = 5 }(); if ready.Load() && x != 5 { panic("early") } }
+-- spin lock --
+//want ok
+func inc() { for !ready.CompareAndSwap(false, true) {}; x++; ready.Store(false) }
+//tla:model
+func model() { wg.Go(inc); wg.Go(inc); wg.Wait(); if x != 2 { panic("lost") } }
+-- spin lock without the swap --
+//want data race: x
+func inc() { for ready.Load() {}; ready.Store(true); x++; ready.Store(false) }
+//tla:model
+func model() { go inc(); go inc() }
+-- whole config --
+//want ok
+//tla:model
+func model() { current.Store(&config{1, 1}); go func() { current.Store(&config{2, 2}) }(); if c := current.Load(); c.a != c.b { panic("mixed") } }
+-- config changed in place --
+//want data race: write a config.a
+//tla:model
+func model() { current.Store(&config{1, 1}); go func() { current.Load().a = 2 }(); if c := current.Load(); c.a != c.b { panic("mixed") } }
+-- nil in a Value --
+//want panic: store of nil value into Value
+//tla:model
+func model() { value.Store(nil) }
+-- two types in a Value --
+//want panic: store of inconsistently typed value into Value
+//tla:model
+func model() { value.Store(1); value.Store("a") }
+-- nil counter --
+//want panic: nil pointer
+//tla:model
+func model() { var c *atomic.Int32; c.Add(1) }
+-- once --
+//want ok
+func setup() { once.Do(func() { x++ }); if x != 1 { panic("not ready") } }
+//tla:model
+func model() { go setup(); go setup(); setup() }
+-- read without the once --
+//want data race: write x
+//tla:model
+func model() { go once.Do(func() { x++ }); if x > 0 { x = 2 } }
+-- two onces --
+//want data race: write x
+//tla:model
+func model() { var a, b sync.Once; go func() { a.Do(func() { x++ }) }(); b.Do(func() { x++ }) }
+-- once in itself --
+//want deadlock: call a sync.Once
+//tla:model
+func model() { once.Do(func() { once.Do(func() {}) }) }
+-- once waits for its caller --
+//want deadlock: receive from c
+//tla:model
+func model() { c := make(chan int); go func() { once.Do(func() { <-c }); c <- 1 }(); once.Do(func() { <-c }) }
+-- once func --
+//want ok
+//tla:model
+func model() { f := sync.OnceFunc(func() { x++ }); go f(); f(); if x != 1 { panic("not ready") } }
+-- once in init --
+//want ok
+func init() { once.Do(func() { x = 1 }); n.Store(3) }
+//tla:model
+func model() { once.Do(func() { x = 2 }); if x != 1 || n.Load() != 3 { panic("not initialized") } }

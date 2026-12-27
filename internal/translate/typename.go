@@ -7,178 +7,201 @@ import (
 	"strings"
 )
 
-// typeName returns the name that %T shows for t, which is that of package
+// typeName returns the name that %T shows for typ, which is that of package
 // reflect, or "" if it is not known.
-func typeName(t types.Type) string {
-	var w typeNamer
-	w.write(t)
-	if w.unknown {
+func typeName(typ types.Type) string {
+	namer := new(typeNamer)
+
+	name := namer.name(typ)
+	if namer.unknown {
 		return ""
 	}
-	return w.String()
+
+	return name
 }
 
-// realNames has the names of the types of replaced packages that programs can
-// tell apart in Go. The rest differ from the original ones.
-var realNames = map[string]string{
-	"errors.errorString":            "errors.errorString",
-	"errors.wrapError":              "fmt.wrapError",
-	"errors.wrapErrors":             "fmt.wrapErrors",
-	"errors.joinError":              "errors.joinError",
-	"context.canceledError":         "errors.errorString",
-	"context.deadlineExceededError": "context.deadlineExceededError",
+// realName returns the name of a type of a replaced package that programs can
+// tell apart in Go, or "" for the others, which differ from the original ones.
+func realName(name string) string {
+	switch name {
+	case "errors.errorString", "context.canceledError":
+		return "errors.errorString"
+	case "errors.wrapError":
+		return "fmt.wrapError"
+	case "errors.wrapErrors":
+		return "fmt.wrapErrors"
+	case "errors.joinError", "context.deadlineExceededError":
+		return name
+	default:
+		return ""
+	}
 }
 
 type typeNamer struct {
-	strings.Builder
 	full    bool // whether packages have their path, as in type arguments
 	unknown bool
 }
 
-func (w *typeNamer) write(t types.Type) {
-	switch t := types.Unalias(t).(type) {
+func (n *typeNamer) name(typ types.Type) string {
+	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic: // not byte or rune
-		w.WriteString(types.Typ[t.Kind()].Name())
+		return types.Typ[typ.Kind()].Name()
 	case *types.Named:
-		w.named(t)
+		return n.named(typ)
 	case *types.Pointer:
-		w.WriteString("*")
-		w.write(t.Elem())
+		return "*" + n.name(typ.Elem())
 	case *types.Slice:
-		w.WriteString("[]")
-		w.write(t.Elem())
+		return "[]" + n.name(typ.Elem())
 	case *types.Array:
-		fmt.Fprintf(w, "[%d]", t.Len())
-		w.write(t.Elem())
+		return fmt.Sprintf("[%d]%s", typ.Len(), n.name(typ.Elem()))
 	case *types.Map:
-		w.WriteString("map[")
-		w.write(t.Key())
-		w.WriteString("]")
-		w.write(t.Elem())
+		return "map[" + n.name(typ.Key()) + "]" + n.name(typ.Elem())
 	case *types.Chan:
-		w.channel(t)
+		return n.channel(typ)
 	case *types.Signature:
-		w.WriteString("func")
-		w.signature(t)
-	case *types.Struct:
-		w.WriteString("struct {")
-		for i := range t.NumFields() {
-			w.separate(i)
-			if f := t.Field(i); !f.Embedded() {
-				if w.full && !f.Exported() {
-					w.WriteString(f.Pkg().Path() + ".")
-				}
-				w.WriteString(f.Name() + " ")
-			}
-			w.write(t.Field(i).Type())
-			if tag := t.Tag(i); tag != "" {
-				w.WriteString(" " + strconv.Quote(tag))
-			}
-		}
-		w.end(t.NumFields())
-	case *types.Interface:
-		w.WriteString("interface {")
-		for i := range t.NumMethods() {
-			w.separate(i)
-			m := t.Method(i)
-			if !m.Exported() {
-				w.pkg(m.Pkg())
-			}
-			w.WriteString(m.Name())
-			w.signature(m.Signature())
-		}
-		w.end(t.NumMethods())
+		return "func" + n.signature(typ)
 	default:
-		w.unknown = true
+		return n.members(typ)
 	}
 }
 
-// separate comes before field or method i, and end after all n of them.
-func (w *typeNamer) separate(i int) {
-	if i > 0 {
-		w.WriteString(";")
+// members returns the name of a struct or interface without a name of its own.
+func (n *typeNamer) members(typ types.Type) string {
+	var (
+		kind string
+		list []string
+	)
+
+	switch typ := typ.(type) {
+	case *types.Struct:
+		kind = "struct"
+
+		for i := range typ.NumFields() {
+			list = append(list, n.field(typ.Field(i), typ.Tag(i)))
+		}
+	case *types.Interface:
+		kind = "interface"
+
+		for method := range typ.Methods() {
+			name := method.Name() + n.signature(method.Signature())
+			if !method.Exported() {
+				name = n.pkg(method.Pkg()) + name
+			}
+
+			list = append(list, name)
+		}
+	default:
+		n.unknown = true
 	}
-	w.WriteString(" ")
+
+	if len(list) == 0 {
+		return kind + " {}"
+	}
+
+	return kind + " { " + strings.Join(list, "; ") + " }"
 }
 
-func (w *typeNamer) end(n int) {
-	if n > 0 {
-		w.WriteString(" ")
+func (n *typeNamer) field(field *types.Var, tag string) string {
+	text := n.name(field.Type())
+
+	if !field.Embedded() {
+		text = field.Name() + " " + text
+		if n.full && !field.Exported() {
+			text = field.Pkg().Path() + "." + text
+		}
 	}
-	w.WriteString("}")
+
+	if tag != "" {
+		text += " " + strconv.Quote(tag)
+	}
+
+	return text
 }
 
-func (w *typeNamer) named(t *types.Named) {
-	obj := t.Obj()
+func (n *typeNamer) named(typ *types.Named) string {
+	obj := typ.Obj()
+
 	pkg := obj.Pkg()
 	if pkg == nil { // error
-		w.WriteString(obj.Name())
-		return
+		return obj.Name()
 	}
+
 	if path, ok := strings.CutPrefix(pkg.Path(), shimPath); ok {
-		name := realNames[path+"."+obj.Name()]
-		w.unknown = w.unknown || name == ""
-		w.WriteString(name)
-		return
+		name := realName(path + "." + obj.Name())
+		n.unknown = n.unknown || name == ""
+
+		return name
 	}
-	w.unknown = w.unknown || w.full && obj.Parent() != pkg.Scope() // Go numbers local types
-	w.pkg(pkg)
-	w.WriteString(obj.Name())
-	if t.TypeArgs().Len() == 0 {
-		return
+
+	n.unknown = n.unknown || n.full && obj.Parent() != pkg.Scope() // Go numbers local types
+	name := n.pkg(pkg) + obj.Name()
+
+	if typ.TypeArgs().Len() == 0 {
+		return name
 	}
-	full := w.full
-	w.full = true
-	for i := range t.TypeArgs().Len() {
-		w.WriteString([]string{"[", ","}[min(i, 1)])
-		w.write(t.TypeArgs().At(i))
+
+	inner := typeNamer{full: true, unknown: n.unknown}
+
+	args := make([]string, typ.TypeArgs().Len())
+	for i := range args {
+		args[i] = inner.name(typ.TypeArgs().At(i))
 	}
-	w.WriteString("]")
-	w.full = full
+
+	n.unknown = inner.unknown
+
+	return name + "[" + strings.Join(args, ",") + "]"
 }
 
-func (w *typeNamer) pkg(p *types.Package) {
-	name := p.Name()
-	if w.full {
-		name = p.Path()
+func (n *typeNamer) pkg(pkg *types.Package) string {
+	if n.full {
+		return pkg.Path() + "."
 	}
-	w.WriteString(name + ".")
+
+	return pkg.Name() + "."
 }
 
-func (w *typeNamer) channel(t *types.Chan) {
-	w.WriteString(map[types.ChanDir]string{types.SendRecv: "chan ", types.SendOnly: "chan<- ", types.RecvOnly: "<-chan "}[t.Dir()])
-	if elem, ok := types.Unalias(t.Elem()).(*types.Chan); ok && t.Dir() == types.SendRecv && elem.Dir() == types.RecvOnly {
-		w.WriteString("(")
-		defer w.WriteString(")")
+func (n *typeNamer) channel(typ *types.Chan) string {
+	name := n.name(typ.Elem())
+
+	if typ.Dir() == types.SendOnly {
+		return "chan<- " + name
 	}
-	w.write(t.Elem())
+
+	if typ.Dir() == types.RecvOnly {
+		return "<-chan " + name
+	}
+
+	if inner, ok := types.Unalias(typ.Elem()).(*types.Chan); ok && inner.Dir() == types.RecvOnly {
+		name = "(" + name + ")"
+	}
+
+	return "chan " + name
 }
 
-func (w *typeNamer) signature(t *types.Signature) {
-	w.tuple(t.Params(), t.Variadic())
-	switch t.Results().Len() {
+func (n *typeNamer) signature(typ *types.Signature) string {
+	text := n.tuple(typ.Params(), typ.Variadic())
+
+	switch results := typ.Results(); results.Len() {
 	case 0:
+		return text
 	case 1:
-		w.WriteString(" ")
-		w.write(t.Results().At(0).Type())
+		return text + " " + n.name(results.At(0).Type())
 	default:
-		w.WriteString(" ")
-		w.tuple(t.Results(), false)
+		return text + " " + n.tuple(results, false)
 	}
 }
 
-func (w *typeNamer) tuple(t *types.Tuple, variadic bool) {
-	w.WriteString("(")
-	for i := range t.Len() {
-		if i > 0 {
-			w.WriteString(", ")
+func (n *typeNamer) tuple(tuple *types.Tuple, variadic bool) string {
+	names := make([]string, tuple.Len())
+
+	for i := range names {
+		typ := tuple.At(i).Type()
+		if list, ok := typ.(*types.Slice); ok && variadic && i == len(names)-1 {
+			names[i] = "..." + n.name(list.Elem())
+		} else {
+			names[i] = n.name(typ)
 		}
-		typ := t.At(i).Type()
-		if s, ok := typ.(*types.Slice); ok && variadic && i == t.Len()-1 {
-			w.WriteString("...")
-			typ = s.Elem()
-		}
-		w.write(typ)
 	}
-	w.WriteString(")")
+
+	return "(" + strings.Join(names, ", ") + ")"
 }

@@ -1,0 +1,257 @@
+What a loop over a map can give, according to the Go specification.
+-- header --
+package p
+
+var got = -1
+-- any order 0 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 0 }
+-- any order 1 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 1 }
+-- any order 12 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12 }
+-- any order 123 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 123 }
+-- any order 132 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 132 }
+-- any order 213 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 213 }
+-- any order 231 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 231 }
+-- any order 312 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 312 }
+-- any order 321 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 321 }
+-- any order 1123 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false;  } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 1123 }
+-- deleted 12 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12 }
+-- deleted 21 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 21 }
+-- deleted 32 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 32 }
+-- deleted 123 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 123 }
+-- deleted 132 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 132 }
+-- deleted 312 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 312 }
+-- deleted 321 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; delete(m, 3) } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 321 }
+-- added 12 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12 }
+-- added 123 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 123 }
+-- added 1423 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 1423 }
+-- added 3214 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 3214 }
+-- added 3241 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 3241 }
+-- added 4123 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 4123 }
+-- added 12344 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; m[4] = 4 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12344 }
+-- deleted and added again 1 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 1 }
+-- deleted and added again 2 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 2 }
+-- deleted and added again 12 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12 }
+-- deleted and added again 13 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 13 }
+-- deleted and added again 22 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 22 }
+-- deleted and added again 122 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; for i := range 3 { delete(m, i+1) }; m[2] = 2 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 122 }
+-- cleared 1 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 1 }
+-- cleared 2 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 2 }
+-- cleared 11 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 11 }
+-- cleared 12 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 12 }
+-- cleared 21 --
+//want invariant
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 21 }
+-- cleared 22 --
+//want ok
+//tla:model
+func model() { m := map[int]int{1: 1, 2: 2, 3: 3}; n := 0; first := true; for k := range m { n = n*10 + k; if n > 9999 { break }; if first { first = false; clear(m); m[1] = 1 } }; got = n }
+
+//tla:invariant
+func never() bool { return got != 22 }

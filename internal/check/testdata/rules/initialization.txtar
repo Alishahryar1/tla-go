@@ -1,0 +1,383 @@
+Initialization code that changes a variable of the model must be modelled or
+rejected. Skipping it would check a program that starts in the wrong state.
+-- header --
+package p
+
+import ("context"; "errors"; "fmt"; "strings"; "sync"; "sync/atomic")
+
+var _ sync.Mutex
+var _ atomic.Bool
+var _, _, _, _ = errors.New, fmt.Sprint, strings.Map, context.TODO
+
+var x int
+var done bool
+-- through another variable --
+//want invariant
+var alias = &x
+func init() { *alias = 5 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a struct --
+//want invariant
+type ref struct{ p *int }
+var r = &ref{&x}
+func init() { *r.p = 5 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a call --
+//want invariant
+var ok = set(&x)
+func set(p *int) bool { *p = 5; return true }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- in a condition --
+//want invariant
+var on = true
+var ok = on && set()
+func set() bool { x = 5; return true }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by an interface method --
+//want invariant
+type setter interface{ set() }
+type impl struct{}
+func (impl) set() { x = 5 }
+var s setter = impl{}
+func init() { s.set() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- in a loop --
+//want invariant
+func init() { for i := range 3 { x += i }; x += 2 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a channel --
+//want invariant
+var c = make(chan int, 1)
+func init() { defer func() { x = <-c }(); c <- 5 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a goroutine --
+//want invariant
+func init() { c := make(chan int); go func() { x = 5; close(c) }(); <-c }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a context --
+//want invariant
+var ctx, cancel = context.WithCancel(context.Background())
+func init() { cancel(); if ctx.Err() == context.Canceled { x = 5 } }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a function variable --
+//want invariant
+var hook = func() { x = 5 }
+func init() { hook() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a function in a map --
+//want invariant
+var hooks = map[string]func(){"a": set}
+func set() { x = 5 }
+func init() { hooks["a"]() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a callback --
+//want unsupported
+var _ = strings.Map(func(r rune) rune { x = 5; return r }, "a")
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a method called elsewhere --
+//want unsupported
+type str struct{}
+func (str) String() string { x = 5; return "" }
+var text = fmt.Sprint(str{})
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a slice --
+//want invariant
+var ps = []*int{&x}
+func init() { *ps[0] = 5 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a Once --
+//want invariant
+var once sync.Once
+func init() { once.Do(func() { x = 5 }) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a Once next to other code --
+//want invariant
+var up = strings.ToUpper("a")
+var once sync.Once
+func set() { x = 5 }
+func init() { once.Do(set) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a Once with a variable function --
+//want invariant
+var once sync.Once
+var f = func() { x = 5 }
+func init() { once.Do(f) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a OnceFunc --
+//want invariant
+var set = sync.OnceFunc(func() { x = 5 })
+func init() { set() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a OnceValue --
+//want invariant
+var get = sync.OnceValue(func() int { x = 5; return 1 })
+func init() { get() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- unused OnceValue --
+//want invariant
+var lower = sync.OnceValue(func() string { return strings.ToLower("A") })
+var set = sync.OnceValue(func() int { x = 5; return 1 })
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- under a Locker --
+//want invariant
+var mu sync.Mutex
+var l sync.Locker = &mu
+func init() { l.Lock(); x = 5; l.Unlock() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- under a lock next to other code --
+//want invariant
+var a, b sync.Mutex
+var up string
+func init() { a.Lock(); up = strings.ToUpper("a"); a.Unlock() }
+func init() { b.Lock(); x = 5; b.Unlock() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by an atomic --
+//want invariant
+var n atomic.Int32
+func init() { n.Store(5); x = int(n.Load()) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a callback from a Once --
+//want unsupported
+var once sync.Once
+func init() { once.Do(func() { strings.Map(func(r rune) rune { x = 5; return r }, "a") }) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- through a map --
+//want invariant
+var ps = map[string]*int{"a": &x}
+func init() { for _, p := range ps { *p = 5 } }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by other code --
+//want unsupported
+func init() { fmt.Sscan("5", &x) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- messages --
+//want invariant
+type config struct{ name string; n int }
+var cfg = &config{name: "a", n: 3}
+var err = errors.New("e")
+var names = []string{"a", "b"}
+var msg = fmt.Sprintf("%d", cfg.n)
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- interface check --
+//want invariant
+type str struct{}
+func (str) String() string { x++; return "" }
+var _ fmt.Stringer = str{}
+var _ fmt.Stringer = (*str)(nil)
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- table of functions --
+//want invariant
+var hooks = map[string]func(){"a": bump}
+func bump() { x++ }
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- loop over a map --
+//want invariant
+var sum int
+var sizes = map[string]int{"a": 1, "b": 2}
+func init() { for _, n := range sizes { sum += n } }
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- unused OnceFunc --
+//want invariant
+var up = strings.ToUpper("a")
+var set = sync.OnceFunc(func() { x = 5 })
+var other = sync.OnceFunc(func() { up = strings.ToLower(up) })
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- function that never runs --
+//want invariant
+type str struct{}
+func (str) String() string { x++; return up }
+var up = strings.ToUpper("a")
+var s fmt.Stringer = str{}
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a function from a function --
+//want invariant
+func pick() func() { return set }
+func set() { x = 5 }
+var hook = pick()
+func init() { hook() }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by a function given to another --
+//want invariant
+func run(f func()) { f() }
+func init() { run(func() { run(func() { x = 5 }) }) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- loop over other data --
+//want invariant
+var sum int
+func init() { for i := range 3 { sum += i } }
+
+//tla:model
+func model() { done = x == 0 }
+
+//tla:invariant
+func notDone() bool { return !done }

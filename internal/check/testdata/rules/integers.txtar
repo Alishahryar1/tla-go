@@ -1,0 +1,33 @@
+These start with small integers, and are checked again when one gets large.
+-- header --
+package p
+-- overflow --
+//want ok
+var x = 2000000000
+//tla:model
+func model() { x += x; if x != 4000000000 { panic("wrong") } }
+-- wraps around --
+//want ok
+var x uint
+//tla:model
+func model() { x--; if x+1 != 0 || x < 5 { panic("wrong") } }
+-- wraps at 32 bits --
+//want ok
+var x int32 = 2000000000
+//tla:model
+func model() { x += x; if x > 0 { panic("positive") } }
+-- shown --
+//want panic
+//last x = -4000000000000000000
+//last y = [18446744073709551615]
+var x, y = 2000000000, []uint64{1}
+//tla:model
+func model() { x *= -x; y[0] -= 2; panic("end") }
+-- in an invariant --
+//want invariant
+//last x = 4000000000
+var x = 2000000000
+//tla:invariant
+func small() bool { return x+x < 5000000000 }
+//tla:model
+func model() { x += x }
