@@ -11,9 +11,11 @@ import (
 	"log"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/Alishahryar1/tla-go/internal/check"
@@ -63,7 +65,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return exitFailed
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), opts.timeout)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	context.AfterFunc(ctx, stop) // so that a second signal ends the program at once
+
+	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
 
 	results, failure := check.Check(ctx, opts.dir, opts.check)

@@ -34,13 +34,16 @@ func writeModule(t *testing.T, text, bank string) string {
 	return dir
 }
 
+func jarPath() string {
+	if jar := os.Getenv("TLA2TOOLS_JAR"); jar != "" {
+		return jar
+	}
+
+	return filepath.Join("..", "..", ".tools", "tla2tools.jar")
+}
+
 func TestRun(t *testing.T) {
 	t.Parallel()
-
-	jar := os.Getenv("TLA2TOOLS_JAR")
-	if jar == "" {
-		jar = filepath.Join("..", "..", ".tools", "tla2tools.jar")
-	}
 
 	const testdata = "../../internal/check/testdata/"
 
@@ -67,7 +70,7 @@ func TestRun(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			shard.Select(t)
 			t.Parallel()
-			expectRun(t, append([]string{checkCommand, "-tlc", jar}, test.args...), test.status, test.want)
+			expectRun(t, append([]string{checkCommand, "-tlc", jarPath()}, test.args...), test.status, test.want)
 		})
 	}
 

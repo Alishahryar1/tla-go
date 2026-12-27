@@ -31,6 +31,7 @@ linters:
           allow:
             - $gostd
             - github.com/Alishahryar1/tla-go
+            - golang.org/x/sys
             - golang.org/x/tools
     gomoddirectives:
       replace-local: true # packages uses the tla-go of the same commit
