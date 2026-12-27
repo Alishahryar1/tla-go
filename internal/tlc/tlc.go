@@ -2,6 +2,7 @@
 package tlc
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,10 +104,10 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 	java := exec.CommandContext(ctx, "java")
 	java.Args = append(java.Args, cmd.arguments(meta)...)
 	java.Dir = dir
-	out, err := java.CombinedOutput()
+	out, err := outputOf(java)
 
 	if ctx.Err() != nil {
-		return nil, fmt.Errorf("TLC did not finish: %w", ctx.Err())
+		return nil, fmt.Errorf("TLC did not finish: %w", context.Cause(ctx))
 	}
 
 	if _, failed := errors.AsType[*exec.ExitError](err); err != nil && !failed {
@@ -130,6 +131,27 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 	}
 
 	return result, nil
+}
+
+// combinedOutput is like the method of cmd, but calls started once it runs.
+func combinedOutput(cmd *exec.Cmd, started func()) ([]byte, error) {
+	var out bytes.Buffer
+
+	cmd.Stdout, cmd.Stderr = &out, &out
+
+	err := cmd.Start()
+	if err != nil {
+		return nil, fmt.Errorf("starting it: %w", err)
+	}
+
+	started()
+
+	err = cmd.Wait()
+	if err != nil {
+		return out.Bytes(), fmt.Errorf("waiting for it: %w", err)
+	}
+
+	return out.Bytes(), nil
 }
 
 // parse returns what TLC found, or false if it failed.
