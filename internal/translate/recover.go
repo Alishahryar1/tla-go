@@ -26,6 +26,9 @@ import (
 // noFrames is the stack of a goroutine that is about to start.
 const noFrames = emptyTuple
 
+// nextGoroutine is the number of a goroutine that is about to start.
+const nextGoroutine = "(Len(stacks) + 1)"
+
 const recoverOperators = `
 \* A panic is its pc, its value and the pc of the Goexit that goes on after it, if any.
 Exiting(panic) == panic[2][1] = 0

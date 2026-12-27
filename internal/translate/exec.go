@@ -125,7 +125,7 @@ func (c *compiler) execValue(cur *run, here spot) (string, bool) {
 
 		first := strconv.Itoa(offset(structType(inst.X.Type()), inst.Field) + 1)
 
-		return c.bind(cur, inst, load(c.operand(cur, inst.X, pos), first, inst.Type())), true
+		return c.bind(cur, inst, inside(c.operand(cur, inst.X, pos), first, inst.Type())), true
 	case *ssa.Index:
 		return c.index(cur, here, inst), true
 	case *ssa.MakeClosure:
@@ -233,9 +233,9 @@ func (c *compiler) changeType(cur *run, inst *ssa.ChangeType) string {
 	return c.bind(cur, inst, c.operand(cur, inst.X, c.pos(inst)))
 }
 
-// allocate gives val the address after the end of memory.
-func (c *compiler) allocate(cur *run, val ssa.Value) string {
-	text := c.bind(cur, val, fmt.Sprintf("Len(%s) + 1", cur.mem))
+// allocate gives val the address of a new variable with count cells.
+func (c *compiler) allocate(cur *run, val ssa.Value, count int) string {
+	text := c.bind(cur, val, cur.free(strconv.Itoa(count)))
 	cur.fresh[cur.top().env[val]] = true
 
 	return text
@@ -244,14 +244,14 @@ func (c *compiler) allocate(cur *run, val ssa.Value) string {
 func (c *compiler) alloc(cur *run, inst *ssa.Alloc) string {
 	typ := elem(inst.Type())
 
-	return c.allocate(cur, inst) + cur.setMem(cur.mem+" \\o "+zeroCells(typ)) +
+	return c.allocate(cur, inst, size(typ)) + cur.extend(zeroCells(typ)) +
 		c.track(cur, cur.top().env[inst], typ, "1")
 }
 
 // makeMap allocates a map, whatever the size it is given, even if negative.
 func (c *compiler) makeMap(cur *run, inst *ssa.MakeMap) string {
 	typ, clock := mapType(inst.Type()), &c.uses.clock
-	text := c.allocate(cur, inst) + cur.setMem(fmt.Sprintf("Append(%s, NewMap)", cur.mem))
+	text := c.allocate(cur, inst, 1) + cur.extend("<<NewMap>>")
 
 	key, val := clock.valueKind(typ.Key()), clock.valueKind(typ.Elem())
 	if key != 0 || val != 0 {
@@ -317,7 +317,7 @@ func (c *compiler) execPanic(cur *run, here spot, inst *ssa.Panic) string {
 
 	place := c.point(key)
 	if place.Text == "panic" {
-		place.val = func(mem []tlc.Value, val tlc.Value) string {
+		place.val = func(mem Memory, val tlc.Value) string {
 			return c.uses.formatValue(mem, val, inst.X.Type(), 1)
 		}
 	}
@@ -476,7 +476,7 @@ func (c *compiler) execComm(cur *run, here spot, oper Op) (string, bool) {
 	if oper == Close && cur.atomic > 0 { // of a channel that is never nil or closed twice
 		channel := c.operand(cur, as[ssa.Call](here.instr).Call.Args[0], pos)
 
-		return cur.setMem(fmt.Sprintf("[%s EXCEPT ![%s].closed = TRUE]", cur.mem, channel)), false
+		return cur.setMem(fmt.Sprintf("[%s EXCEPT !%s.closed = TRUE]", cur.mem, place(channel))), false
 	}
 
 	if oper != ChanLen {
@@ -534,7 +534,7 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 		}
 	case *ssa.Call:
 		if oper == AtomicLoad && cur.mode != stepping {
-			return text + c.bind(cur, inst, fmt.Sprintf("%s[%s]", cur.mem, expr)), false
+			return text + c.bind(cur, inst, at(cur.mem, expr)), false
 		}
 	}
 
@@ -655,8 +655,8 @@ func (r *run) ownWriteAt(addr string, conds ...string) string {
 		return ""
 	}
 
-	// What an invariant makes comes after the memory of the state.
-	conds = append(conds, addr+" \\in 1..Len(mem)")
+	// What an invariant makes is not in the memory of the state.
+	conds = append(conds, "Exists(mem, "+addr+")")
 
 	return fmt.Sprintf("IF %s\nTHEN Assert(FALSE, %q)\nELSE ", strings.Join(conds, " /\\ "), WriteError)
 }

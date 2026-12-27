@@ -11,11 +11,12 @@ import (
 	"golang.org/x/tools/go/ssa"
 )
 
-// Memory is a sequence of cells, as in a real machine, so a pointer is just an
-// index into it and nil is 0. Package variables come first, at fixed addresses,
-// and allocation appends cells. An integer, boolean, pointer, channel, map, mutex or
-// WaitGroup takes one cell, and a struct or array the cells of its fields or
-// elements in order.
+// Memory has numbered cells, as in a real machine, so a pointer is just the number
+// of one and nil is 0. Package variables come first, at fixed addresses. Each
+// goroutine appends the variables it makes to a part of memory of its own: if there
+// was only one part, every order in which goroutines can get there would be a state
+// of its own. An integer, boolean, pointer, channel, map, mutex or WaitGroup takes
+// one cell, and a struct or array the cells of its fields or elements in order.
 //
 // The cell of an RWMutex is the number of its readers, or -1 if it is locked. A
 // writer that finds n readers makes it -1 - n, which keeps new readers out. The
@@ -222,20 +223,35 @@ func isNew(val ssa.Value) bool {
 	return false
 }
 
-func load(mem, addr string, typ types.Type) string {
+// inside returns the part of type typ of a struct or an array, from its cell first on.
+func inside(val, first string, typ types.Type) string {
 	if aggregate(typ) {
-		return fmt.Sprintf("SubSeq(%s, %s, %s + %d)", mem, addr, addr, size(typ)-1)
+		return fmt.Sprintf("SubSeq(%s, %s, %s + %d)", val, first, first, size(typ)-1)
 	}
 
-	return fmt.Sprintf("%s[%s]", mem, addr)
+	return fmt.Sprintf("%s[%s]", val, first)
 }
+
+// load returns the variable of type typ at addr.
+func load(mem, addr string, typ types.Type) string {
+	if aggregate(typ) {
+		return fmt.Sprintf("Cells(%s, %s, %d)", mem, addr, size(typ))
+	}
+
+	return at(mem, addr)
+}
+
+// at returns the cell of mem at addr, and place where that is, for EXCEPT.
+func at(mem, addr string) string { return fmt.Sprintf("At(%s, %s)", mem, addr) }
+
+func place(addr string) string { return fmt.Sprintf("[Part(%s)][Cell(%s)]", addr, addr) }
 
 func store(mem, addr string, typ types.Type, val string) string {
 	if aggregate(typ) {
 		return fmt.Sprintf("Store(%s, %s, %s)", mem, addr, val)
 	}
 
-	return fmt.Sprintf("[%s EXCEPT ![%s] = %s]", mem, addr, val)
+	return fmt.Sprintf("[%s EXCEPT !%s = %s]", mem, place(addr), val)
 }
 
 // neverNil reports whether a pointer needs no nil check.

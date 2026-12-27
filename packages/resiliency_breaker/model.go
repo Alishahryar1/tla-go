@@ -5,7 +5,7 @@ import "github.com/eapache/go-resiliency/breaker"
 
 // Model runs two calls at once.
 //
-// want 196 states
+// want 136 states
 //
 //tla:model
 func Model() {

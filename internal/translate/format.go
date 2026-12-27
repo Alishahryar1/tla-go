@@ -19,10 +19,23 @@ const (
 	shownDepth = 2
 )
 
+// Memory is the memory of a state: the value of each cell by its address.
+type Memory map[int]tlc.Value
+
+// at returns count cells from addr on.
+func (m Memory) at(addr, count int) []tlc.Value {
+	cells := make([]tlc.Value, count)
+	for i := range cells {
+		cells[i] = m[addr+i]
+	}
+
+	return cells
+}
+
 // format shows the value of type typ in the first of cells, which are part of
 // mem or a value in it, as TLC reported them. It returns "" if values of that
 // type are not supported, so that there is nothing to show.
-func (u *usage) format(mem, cells []tlc.Value, typ types.Type, depth int) string {
+func (u *usage) format(mem Memory, cells []tlc.Value, typ types.Type, depth int) string {
 	if structure, ok := structOf(typ); ok {
 		return u.formatStruct(mem, cells, typ, structure, depth)
 	}
@@ -47,7 +60,7 @@ func (u *usage) format(mem, cells []tlc.Value, typ types.Type, depth int) string
 }
 
 func (u *usage) formatStruct(
-	mem, cells []tlc.Value, typ types.Type, structure *types.Struct, depth int,
+	mem Memory, cells []tlc.Value, typ types.Type, structure *types.Struct, depth int,
 ) string {
 	if text, ok := formatContext(cells, typ); ok {
 		return text
@@ -117,7 +130,7 @@ func formatRWMutex(num int) string {
 const nilText = "nil"
 
 // formatReference shows a value that refers to other memory.
-func (u *usage) formatReference(mem []tlc.Value, cell tlc.Value, typ types.Type, depth int) (string, bool) {
+func (u *usage) formatReference(mem Memory, cell tlc.Value, typ types.Type, depth int) (string, bool) {
 	switch {
 	case isSyncMap(typ):
 		value := types.NewInterfaceType(nil, nil)
@@ -151,26 +164,26 @@ func (u *usage) formatReference(mem []tlc.Value, cell tlc.Value, typ types.Type,
 	}
 }
 
-func (u *usage) formatSlice(mem, slice []tlc.Value, typ types.Type, depth int) string {
+func (u *usage) formatSlice(mem Memory, slice []tlc.Value, typ types.Type, depth int) string {
 	addr, count := slice[0].Int(), slice[1].Int()
 	if addr == 0 {
 		return nilText
 	}
 
-	return u.formatElems(mem, mem[addr-1:], typ, count, depth-1)
+	return u.formatElems(mem, mem.at(addr, min(count, maxShown)*size(typ)), typ, count, depth-1)
 }
 
 // formatTarget shows what the address of a channel, map or pointer refers to.
-func (u *usage) formatTarget(mem []tlc.Value, addr int, typ types.Type, depth int) string {
+func (u *usage) formatTarget(mem Memory, addr int, typ types.Type, depth int) string {
 	switch {
 	case isChan(typ):
-		return formatChan(mem[addr-1], chanType(typ).Elem())
+		return formatChan(mem[addr], chanType(typ).Elem())
 	case isMap(typ):
-		return u.formatMap(mem, mem[addr-1].Field("entries").Items(), mapType(typ), depth-1)
+		return u.formatMap(mem, mem[addr].Field("entries").Items(), mapType(typ), depth-1)
 	case depth == 0 || size(elem(typ)) == 0:
 		return "&..."
 	default:
-		return strings.TrimPrefix("&"+u.format(mem, mem[addr-1:], elem(typ), depth-1), "&context ")
+		return strings.TrimPrefix("&"+u.format(mem, mem.at(addr, size(elem(typ))), elem(typ), depth-1), "&context ")
 	}
 }
 
@@ -192,7 +205,7 @@ func formatBasic(cell tlc.Value, typ types.Type) string {
 }
 
 // formatValue shows a value of type typ as held in a local variable.
-func (u *usage) formatValue(mem []tlc.Value, val tlc.Value, typ types.Type, depth int) string {
+func (u *usage) formatValue(mem Memory, val tlc.Value, typ types.Type, depth int) string {
 	if aggregate(typ) {
 		return u.format(mem, val.Items(), typ, depth)
 	}
@@ -201,7 +214,7 @@ func (u *usage) formatValue(mem []tlc.Value, val tlc.Value, typ types.Type, dept
 }
 
 // formatElems shows num elements of type typ, up to maxShown.
-func (u *usage) formatElems(mem, cells []tlc.Value, typ types.Type, num, depth int) string {
+func (u *usage) formatElems(mem Memory, cells []tlc.Value, typ types.Type, num, depth int) string {
 	if depth < 0 && num > 0 {
 		return "[...]"
 	}
@@ -248,7 +261,7 @@ func formatContext(cells []tlc.Value, typ types.Type) (string, bool) {
 }
 
 // formatMap shows the entries of a map in the order of their keys.
-func (u *usage) formatMap(mem, entries []tlc.Value, typ *types.Map, depth int) string {
+func (u *usage) formatMap(mem Memory, entries []tlc.Value, typ *types.Map, depth int) string {
 	if depth < 0 && len(entries) > 0 {
 		return "map[...]"
 	}
@@ -283,7 +296,7 @@ func (u *usage) formatMap(mem, entries []tlc.Value, typ *types.Map, depth int) s
 }
 
 // formatPool shows the items of a pool.
-func (u *usage) formatPool(mem, items []tlc.Value) string {
+func (u *usage) formatPool(mem Memory, items []tlc.Value) string {
 	shown := make([]string, len(items))
 	for i, item := range items {
 		shown[i] = u.formatItem(mem, item.Items()[0])
@@ -294,7 +307,7 @@ func (u *usage) formatPool(mem, items []tlc.Value) string {
 	return "[" + strings.Join(shown, " ") + "]"
 }
 
-func (u *usage) formatItem(mem []tlc.Value, item tlc.Value) string {
+func (u *usage) formatItem(mem Memory, item tlc.Value) string {
 	return u.formatValue(mem, item, types.NewInterfaceType(nil, nil), 1)
 }
 

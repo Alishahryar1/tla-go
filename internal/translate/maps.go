@@ -29,60 +29,61 @@ import (
 // the entries that Clear removed: Go goes on to visit those.
 
 const mapOperators = `NewMap == [entries |-> {}, loops |-> {}]
-Entries(m, map) == IF map = 0 THEN {} ELSE m[map].entries
+Entries(m, map) == IF map = 0 THEN {} ELSE At(m, map).entries
 \* The value for key and whether there is one.
 Lookup(m, map, key, zero) ==
   LET found == {e \in Entries(m, map) : e[1] = key}
   IN IF found = {} THEN <<zero, FALSE>> ELSE <<(CHOOSE e \in found : TRUE)[2], TRUE>>
 SetEntry(m, map, key, val) ==
-  [m EXCEPT ![map].entries = {e \in @ : e[1] # key} \cup {<<key, val>>}]
+  [m EXCEPT ![Part(map)][Cell(map)].entries = {e \in @ : e[1] # key} \cup {<<key, val>>}]
 DeleteEntry(m, map, key) ==
   IF map = 0 THEN m
-  ELSE [m EXCEPT ![map] = [entries |-> {e \in @.entries : e[1] # key},
+  ELSE [m EXCEPT ![Part(map)][Cell(map)] = [entries |-> {e \in @.entries : e[1] # key},
                            loops |-> {<<l[1], l[2] \ {key}, l[3] \ {key}>> : l \in @.loops}]]
 ClearMap(m, map) ==
   IF map = 0 THEN m
-  ELSE [m EXCEPT ![map] = [entries |-> {}, loops |-> {<<l[1], {}, {}>> : l \in @.loops}]]
+  ELSE [m EXCEPT ![Part(map)][Cell(map)] = [entries |-> {}, loops |-> {<<l[1], {}, {}>> : l \in @.loops}]]
 \* The same for a sync.Map.
 DeleteItem(m, map, key) ==
-  [m EXCEPT ![map] = [entries |-> {e \in @.entries : e[1] # key},
+  [m EXCEPT ![Part(map)][Cell(map)] = [entries |-> {e \in @.entries : e[1] # key},
                       loops |-> {[l EXCEPT ![2] = @ \ {key}] : l \in @.loops}]]
 Unseen(entries, l) == {e \in entries : e[1] \notin l[3]}
 ClearItems(m, map) ==
-  [m EXCEPT ![map] = [entries |-> {},
-                      loops |-> {[l EXCEPT ![2] = {}, ![4] = @ \cup Unseen(m[map].entries, l)] : l \in @.loops}]]
+  [m EXCEPT ![Part(map)][Cell(map)] = [entries |-> {},
+                      loops |-> {[l EXCEPT ![2] = {}, ![4] = @ \cup Unseen(At(m, map).entries, l)] : l \in @.loops}]]
 StartRange(m, loop) ==
-  [m EXCEPT ![loop[1]].loops = @ \cup {<<loop[2], {e[1] : e \in m[loop[1]].entries}, {}, {}>>}]
+  [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops = @ \cup {<<loop[2], {e[1] : e \in At(m, loop[1]).entries}, {}, {}>>}]
 ItemPicks(m, loop) ==
-  LET l == CHOOSE l \in m[loop[1]].loops : l[1] = loop[2]
-  IN {<<TRUE, e[1], e[2]>> : e \in Unseen(m[loop[1]].entries \cup l[4], l)}
+  LET l == CHOOSE l \in At(m, loop[1]).loops : l[1] = loop[2]
+  IN {<<TRUE, e[1], e[2]>> : e \in Unseen(At(m, loop[1]).entries \cup l[4], l)}
      \cup (IF l[2] = {} THEN {<<FALSE, 0, 0>>} ELSE {})
 ItemPicked(m, loop, pick) ==
   IF ~pick[1] THEN m
-  ELSE [m EXCEPT ![loop[1]].loops =
+  ELSE [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops =
          {IF l[1] # loop[2] THEN l
           ELSE <<l[1], l[2] \ {pick[2]}, l[3] \cup {pick[2]}, {e \in l[4] : e[1] # pick[2]}>> : l \in @}]
 NewLoop(m, map) ==
   IF map = 0 THEN <<0, 0>>
-  ELSE LET used == {l[1] : l \in m[map].loops}
+  ELSE LET used == {l[1] : l \in At(m, map).loops}
        IN <<map, CHOOSE n \in 1..(Cardinality(used) + 1) :
                    n \notin used /\ \A k \in 1..(n - 1) : k \in used>>
 StartLoop(m, loop) ==
   IF loop[1] = 0 THEN m
-  ELSE [m EXCEPT ![loop[1]].loops = @ \cup {<<loop[2], {e[1] : e \in m[loop[1]].entries}, {}>>}]
+  ELSE [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops =
+         @ \cup {<<loop[2], {e[1] : e \in At(m, loop[1]).entries}, {}>>}]
 \* All that can come next in a loop: <<TRUE, key, value>>, or the end of it.
 Picks(m, loop) ==
   IF loop[1] = 0 THEN {<<FALSE, 0, 0>>}
-  ELSE LET l == CHOOSE l \in m[loop[1]].loops : l[1] = loop[2]
-       IN {<<TRUE, e[1], e[2]>> : e \in {e \in m[loop[1]].entries : e[1] \notin l[3]}}
+  ELSE LET l == CHOOSE l \in At(m, loop[1]).loops : l[1] = loop[2]
+       IN {<<TRUE, e[1], e[2]>> : e \in {e \in At(m, loop[1]).entries : e[1] \notin l[3]}}
           \cup (IF l[2] = {} THEN {<<FALSE, 0, 0>>} ELSE {})
 Picked(m, loop, pick) ==
   IF ~pick[1] THEN m
-  ELSE [m EXCEPT ![loop[1]].loops =
+  ELSE [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops =
          {IF l[1] = loop[2] THEN <<l[1], l[2] \ {pick[2]}, l[3] \cup {pick[2]}>> ELSE l : l \in @}]
 EndLoop(m, loop) ==
   IF loop[1] = 0 THEN m
-  ELSE [m EXCEPT ![loop[1]].loops = {l \in @ : l[1] # loop[2]}]
+  ELSE [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops = {l \in @ : l[1] # loop[2]}]
 
 `
 
@@ -339,7 +340,7 @@ func (u *usage) unhashable(typ types.Type, expr string) []string {
 	if structure, ok := structOf(typ); ok {
 		for i := range structure.NumFields() {
 			field := structure.Field(i).Type()
-			val := load(expr, strconv.Itoa(offset(structure, i)+1), field)
+			val := inside(expr, strconv.Itoa(offset(structure, i)+1), field)
 			conds = append(conds, u.unhashable(field, val)...)
 		}
 
@@ -348,7 +349,7 @@ func (u *usage) unhashable(typ types.Type, expr string) []string {
 
 	if array, ok := arrayOf(typ); ok {
 		for i := range int(array.Len()) {
-			val := load(expr, strconv.Itoa(i*size(array.Elem())+1), array.Elem())
+			val := inside(expr, strconv.Itoa(i*size(array.Elem())+1), array.Elem())
 			conds = append(conds, u.unhashable(array.Elem(), val)...)
 		}
 

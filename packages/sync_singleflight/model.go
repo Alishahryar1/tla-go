@@ -5,7 +5,7 @@ import "golang.org/x/sync/singleflight"
 
 // Model asks twice for the same key at once.
 //
-// want 1406 states
+// want 1418 states
 //
 //tla:model
 func Model() {

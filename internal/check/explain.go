@@ -18,27 +18,27 @@ import (
 type explainer struct {
 	spec   *translate.Spec
 	latest map[int]token.Position // of each goroutine, at first where it was started
-	mem    []tlc.Value            // in the state that it has got to
+	mem    translate.Memory       // in the state that it has got to
 }
 
-// follow changes the memory like the step after state.
-func (e *explainer) follow(state tlc.State) {
-	for _, change := range state["changes"].Items() {
-		cell := change.Items()
-
-		addr := cell[0].Int()
-		for len(e.mem) < addr {
-			e.mem = append(e.mem, tlc.NewValue(nil))
+// set changes the memory, given pairs of an address and the values from there on.
+func (e *explainer) set(changes tlc.Value) {
+	for _, change := range changes.Items() {
+		addr := change.Items()[0].Int()
+		for i, cell := range change.Items()[1].Items() {
+			e.mem[addr+i] = cell
 		}
-
-		e.mem[addr-1] = cell[1]
 	}
 }
 
 // explain describes the rule that found broke, how the program got there and what
 // was about to happen then.
 func explain(spec *translate.Spec, found *tlc.Result) *Violation {
-	expl := &explainer{spec, map[int]token.Position{}, found.Trace[0]["mem"].Items()}
+	expl := &explainer{spec, map[int]token.Position{}, translate.Memory{}}
+	for i, cell := range found.Trace[0]["mem"].Items() {
+		expl.mem[i+1] = cell
+	}
+
 	last := found.Trace[len(found.Trace)-1]
 	kind, rule := broken(spec, found)
 
@@ -46,7 +46,7 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 
 	for i, state := range found.Trace[1:] {
 		before := found.Trace[i]
-		expl.follow(before)
+		expl.set(before["changes"]) // by the step after it
 
 		done := expl.steps(before, state)
 		if !expl.initializing(before) || expl.initializing(last) || pcOf(state["action"]) == spec.Begin {

@@ -5,7 +5,7 @@ import "github.com/sourcegraph/conc/stream"
 
 // Model runs two tasks whose callbacks are in order.
 //
-// want 387299 states
+// want 40177 states
 //
 //tla:model
 func Model() {

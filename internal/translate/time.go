@@ -207,9 +207,9 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 	case "fill":
 		return c.fill(cur, arg), true
 	case "drain":
-		full := c.bind(cur, call, fmt.Sprintf("Len(%s[%s].buf) > 0", cur.mem, arg))
+		full := c.bind(cur, call, fmt.Sprintf("Len(%s.buf) > 0", at(cur.mem, arg)))
 
-		return full + cur.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<>>]", cur.mem, arg)), true
+		return full + cur.setMem(fmt.Sprintf("[%s EXCEPT !%s.buf = <<>>]", cur.mem, place(arg))), true
 	default:
 		return c.clockCall(cur, call, name)
 	}
@@ -221,12 +221,12 @@ func (c *compiler) fill(cur *run, channel string) string {
 
 	moment := zeroTime // do not keep what nobody looks at
 	if keeps {
-		moment = fmt.Sprintf("<<TRUE, %s[Clock].now>>", cur.mem)
+		moment = fmt.Sprintf("<<TRUE, %s[1][Clock].now>>", cur.mem)
 	}
 
-	text := cur.setMem(fmt.Sprintf("[%s EXCEPT ![%s].buf = <<%s>>]", cur.mem, channel, moment))
+	text := cur.setMem(fmt.Sprintf("[%s EXCEPT !%s.buf = <<%s>>]", cur.mem, place(channel), moment))
 	if keeps {
-		text += cur.setMem(fmt.Sprintf("[%s EXCEPT ![Clock].seen = TRUE]", cur.mem))
+		text += cur.setMem(fmt.Sprintf("[%s EXCEPT ![1][Clock].seen = TRUE]", cur.mem))
 	}
 
 	return text
@@ -238,7 +238,7 @@ func fires(function *ssa.Function, addr string) string {
 	field := func(name string) string {
 		for i := range timer.NumFields() {
 			if timer.Field(i).Name() == name {
-				return fmt.Sprintf("mem[%s + %d]", addr, offset(timer, i))
+				return at("mem", fmt.Sprintf("%s + %d", addr, offset(timer, i)))
 			}
 		}
 
@@ -246,7 +246,7 @@ func fires(function *ssa.Function, addr string) string {
 	}
 	state := field("state")
 
-	return fmt.Sprintf("(%s = 1 \\/ (%s = 2 /\\ Len(mem[%s].buf) = 0))", state, state, field("c"))
+	return fmt.Sprintf("(%s = 1 \\/ (%s = 2 /\\ Len(%s.buf) = 0))", state, state, at("mem", field("c")))
 }
 
 const second = 1_000_000_000
