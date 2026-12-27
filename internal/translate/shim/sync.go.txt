@@ -73,3 +73,28 @@ func Pool_Put(p *sync.Pool, x any) {
 		give(p, x)
 	}
 }
+
+// The translator knows the methods of locks and wait groups. These are for calls
+// through an interface and in go statements.
+
+func Mutex_Lock(m *sync.Mutex)         { m.Lock() }
+func Mutex_Unlock(m *sync.Mutex)       { m.Unlock() }
+func Mutex_TryLock(m *sync.Mutex) bool { return m.TryLock() }
+
+func RWMutex_Lock(rw *sync.RWMutex)          { rw.Lock() }
+func RWMutex_Unlock(rw *sync.RWMutex)        { rw.Unlock() }
+func RWMutex_TryLock(rw *sync.RWMutex) bool  { return rw.TryLock() }
+func RWMutex_RLock(rw *sync.RWMutex)         { rw.RLock() }
+func RWMutex_RUnlock(rw *sync.RWMutex)       { rw.RUnlock() }
+func RWMutex_TryRLock(rw *sync.RWMutex) bool { return rw.TryRLock() }
+
+func WaitGroup_Add(wg *sync.WaitGroup, n int) { wg.Add(n) }
+func WaitGroup_Done(wg *sync.WaitGroup)       { wg.Done() }
+func WaitGroup_Wait(wg *sync.WaitGroup)       { wg.Wait() }
+
+type readLocker struct{ rw *sync.RWMutex }
+
+func (r readLocker) Lock()   { r.rw.RLock() }
+func (r readLocker) Unlock() { r.rw.RUnlock() }
+
+func RWMutex_RLocker(rw *sync.RWMutex) sync.Locker { return readLocker{rw} }

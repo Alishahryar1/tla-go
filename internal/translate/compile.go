@@ -47,6 +47,9 @@ const (
 	WriteUnlock
 	ReadLock
 	ReadUnlock
+	TryLock
+	TryWriteLock
+	TryReadLock
 	Spawn
 	Send
 	Receive
@@ -77,15 +80,17 @@ const (
 	MapDelete
 	MapClear
 	MapNext
+	ChanLen
 	Crash
 )
 
 var verbs = map[Op]string{Read: "read", Write: "write", Lock: "lock", Unlock: "unlock",
 	WriteLock: "lock", WriteUnlock: "unlock", ReadLock: "read-lock", ReadUnlock: "read-unlock",
+	TryLock: "try to lock", TryWriteLock: "try to lock", TryReadLock: "try to read-lock",
 	Send: "send", Receive: "receive from", Close: "close", Add: "add to", Done: "done", Wait: "wait for",
 	AtomicLoad: "load", AtomicStore: "store to", AtomicSwap: "swap", AtomicCompareAndSwap: "compare-and-swap", AtomicAdd: "add to", AtomicAnd: "clear bits of", AtomicOr: "set bits of",
 	Append: "append to", Copy: "copy to", Clear: "clear",
-	MapGet: "read", MapSet: "write", MapLen: "read", MapDelete: "delete", MapClear: "clear", MapNext: "range over"}
+	MapGet: "read", MapSet: "write", MapLen: "read", MapDelete: "delete", MapClear: "clear", MapNext: "range over", ChanLen: "read"}
 
 // Point is a place where a goroutine can be between two steps.
 type Point struct {
@@ -503,6 +508,11 @@ func (c *compiler) exec(r *run, b *ssa.BasicBlock, i int) (text string, done boo
 		if n, ok := c.length(r, in); ok {
 			return set(in, c.fromInt(n))
 		}
+		if isExtreme(&in.Call) {
+			text, x := c.extreme(r, in)
+			val, _ := set(in, x)
+			return text + val, false
+		}
 		if fn := in.Call.StaticCallee(); fn != nil && isShim(fn) && len(fn.Blocks) == 0 {
 			switch fn.Name() {
 			case "itoa", "utoa":
@@ -570,6 +580,12 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 		c.onlyInSteps(r, pos)
 		if v, ok := instr.(*ssa.UnOp); ok {
 			c.checkType(chanElem(v.X), pos)
+		}
+		return c.stop(r, shared, b, i, nil), true
+	case ChanLen:
+		if r.mode != stepping {
+			n, _ := c.length(r, instr.(*ssa.Call))
+			return c.bind(r, r.top(), instr.(*ssa.Call), c.fromInt(n)), false
 		}
 		return c.stop(r, shared, b, i, nil), true
 	case SpawnDone:
@@ -1127,6 +1143,13 @@ func (c *compiler) point(key pointKey) *point {
 		if p.Op == Write {
 			p.Text = "write the target of errors.As"
 		}
+		if call, ok := instr.(ssa.CallInstruction); ok && isSyncMethod(call.Common()) { // through an interface
+			t := elem(call.Common().StaticCallee().Signature.Recv().Type())
+			p.Text = fmt.Sprintf("%s a %s", verbs[p.Op], t)
+			if key.queued {
+				p.Text += " (waiting for readers)"
+			}
+		}
 		if slices.Contains([]Op{Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive}, p.Op) {
 			name := instr.(ssa.CallInstruction).Common().StaticCallee().Name()
 			p.key = c.uses.formatItem // for PoolTake
@@ -1150,7 +1173,7 @@ func (p *Package) describeOp(op Op, args ...ssa.Value) string {
 		return verbs[op] + " " + p.describeValue(args[0])
 	case MapGet, MapSet, MapDelete:
 		return verbs[op] + " " + p.describeValue(args[0]) + "[" + p.describeIndex(args[1]) + "]"
-	case MapLen:
+	case MapLen, ChanLen:
 		return verbs[op] + " len(" + p.describeValue(args[0]) + ")"
 	}
 	return verbs[op] + " " + p.describeAddr(args[0])
@@ -1192,20 +1215,29 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 }
 
 var syncMethods = map[string]Op{
-	"(*sync.Mutex).Lock":      Lock,
-	"(*sync.Mutex).Unlock":    Unlock,
-	"(*sync.RWMutex).Lock":    WriteLock,
-	"(*sync.RWMutex).Unlock":  WriteUnlock,
-	"(*sync.RWMutex).RLock":   ReadLock,
-	"(*sync.RWMutex).RUnlock": ReadUnlock,
-	"(*sync.WaitGroup).Add":   Add,
-	"(*sync.WaitGroup).Done":  Done,
-	"(*sync.WaitGroup).Wait":  Wait,
-	"(*sync.WaitGroup).Go":    SpawnDone,
-	shimPath + "sync.begin":   OnceBegin,
-	shimPath + "sync.end":     OnceEnd,
-	shimPath + "sync.take":    PoolTake,
-	shimPath + "sync.give":    PoolGive,
+	"(*sync.Mutex).Lock":       Lock,
+	"(*sync.Mutex).Unlock":     Unlock,
+	"(*sync.RWMutex).Lock":     WriteLock,
+	"(*sync.RWMutex).Unlock":   WriteUnlock,
+	"(*sync.RWMutex).RLock":    ReadLock,
+	"(*sync.RWMutex).RUnlock":  ReadUnlock,
+	"(*sync.Mutex).TryLock":    TryLock,
+	"(*sync.RWMutex).TryLock":  TryWriteLock,
+	"(*sync.RWMutex).TryRLock": TryReadLock,
+	"(*sync.WaitGroup).Add":    Add,
+	"(*sync.WaitGroup).Done":   Done,
+	"(*sync.WaitGroup).Wait":   Wait,
+	"(*sync.WaitGroup).Go":     SpawnDone,
+	shimPath + "sync.begin":    OnceBegin,
+	shimPath + "sync.end":      OnceEnd,
+	shimPath + "sync.take":     PoolTake,
+	shimPath + "sync.give":     PoolGive,
+}
+
+// isSyncMethod reports whether call is of a method that is an operation itself.
+func isSyncMethod(call *ssa.CallCommon) bool {
+	fn := call.StaticCallee()
+	return fn != nil && fn.Signature.Recv() != nil && fn.Object() != nil && syncMethods[fn.Object().(*types.Func).FullName()] != None
 }
 
 func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
@@ -1217,6 +1249,9 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 	}
 	if op := builtinMapOp(call); op != None {
 		return op, call.Args
+	}
+	if b, ok := call.Value.(*ssa.Builtin); ok && b.Name() == "len" && isChan(call.Args[0].Type()) {
+		return ChanLen, call.Args
 	}
 	fn := call.StaticCallee()
 	if fn == nil || fn.Object() == nil || len(call.Args) == 0 { // without arguments, it is a bound method
@@ -1351,7 +1386,7 @@ func (c *compiler) step(p *point) step {
 		}
 	}
 
-	if s.accesses == nil && s.addr != "" && p.Op != Close {
+	if s.accesses == nil && s.addr != "" && p.Op != Close && p.Op != ChanLen {
 		// Operations on locks and the like do not race with each other, but
 		// they do with code that assigns to the variable.
 		s.accesses = []string{access(s.addr, "1", true, true)}
@@ -1393,6 +1428,22 @@ func (c *compiler) step(p *point) step {
 	case ReadUnlock:
 		s.guard = fmt.Sprintf("mem[%s] \\notin {-1, 0}", s.addr)
 		effect = r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF @ > 0 THEN @ - 1 ELSE @ + 1]", s.addr))
+	case TryLock, TryWriteLock, TryReadLock:
+		free, locked := "~mem[%s]", "TRUE"
+		switch p.Op {
+		case TryWriteLock:
+			free, locked = "mem[%s] = 0", "-1"
+		case TryReadLock:
+			free, locked = "mem[%s] >= 0", "@ + 1"
+		}
+		free = fmt.Sprintf(free, s.addr)
+		if p.kind == shared {
+			effect = c.bind(r, f, instr.(*ssa.Call), free)
+		}
+		effect += r.setMem(fmt.Sprintf("[mem EXCEPT ![%s] = IF %s THEN %s ELSE @]", s.addr, free, locked))
+	case ChanLen:
+		n, _ := c.length(r, instr.(*ssa.Call))
+		effect = c.bind(r, f, instr.(*ssa.Call), c.fromInt(n))
 	case AtomicLoad, AtomicStore, AtomicSwap, AtomicCompareAndSwap, AtomicAdd, AtomicAnd, AtomicOr:
 		var call *ssa.CallCommon
 		var args []string

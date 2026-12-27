@@ -41,8 +41,8 @@ func (p *Package) addShims(imports map[string]*types.Package, g *generator) erro
 			return err
 		}
 		files := []*ast.File{file}
-		if path == "errors" {
-			file, err := parser.ParseFile(p.fset, "shim/calls.go", g.source(), parser.SkipObjectResolution)
+		if g.src[path] != nil {
+			file, err := parser.ParseFile(p.fset, "shim/calls.go", g.source(path), parser.SkipObjectResolution)
 			if err != nil {
 				return err
 			}

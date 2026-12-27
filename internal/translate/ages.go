@@ -520,6 +520,9 @@ func isCount(v ssa.Value, seen []ssa.Value) bool {
 	case *ssa.Phi:
 		return !slices.ContainsFunc(v.Edges, func(e ssa.Value) bool { return !isCount(e, seen) })
 	case *ssa.Call:
+		if isExtreme(&v.Call) {
+			return !slices.ContainsFunc(v.Call.Args, func(a ssa.Value) bool { return !isCount(a, seen) })
+		}
 		b, ok := v.Call.Value.(*ssa.Builtin)
 		return ok && (b.Name() == "len" || b.Name() == "cap")
 	}
