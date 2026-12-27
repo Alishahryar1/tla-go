@@ -16,7 +16,8 @@ import (
 // The standard library implements errors.As and the functions of fmt with reflection.
 // Here, each call of them gets a function of its own, written for the types at
 // that call and added to the replacement of package errors. So do the calls of the
-// generic functions of package sync, in its replacement.
+// generic functions of package sync, in its replacement, and the builtins in go
+// statements, as a goroutine starts with a function.
 
 // userTypes is the import path of the names for the types at the calls.
 const userTypes = "user"
@@ -85,8 +86,11 @@ func (g *generator) addCalls() {
 					g.ignored[call] = true
 				}
 
-				if call, ok := node.(*ast.CallExpr); ok {
-					g.call(call, generic)
+				switch node := node.(type) {
+				case *ast.CallExpr:
+					g.call(node, generic)
+				case *ast.GoStmt:
+					g.goBuiltin(node.Call, generic)
 				}
 
 				return true
@@ -139,6 +143,43 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 	}
 
 	g.calls[call.Lparen] = generated{pkg, req.name, why, g.needs}
+}
+
+// builtinPrefix starts the names of the functions that only call a builtin.
+const builtinPrefix = "builtin_"
+
+// runsBuiltin reports whether function is one of them.
+func runsBuiltin(function *ssa.Function) bool {
+	return isShim(function) && strings.HasPrefix(function.Name(), builtinPrefix)
+}
+
+// goBuiltin writes a function that does what the builtin in a go statement does.
+func (g *generator) goBuiltin(call *ast.CallExpr, generic bool) {
+	builtin, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Builtin)
+	if !ok || !slices.Contains([]string{builtinClose, builtinClear, builtinDelete}, builtin.Name()) {
+		return
+	}
+
+	req := &request{call: call, name: fmt.Sprintf("%s%d", builtinPrefix, len(g.calls)+1), generic: generic}
+	sig := as[types.Signature](g.pkg.TypesInfo.TypeOf(call.Fun))
+	params, vars := make([]string, sig.Params().Len()), make([]string, sig.Params().Len())
+
+	for index := range params {
+		typ := sig.Params().At(index).Type()
+		if !req.knows(typ) {
+			g.calls[call.Lparen] = generated{pathErrors, req.name, "go " + builtin.Name() + " with " + dependent, ""}
+
+			return
+		}
+
+		vars[index] = fmt.Sprintf("v%d", index+1)
+		params[index] = vars[index] + " " + g.alias(typ)
+	}
+
+	fmt.Fprintf(g.src[pathErrors], "func %s(%s) { %s(%s) }\n\n",
+		req.name, strings.Join(params, ", "), builtin.Name(), strings.Join(vars, ", "))
+
+	g.calls[call.Lparen] = generated{pathErrors, req.name, "", ""}
 }
 
 // alias returns a name for typ in the generated file.
@@ -356,11 +397,17 @@ func (p *Package) callee(call *ssa.CallCommon) (*ssa.Function, string) {
 	}
 
 	function := call.StaticCallee()
-	if function == nil {
+	_, builtin := call.Value.(*ssa.Builtin)
+
+	if function == nil && !builtin {
 		return nil, ""
 	}
 
 	single, ok := p.calls[call.Pos()]
+	if !ok && builtin {
+		return nil, ""
+	}
+
 	if !ok {
 		return p.function(function), ""
 	}

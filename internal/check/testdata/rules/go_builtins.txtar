@@ -1,0 +1,60 @@
+-- header --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var x int
+var c = make(chan int)
+var m = map[int]int{1: 1}
+var s = []int{1}
+-- closing --
+//want ok
+//tla:model
+func model() { go close(c); <-c }
+-- closing one direction --
+//want ok
+//tla:model
+func model() { var out chan<- int = c; go close(out); <-c }
+-- closing twice --
+//want panic: close of closed channel
+//tla:model
+func model() { go close(c); close(c) }
+-- closing nil --
+//want panic: close of nil channel
+//tla:model
+func model() { var none chan int; go close(none); <-c }
+-- the channel at the go statement --
+//want ok
+//tla:model
+func model() { d := c; go close(d); d = nil; <-c }
+-- closing orders memory --
+//want ok
+//tla:model
+func model() { x = 1; go close(c); <-c; x = 2 }
+-- deleting during a read --
+//want data race
+//tla:model
+func model() { go delete(m, 1); x = m[1] }
+-- deleting alone --
+//want ok
+//tla:model
+func model() { go delete(m, 1) }
+-- clearing a map during a read --
+//want data race
+//tla:model
+func model() { go clear(m); x = m[1] }
+-- clearing a slice during a read --
+//want data race
+//tla:model
+func model() { go clear(s); x = s[0] }
+-- in a generic function --
+//want unsupported: a type that may depend on a type parameter
+func shut[T any](c chan T) { go close(c) }
+//tla:model
+func model() { shut(c); <-c }
+-- in a generic function with a known type --
+//want ok
+func shut[T any](T) { go close(c) }
+//tla:model
+func model() { shut(1); <-c }

@@ -1,0 +1,64 @@
+-- header --
+package p
+
+import (
+	"encoding/binary"
+	"sync"
+)
+
+var mu sync.Mutex
+var x int
+var b = make([]byte, 8)
+-- a number written while it is read --
+//want data race
+//tla:model
+func model() { go func() { binary.LittleEndian.PutUint64(b, 7) }(); x = int(binary.LittleEndian.Uint64(b)) }
+-- a number written while its last byte is read --
+//want data race
+//tla:model
+func model() { go func() { binary.BigEndian.PutUint32(b, 7) }(); x = int(b[3]) }
+-- a number written while the byte after it is read --
+//want ok
+//tla:model
+func model() { go func() { binary.BigEndian.PutUint32(b, 7) }(); x = int(b[4]) }
+-- a number read while its last byte is written --
+//want data race
+//tla:model
+func model() { go func() { x = int(binary.NativeEndian.Uint16(b)) }(); b[1] = 1 }
+-- two numbers next to each other --
+//want ok
+//tla:model
+func model() {
+	var wg sync.WaitGroup
+	wg.Go(func() { binary.LittleEndian.PutUint32(b, 1) })
+	wg.Go(func() { binary.LittleEndian.PutUint32(b[4:], 1) })
+	wg.Wait()
+	if binary.LittleEndian.Uint64(b) != 1<<32+1 { panic("lost") }
+}
+-- numbers with a lock --
+//want ok
+//tla:model
+func model() {
+	add := func() { mu.Lock(); defer mu.Unlock(); binary.BigEndian.PutUint64(b, binary.BigEndian.Uint64(b)+1) }
+	go add()
+	add()
+	mu.Lock()
+	defer mu.Unlock()
+	if n := binary.BigEndian.Uint64(b); n != 1 && n != 2 { panic("lost") }
+}
+-- too short to write --
+//want panic: index out of range
+//tla:model
+func model() { binary.LittleEndian.PutUint64(b[:7], 1) }
+-- too short to read --
+//want panic: index out of range
+//tla:model
+func model() { x = int(binary.BigEndian.Uint32(b[:3])) }
+-- too short for a varint --
+//want panic: index out of range
+//tla:model
+func model() { binary.PutUvarint(b[:1], 300) }
+-- a size found with reflection --
+//want unsupported: reflect
+//tla:model
+func model() { x = binary.Size(struct{ n int32 }{}) }

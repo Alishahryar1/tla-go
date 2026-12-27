@@ -1,0 +1,71 @@
+// Package binary stands in for parts of the standard package in models. The other
+// parts, such as Uvarint, are translated from their source.
+//
+// These functions read or write all bytes of a number at once.
+package binary
+
+func littleEndian_Uint16(_ struct{}, b []byte) uint16 {
+	_ = &b[1]
+	s := string(b[:2])
+	return uint16(s[0]) | uint16(s[1])<<8
+}
+
+func littleEndian_PutUint16(_ struct{}, b []byte, v uint16) {
+	_ = &b[1]
+	copy(b, []byte{byte(v), byte(v >> 8)})
+}
+
+func littleEndian_Uint32(_ struct{}, b []byte) uint32 {
+	_ = &b[3]
+	s := string(b[:4])
+	return uint32(s[0]) | uint32(s[1])<<8 | uint32(s[2])<<16 | uint32(s[3])<<24
+}
+
+func littleEndian_PutUint32(_ struct{}, b []byte, v uint32) {
+	_ = &b[3]
+	copy(b, []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24)})
+}
+
+func littleEndian_Uint64(_ struct{}, b []byte) uint64 {
+	_ = &b[7]
+	s := string(b[:8])
+	return uint64(s[0]) | uint64(s[1])<<8 | uint64(s[2])<<16 | uint64(s[3])<<24 | uint64(s[4])<<32 | uint64(s[5])<<40 | uint64(s[6])<<48 | uint64(s[7])<<56
+}
+
+func littleEndian_PutUint64(_ struct{}, b []byte, v uint64) {
+	_ = &b[7]
+	copy(b, []byte{byte(v), byte(v >> 8), byte(v >> 16), byte(v >> 24), byte(v >> 32), byte(v >> 40), byte(v >> 48), byte(v >> 56)})
+}
+
+func bigEndian_Uint16(_ struct{}, b []byte) uint16 {
+	_ = &b[1]
+	s := string(b[:2])
+	return uint16(s[0])<<8 | uint16(s[1])
+}
+
+func bigEndian_PutUint16(_ struct{}, b []byte, v uint16) {
+	_ = &b[1]
+	copy(b, []byte{byte(v >> 8), byte(v)})
+}
+
+func bigEndian_Uint32(_ struct{}, b []byte) uint32 {
+	_ = &b[3]
+	s := string(b[:4])
+	return uint32(s[0])<<24 | uint32(s[1])<<16 | uint32(s[2])<<8 | uint32(s[3])
+}
+
+func bigEndian_PutUint32(_ struct{}, b []byte, v uint32) {
+	_ = &b[3]
+	copy(b, []byte{byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+}
+
+func bigEndian_Uint64(_ struct{}, b []byte) uint64 {
+	_ = &b[7]
+	s := string(b[:8])
+	return uint64(s[0])<<56 | uint64(s[1])<<48 | uint64(s[2])<<40 | uint64(s[3])<<32 | uint64(s[4])<<24 | uint64(s[5])<<16 | uint64(s[6])<<8 | uint64(s[7])
+}
+
+func bigEndian_PutUint64(_ struct{}, b []byte, v uint64) {
+	_ = &b[7]
+	copy(b, []byte{byte(v >> 56), byte(v >> 48), byte(v >> 40), byte(v >> 32), byte(v >> 24), byte(v >> 16), byte(v >> 8), byte(v)})
+}
