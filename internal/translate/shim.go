@@ -107,6 +107,7 @@ func isAtomic(fn *ssa.Function) bool { return isShim(fn) && strings.HasPrefix(fn
 // shimText is what steps in a replacement do, as far as reports show them.
 var shimText = map[string]string{
 	"atomicErr":    "check a context's Err",
+	"atomicCause":  "check a context's Cause",
 	"atomicCancel": "cancel a context",
 	"atomicExpire": "timeout of a context",
 	"begin":        "call a sync.Once",

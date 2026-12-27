@@ -323,8 +323,6 @@ func TestUnsupported(t *testing.T) {
 		{"errors.As as a value", "", `f := errors.As; f(nil, nil)`, "calling errors.As, which has no model"},
 		{"target that is not an error", "", `errors.As(errors.New("a"), &x)`, "errors.As with a target of type *int"},
 		{"target of unknown type", "var target any", `errors.As(errors.New("a"), target)`, "errors.As with a target of type any"},
-		{"deadline of a context", "", "if _, ok := context.TODO().Deadline(); ok { x = 1 }", "Deadline"},
-		{"cause of a context", "", "if context.Cause(context.TODO()) != nil { x = 1 }", "calling context.Cause, which has no model"},
 		{"function of another package as a value", "var f = runtime.GC", "f()", "using runtime.GC"},
 		{"interface of another package", "var i any = new(runtime.Error)", "if i != nil { i.(func())() }; runtime.GC()", "which has no model"},
 		{"recursion in an invariant", "func down(n int) bool { return n == 0 || down(n-1) }\n//tla:invariant\nfunc inv() bool { return down(x) }", "x = 1", "recursion in an invariant"},

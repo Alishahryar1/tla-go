@@ -73,6 +73,8 @@ type clockUse struct {
 
 	fromInts bool // whether the program makes times from integers
 	exact    bool // whether it can tell how far apart two times are, however far
+
+	deadlines bool // whether contexts keep their deadlines
 }
 
 func (u *clockUse) size() int {
@@ -80,7 +82,7 @@ func (u *clockUse) size() int {
 		return 0
 	}
 	n := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
-	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact} {
+	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines} {
 		if is {
 			n++
 		}
@@ -145,6 +147,12 @@ func (c *compiler) clockCall(r *run, in *ssa.Call, name string) (string, bool) {
 	switch name {
 	case "timed":
 		r.top().env[in] = strings.ToUpper(fmt.Sprint(clock.used))
+		return "", true
+	case "hasDeadlines":
+		r.top().env[in] = strings.ToUpper(fmt.Sprint(clock.deadlines))
+		return "", true
+	case "needDeadlines":
+		clock.used, clock.deadlines = true, true
 		return "", true
 	case "readClock":
 		c.onlyInSteps(r, c.pos(in))

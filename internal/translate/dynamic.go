@@ -168,9 +168,6 @@ func (c *compiler) evaluate(r *run, call ssa.CallInstruction) (callee string, ar
 	if fn != nil {
 		c.needsBody(fn, pos, "calling")
 	}
-	if common.IsInvoke() && common.Method.Pkg() != nil && common.Method.Pkg().Path() == "context" && common.Method.Name() == "Deadline" {
-		c.unsupported(pos, "the Deadline of a context")
-	}
 	if hasCallee(common) {
 		callee = c.operand(r, common.Value, pos)
 	}
