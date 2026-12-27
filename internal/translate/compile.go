@@ -560,9 +560,7 @@ func (c *compiler) execShared(r *run, b *ssa.BasicBlock, i int, op Op, args []ss
 	pos := c.pos(instr)
 	switch op {
 	case Spawn:
-		if r.mode != stepping {
-			c.unsupported(pos, "a go statement in %s", r.mode)
-		}
+		c.onlyInSteps(r, pos)
 		c.evaluate(r, instr.(*ssa.Go))
 		return c.stop(r, shared, b, i, nil), true
 	case Atomic:

@@ -127,7 +127,7 @@ package could not be checked.
 | `bytes`     | `IndexByte`                                                                                                               | Everything else                  |
 | `errors`    | Everything                                                                                                                |                                  |
 | `fmt`       | `Errorf` and `Sprintf` with a constant format and `%v`, `%d`, `%s`, `%t` and `%T`, plus `%w` in `Errorf`                  | Everything else                  |
-| `context`   | `WithCancel`, `WithTimeout`, `WithValue`                                                                                  | Deadlines and the rest           |
+| `context`   | Everything                                                                                                                |                                  |
 | `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix` times, comparing times | Dates, formatting and time zones |
 
 Calls to other packages are followed into their source: other packages of your
@@ -153,6 +153,9 @@ affect the model.
   A limit that is worked out in another way than by multiplying or dividing, such as
   `limit - 5`, may not be tried, so a bug that depends on it can be missed.
   Programs always start at the same moment in 2023.
+- **Deadlines of contexts** make a check much slower if several contexts with
+  timeouts are nested, so they are kept only if the program calls `Deadline` or
+  `WithDeadline`.
 - **Endless loops** can be checked if they come back to an earlier state. One that
   makes a new timer or channel each time around, such as with `time.After`, never
   does. Then the check gives up after `-timeout`.

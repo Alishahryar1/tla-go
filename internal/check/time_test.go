@@ -320,7 +320,6 @@ func inv() bool { return t.Stop() || true`, "an invariant that does more than re
 var ctx, cancel = context.WithCancel(context.Background())
 //tla:invariant
 func inv() bool { cancel(); return true`, "an invariant that does more than read variables"},
-		{"context deadline", `ctx, _ := context.WithTimeout(context.Background(), 1); ctx.Deadline()`, "the Deadline of a context"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

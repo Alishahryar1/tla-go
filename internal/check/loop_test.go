@@ -137,6 +137,7 @@ func TestTimesAreRemembered(t *testing.T) {
 		{"a fixed moment besides Unix times", "", "at := time.Now().UnixNano()", "time.Now().UnixNano() > at && time.Now().After(time.Unix(1700000000, 0).Add(4*time.Second))"},
 		{"a fixed moment in a variable", "var from int64 = 1700000005", "", "time.Now().Equal(time.Unix(from, 0))"},
 		{"a fixed Unix time", "", "", "time.Now().Unix() == 1700000005"},
+		{"deadline", "", "ctx, stop := context.WithTimeout(context.Background(), time.Minute); defer stop()", "func() bool { at, _ := ctx.Deadline(); return time.Until(at) == 55*time.Second }()"},
 		{"later Unix time", "", "at := max(time.Now().Unix(), 5)", "time.Now().Unix()-at == 5"},
 		{"later of two Unix times", "", "at := time.Now().Unix(); time.Sleep(time.Second); at = max(at, time.Now().Unix())", "time.Now().Unix()-at == 5"},
 		{"earlier of two Unix times", "", "at := time.Now().Unix()", "min(time.Now().Unix(), at+9)-at == 5"},
