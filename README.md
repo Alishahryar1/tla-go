@@ -131,6 +131,7 @@ package could not be checked.
 | `bytes`     | Everything, including `Buffer` and `Reader`                                                                               |                                  |
 | `errors`    | Everything                                                                                                                |                                  |
 | `fmt`       | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`   | Everything else                  |
+| `log`       | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                          | `Fatal`, other writers           |
 | `context`   | Everything                                                                                                                |                                  |
 | `time`      | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `In`, comparing times | Dates and formatting             |
 

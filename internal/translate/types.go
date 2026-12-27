@@ -33,6 +33,8 @@ const (
 	pathAtomic  = "sync/atomic"
 	pathErrors  = "errors"
 	pathSync    = "sync"
+	pathLog     = "log"
+	pathOS      = "os"
 	pathStrings = "strings"
 	pathBytes   = "bytes"
 	pathMath    = "math"

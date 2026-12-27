@@ -127,7 +127,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 		why = g.callOnce(req)
 	default:
 		form, ok := formatOf(method)
-		if !ok {
+		if !ok || form.takesSlice(call) {
 			return
 		}
 
@@ -287,9 +287,14 @@ func (g *generator) known(typ types.Type, name string) bool {
 // hasFormatter reports whether there is a type with a Format method. Its values,
 // which any interface may hold, format themselves.
 func (g *generator) hasFormatter() bool {
-	formatter := interfaceType(g.pkg.Imports["fmt"].Types.Scope().Lookup("Formatter").Type())
-
 	for _, pkg := range g.pkgs {
+		format := pkg.Imports["fmt"]
+		if format == nil { // whose types the method has in its signature
+			continue
+		}
+
+		formatter := interfaceType(format.Types.Scope().Lookup("Formatter").Type())
+
 		for _, obj := range pkg.TypesInfo.Defs {
 			name, ok := obj.(*types.TypeName)
 			if !ok || types.IsInterface(name.Type()) {

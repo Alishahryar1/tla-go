@@ -1,0 +1,71 @@
+// Package log stands in for parts of the standard package in models. Loggers write only
+// to the terminal or nowhere, so that nobody in the program sees their text. Direct calls
+// that print get functions of their own, like those of package fmt.
+package log
+
+import (
+	"errors"
+	"log"
+)
+
+// writer is an io.Writer.
+type writer interface {
+	Write(p []byte) (n int, err error)
+}
+
+// logger is a log.Logger. It starts with the same fields.
+type logger struct {
+	locked bool
+	out    writer
+}
+
+// loggerOf only changes the type.
+func loggerOf(l *log.Logger) *logger
+
+// typeName returns the name of the type of what v holds. The translator knows it.
+func typeName(v any) string
+
+// refuse stops the check, as nothing here knows the time that is in the text, once
+// the program looks at its result.
+func refuse() bool
+
+func Logger_SetOutput(l *log.Logger, w writer) {
+	name := typeName(w)
+	if name != "*os.File" && name != "io.discard" && refuse() {
+		return
+	}
+	loggerOf(l).out = w
+}
+
+func Logger_Writer(l *log.Logger) writer { return loggerOf(l).out }
+
+func Logger_Output(l *log.Logger, calldepth int, s string) error {
+	exists(l)
+	return nil
+}
+
+func Output(calldepth int, s string) error { return nil }
+
+// exists panics if l is nil.
+func exists(l *log.Logger) { _ = *loggerOf(l) }
+
+func Logger_Print(l *log.Logger, v ...any) {
+	exists(l)
+	errors.Print_All(v)
+}
+
+func Logger_Println(l *log.Logger, v ...any) {
+	exists(l)
+	errors.Print_All(v)
+}
+
+func Logger_Printf(l *log.Logger, format string, v ...any) {
+	exists(l)
+	errors.Print_All(v)
+}
+
+func Print(v ...any) { errors.Print_All(v) }
+
+func Println(v ...any) { errors.Print_All(v) }
+
+func Printf(format string, v ...any) { errors.Print_All(v) }

@@ -1,0 +1,11 @@
+// Package os stands in for parts of the standard package in models: the terminal, whose
+// text nobody in the program sees.
+package os
+
+import "os"
+
+var Stdout, Stderr = new(os.File), new(os.File)
+
+func File_Write(f *os.File, b []byte) (n int, err error) { return len(b), nil }
+
+func File_WriteString(f *os.File, s string) (n int, err error) { return len(s), nil }
