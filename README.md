@@ -197,7 +197,7 @@ go test ./...
 ```
 
 Install [pre-commit](https://pre-commit.com) and turn on the hooks, which run
-`go fmt`, `go mod tidy` and `go vet` before each commit:
+`go fmt`, `go mod tidy` and `golangci-lint` before each commit:
 
 ```shell
 pre-commit install
