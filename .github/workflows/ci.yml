@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  TEST_SHARDS: 4 # how many machines share the tests
+  TEST_SHARDS: 8 # how many machines share the tests
 
 # The jobs go build, go test, go vet, go mod tidy and go fmt are required checks
 # in the rules of the main branch: renaming one here blocks merging until the
