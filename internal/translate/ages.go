@@ -412,10 +412,11 @@ func (c *compiler) checkCall(call *ssa.Call) {
 		c.measureMarker(call.Call.Args[1])
 	}
 
-	function := call.Call.StaticCallee()
-	if function != nil && c.uses.clock.used && isFloat(call.Type()) && isDuration(call.Call.Args[0].Type()) {
+	if c.uses.clock.used && durationToFloat(call) {
 		c.uses.clock.mixed = true
 	}
+
+	function := call.Call.StaticCallee()
 
 	if function == nil || isShim(call.Parent()) ||
 		!slices.Contains([]string{"time.Unix", "time.UnixMilli", "time.UnixMicro"}, function.String()) {
@@ -426,6 +427,14 @@ func (c *compiler) checkCall(call *ssa.Call) {
 	if !slices.ContainsFunc(call.Call.Args, func(arg ssa.Value) bool { return !isConst(arg) }) {
 		c.uses.clock.mixed = true
 	}
+}
+
+// durationToFloat reports whether call may turn a duration into a float, as its method
+// Seconds does.
+func durationToFloat(call *ssa.Call) bool {
+	args := call.Call.Args
+
+	return call.Call.StaticCallee() != nil && isFloat(call.Type()) && len(args) > 0 && isDuration(args[0].Type())
 }
 
 func isConst(val ssa.Value) bool {

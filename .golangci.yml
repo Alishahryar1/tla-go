@@ -14,11 +14,19 @@ linters:
           list-mode: strict
           allow:
             - $gostd
+            - github.com/cenkalti/backoff
             - github.com/eapache/go-resiliency
+            - github.com/gammazero/workerpool
             - github.com/golang/groupcache
+            - github.com/hashicorp/go-multierror
             - github.com/hashicorp/golang-lru
             - github.com/jackc/puddle
+            - github.com/jellydator/ttlcache
+            - github.com/juju/ratelimit
+            - github.com/oklog/run
+            - github.com/orcaman/concurrent-map
             - github.com/patrickmn/go-cache
+            - github.com/samber/lo
             - github.com/sony/gobreaker
             - github.com/sourcegraph/conc
             - go.uber.org/ratelimit

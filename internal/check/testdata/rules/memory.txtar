@@ -129,3 +129,33 @@ func model() { go set(); go use() }
 //want panic: full
 //tla:model
 func model() { defer totalMu.Unlock(); totalMu.Lock(); if acct.balance == 100 { panic("full") } }
+-- returning a named result that others read --
+//want ok
+func made() (n int) { n = 1; go func() { x := n; totalMu.Lock(); total = x; totalMu.Unlock() }(); return n }
+//tla:model
+func model() { made() }
+-- returning two of them --
+//want ok
+func made() (n, m int) { n, m = 1, 2; go func() { x := n + m; totalMu.Lock(); total = x; totalMu.Unlock() }(); return n, m }
+//tla:model
+func model() { if n, m := made(); n != 1 || m != 2 { panic("wrong") } }
+-- returning them the other way round --
+//want data race
+func made() (n, m int) { n, m = 1, 2; go func() { x := n + m; totalMu.Lock(); total = x; totalMu.Unlock() }(); return m, n }
+//tla:model
+func model() { made() }
+-- returning another value than the one that others read --
+//want data race
+func made() (n int) { n = 1; go func() { x := n; totalMu.Lock(); total = x; totalMu.Unlock() }(); return 2 }
+//tla:model
+func model() { made() }
+-- returning what others write --
+//want data race
+func made() (n int) { go func() { n = 1 }(); return n }
+//tla:model
+func model() { made() }
+-- returning a named result that a deferred call changes --
+//want ok
+func made() (n int) { n = 1; defer func() { n++ }(); return n }
+//tla:model
+func model() { if made() != 2 { panic("wrong") } }

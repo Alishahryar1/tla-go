@@ -106,7 +106,9 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 	case *ssa.UnOp:
 		return sharedUnOp(inst)
 	case *ssa.Store:
-		return Write, []ssa.Value{inst.Addr}
+		if !returnsItself(inst) {
+			return Write, []ssa.Value{inst.Addr}
+		}
 	case *ssa.Send:
 		return Send, []ssa.Value{inst.Chan}
 	case *ssa.Select:
@@ -122,6 +124,21 @@ func sharedOp(instr ssa.Instruction) (Op, []ssa.Value) {
 	}
 
 	return sharedMapOp(instr)
+}
+
+// returnsItself reports whether store is where a statement such as "return err" sets
+// the result err to itself. Go never does that, as others may be reading it: see issue
+// 4014 of Go.
+func returnsItself(store *ssa.Store) bool {
+	load, isUnary := store.Val.(*ssa.UnOp)
+	if !isUnary || load.Op != token.MUL || load.X != store.Addr {
+		return false
+	}
+
+	instrs := store.Block().Instrs
+	ret, returns := instrs[len(instrs)-1].(*ssa.Return)
+
+	return returns && ret.Pos() == store.Pos()
 }
 
 func sharedUnOp(inst *ssa.UnOp) (Op, []ssa.Value) {
