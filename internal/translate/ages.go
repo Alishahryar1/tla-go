@@ -413,6 +413,10 @@ func (c *compiler) checkCall(call *ssa.Call) {
 	}
 
 	function := call.Call.StaticCallee()
+	if function != nil && c.uses.clock.used && isFloat(call.Type()) && isDuration(call.Call.Args[0].Type()) {
+		c.uses.clock.mixed = true
+	}
+
 	if function == nil || isShim(call.Parent()) ||
 		!slices.Contains([]string{"time.Unix", "time.UnixMilli", "time.UnixMicro"}, function.String()) {
 		return
@@ -649,6 +653,11 @@ func isLength(call *ssa.CallCommon) bool {
 // checkConversion calls mixes for a conversion of val to a type that cannot hold
 // all of it.
 func (c *compiler) checkConversion(val ssa.Value, typ types.Type) {
+	if isFloat(typ) && isNumber(val.Type()) {
+		c.uses.clock.mixed = c.uses.clock.mixed || c.uses.clock.used && isDuration(val.Type()) && !isConst(val)
+		c.mixes(val)
+	}
+
 	sizes := types.SizesFor("gc", "amd64")
 	if isNumber(val.Type()) && isNumber(typ) &&
 		(isDuration(typ) || sizes.Sizeof(typ) < sizes.Sizeof(val.Type())) {

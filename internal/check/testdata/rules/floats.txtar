@@ -1,0 +1,82 @@
+-- header --
+package p
+
+import (
+	"fmt"
+	"sync"
+	"time"
+)
+
+var mu sync.Mutex
+var f float64
+var n int
+var _ = fmt.Sprint
+var _ = time.Second
+-- shown in reports --
+//want invariant
+//first f = 1.25
+//last f = -2.5
+//tla:model
+func model() { f = 1.25; f = -2.5 }
+//tla:invariant
+func positive() bool { return f >= 0 }
+-- race --
+//want data race: f
+//tla:model
+func model() { go func() { f += 0.5 }(); f += 0.25 }
+-- lost update --
+//want invariant
+var done int
+func add() { mu.Lock(); x := f; mu.Unlock(); mu.Lock(); f = x + 0.5; done++; mu.Unlock() }
+//tla:model
+func model() { go add(); go add() }
+//tla:invariant
+func both() bool { return done < 2 || f == 1 }
+-- no lost update --
+//want ok
+var done int
+func add() { mu.Lock(); f += 0.5; done++; mu.Unlock() }
+//tla:model
+func model() { go add(); go add() }
+//tla:invariant
+func both() bool { return done < 2 || f == 1 }
+-- sent on a channel --
+//want ok
+//tla:model
+func model() { c := make(chan float64, 2); go func() { c <- 1.5; c <- 2; close(c) }(); sum := 0.0; for x := range c { sum += x }; if sum != 3.5 { panic("sum") } }
+-- printed --
+//want ok
+//tla:model
+func model() { var v any = 1.5; mu.Lock(); mu.Unlock(); fmt.Println(f, v, []float64{1}); fmt.Printf("%.2f %6.1f\n", f, v) }
+-- integer that does not fit --
+//want ErrFloat
+//tla:model
+func model() { f = 1e30; mu.Lock(); mu.Unlock(); n = int(f) }
+-- NaN as an integer --
+//want ErrFloat
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); n = int(f / f) }
+-- negative number as an unsigned integer --
+//want ErrFloat
+//tla:model
+func model() { f = -1; mu.Lock(); mu.Unlock(); n = int(uint32(f)) }
+-- NaN as the key of a map --
+//want ErrFloat
+//tla:model
+func model() { m := map[float64]int{}; mu.Lock(); mu.Unlock(); m[f/f] = 1 }
+-- NaN as the key of a map of interfaces --
+//want ErrFloat
+//tla:model
+func model() { m := map[any]int{}; mu.Lock(); mu.Unlock(); m[f/f] = 1 }
+-- time since the start --
+//want ok
+//tla:model
+func model() { start := time.Now(); mu.Lock(); mu.Unlock(); if time.Since(start).Seconds() < 0 { panic("before") } }
+-- text of a number --
+//want unsupported: fmt.Sprint with %v for a value of type float64
+//tla:model
+func model() { n = len(fmt.Sprint(f)) }
+-- complex number --
+//want unsupported: complex
+//tla:model
+func model() { c := complex(f, f); mu.Lock(); mu.Unlock(); n = int(real(c)) }

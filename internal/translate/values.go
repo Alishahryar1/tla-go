@@ -76,6 +76,8 @@ func (c *compiler) literal(known *ssa.Const, pos token.Pos) string {
 		}
 
 		return duration
+	case isFloat(typ):
+		return floatLiteral(known.Value, typ)
 	case c.wide(typ):
 		return wideLiteral(known.Value)
 	default:
@@ -156,7 +158,7 @@ func (c *compiler) extreme(cur *run, call *ssa.Call) (string, string) {
 	typ, pos := call.Type(), c.pos(call)
 
 	name := call.Call.Value.Name()
-	if !isNumber(typ) && !isString(typ) {
+	if !isReal(typ) && !isString(typ) {
 		c.unsupportedf(pos, "the builtin %s with %s", name, typ)
 	}
 
@@ -170,11 +172,16 @@ func (c *compiler) extreme(cur *run, call *ssa.Call) (string, string) {
 	best := c.operand(cur, call.Call.Args[0], pos)
 	for _, arg := range call.Call.Args[1:] {
 		val := c.operand(cur, arg, pos)
-		better := c.operate(oper, typ, types.Typ[types.Bool], pos, val, best)
 
 		var bound string
 
-		bound, best = cur.let(c.name(call), fmt.Sprintf("IF %s THEN %s ELSE %s", better, val, best))
+		if isFloat(typ) {
+			bound, best = cur.let(c.name(call), c.uses.extremeOfFloats(name, val, best))
+		} else {
+			better := c.operate(oper, typ, types.Typ[types.Bool], pos, val, best)
+			bound, best = cur.let(c.name(call), fmt.Sprintf("IF %s THEN %s ELSE %s", better, val, best))
+		}
+
 		bounds.WriteString(bound)
 	}
 
@@ -218,6 +225,10 @@ func (c *compiler) operate(oper token.Token, typ, result types.Type, pos token.P
 // operateOn does the same for types whose values are not integers in TLA+, and for
 // the bit operators.
 func (c *compiler) operateOn(oper token.Token, typ types.Type, left, right string) (string, bool) {
+	if text, ok := c.uses.floatOp(oper, typ, left, right); ok {
+		return text, true
+	}
+
 	switch {
 	case isNumber(typ) && isBitOp(oper):
 		return c.bitOp(oper, typ, left, right), true

@@ -76,6 +76,10 @@ var (
 	ErrFormat = errors.New("a value that is formatted with %v, %s or %T is not supported there " +
 		"(for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
 
+	// ErrFloat means that the result of something depends on the processor, or has no model.
+	ErrFloat = errors.New("a floating-point number does not fit the integer type that it is converted to, " +
+		"or NaN or -0 is the key of a map")
+
 	// ErrEndless means that a loop in an invariant went on for too long.
 	ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check " +
 		"(the limit is about 1000)")
@@ -188,6 +192,7 @@ func reason(err error) error {
 		{translate.PanicError, ErrPanic},
 		{translate.WriteError, ErrWrite},
 		{translate.FormatError, ErrFormat},
+		{translate.FloatError, ErrFloat},
 		{"StackOverflowError", ErrEndless},
 	} {
 		if strings.Contains(failed.Output, known.text) {

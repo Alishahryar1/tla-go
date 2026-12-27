@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"go/types"
 	"go/version"
+	"math"
 
 	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
@@ -14,7 +15,8 @@ import (
 // A time.Duration of more than two seconds has more nanoseconds than TLC's
 // integers can hold. So a duration is <<seconds, nanoseconds>>, where the
 // nanoseconds are from 0 to 999999999. If the seconds do not fit, after 68
-// years, TLC stops with an error.
+// years, TLC stops with an error. Only the longest duration and the longest negative one
+// of Go have values of their own, since programs use them for "forever".
 const durationOperators = `Duration(n) == <<n \div 1000000000, n % 1000000000>>
 Nanoseconds(d) == d[1] * 1000000000 + d[2]
 Longer(x, y) == IF x[1] = y[1] THEN x[2] > y[2] ELSE x[1] > y[1]
@@ -52,6 +54,12 @@ RemDuration(x, y) ==
   IN IF x[1] < 0 THEN NegDuration(n) ELSE n
 `
 
+// The values of the longest duration and of the longest negative one.
+const (
+	longestDuration = "<<2147483647, 1000000000>>"
+	leastDuration   = "<<-2147483647 - 1, 0>>"
+)
+
 func isTime(typ types.Type, name string) bool { return isNamed(typ, pathTime, name) }
 
 func isDuration(typ types.Type) bool { return isTime(typ, "Duration") }
@@ -59,6 +67,13 @@ func isDuration(typ types.Type) bool { return isTime(typ, "Duration") }
 // durationLiteral returns the duration known, if its seconds are in range.
 func durationLiteral(known *ssa.Const) (string, bool) {
 	total, exact := constant.Int64Val(constant.ToInt(known.Value))
+
+	switch total {
+	case math.MaxInt64:
+		return longestDuration, exact
+	case math.MinInt64:
+		return leastDuration, exact
+	}
 
 	secs, nanos := total/second, total%second
 	if nanos < 0 {
@@ -72,6 +87,10 @@ func durationLiteral(known *ssa.Const) (string, bool) {
 // duration out of range, the nearest one in it. Only the sign matters there.
 func nearestDuration(known *ssa.Const) *ssa.Const {
 	if !isDuration(known.Type()) {
+		return known
+	}
+
+	if _, ok := durationLiteral(known); ok {
 		return known
 	}
 
@@ -110,6 +129,8 @@ func durationOp(oper token.Token, left, right string) (string, bool) {
 // convert translates the conversion of expr between types of integers.
 func (c *compiler) convert(expr string, from, target types.Type) string {
 	switch {
+	case isFloat(from) || isFloat(target):
+		return c.convertFloat(expr, from, target)
 	case isDuration(from) && isDuration(target):
 		return expr
 	case c.uses.wide:

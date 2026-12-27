@@ -119,7 +119,7 @@ package could not be checked.
 | Area        | Supported                                                                                                                 | Not yet                          |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
 | Concurrency | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                  |                                  |
-| Types       | Integers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                   | Floating-point numbers           |
+| Types       | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                           | Complex numbers                  |
 | Strings     | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                              |                                  |
 | Functions   | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                              |                                  |
 | `runtime`   | `Goexit`, `Gosched`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                               | Everything else                  |
@@ -170,7 +170,8 @@ affect the model.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
 - **Large integers** wrap around as in Go. If one needs more than 32 bits, the
-  check starts again in a mode that is slower. Durations are limited to 68 years.
+  check starts again in a mode that is slower. Durations are limited to
+  68 years, apart from the longest one, `math.MaxInt64`.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit
   machines. The compiler can choose more for slices that never leave their
   function.
@@ -196,6 +197,11 @@ affect the model.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
   a function of `fmt` panics, that is reported as a panic. Go puts it in the text
   instead.
+- **Floating-point numbers** have exactly the values that they have in Go on amd64.
+  On processors where Go fuses a product and a sum, such as arm64, the last bit can
+  differ. The check stops with an error if a number does not fit the integer type that
+  it is converted to, since the result depends on the processor, and if NaN or -0 is
+  the key of a map.
 - **Printing** to `os.Stdout` or `os.Stderr` works with every format. What is printed
   is not part of the model, unless the program uses the results of the call. But
   the model does read what Go reads to print it, so it finds data races there.

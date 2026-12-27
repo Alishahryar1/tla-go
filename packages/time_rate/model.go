@@ -5,7 +5,7 @@ import "golang.org/x/time/rate"
 
 // Model asks twice at once.
 //
-// want unsupported: values of type golang.org/x/time/rate.Limit
+// want 3428 states
 //
 //tla:model
 func Model() {

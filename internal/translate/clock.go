@@ -32,7 +32,7 @@ import (
 const clockOperators = `NewClock ==
   [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}, kinds |-> KnownKinds]
 \* The longest durations stand for all that are longer. Calculating with them fails.
-Farthest(forward) == IF forward THEN <<2147483647, 1000000000>> ELSE <<-2147483647 - 1, 0>>
+Farthest(forward) == IF forward THEN ` + longestDuration + ` ELSE ` + leastDuration + `
 SetClock(m, to, seen) ==
   [m EXCEPT ![1][Clock] = [@ EXCEPT !.now = to, !.seen = seen, !.marks = {d \in @ : ~Longer(to, d)}]]
 ReadClock(m, to, lasting) == SetClock(m, to, lasting \/ (m[1][Clock].seen /\ to = m[1][Clock].now))

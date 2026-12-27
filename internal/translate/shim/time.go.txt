@@ -349,4 +349,22 @@ func Duration_Nanoseconds(d time.Duration) int64 { return int64(d) }
 
 func Duration_Microseconds(d time.Duration) int64 { return int64(d / time.Microsecond) }
 
+func Duration_Seconds(d time.Duration) float64 { return inUnits(d, time.Second, 9223372036, 854775807) }
+
+func Duration_Minutes(d time.Duration) float64 { return inUnits(d, time.Minute, 153722867, 16854775807) }
+
+func Duration_Hours(d time.Duration) float64 { return inUnits(d, time.Hour, 2562047, 2836854775807) }
+
+// inUnits returns d in units. The longest duration has that many whole units and
+// nanoseconds.
+func inUnits(d, unit time.Duration, whole, rest float64) float64 {
+	switch d {
+	case farthest(true):
+		return whole + rest/float64(unit)
+	case farthest(false):
+		return -(whole + rest/float64(unit))
+	}
+	return float64(d/unit) + float64(d%unit)/float64(unit)
+}
+
 func Duration_Milliseconds(d time.Duration) int64 { return int64(d / time.Millisecond) }

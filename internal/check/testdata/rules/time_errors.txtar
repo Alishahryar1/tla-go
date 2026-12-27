@@ -32,7 +32,11 @@ func model() { t := *time.NewTimer(1); t.Stop() }
 -- too long --
 //want error: the constant
 //tla:model
-func model() { d := time.Duration(1<<63 - 1); if d > 0 { x = 1 } }
+func model() { d := time.Duration(1<<63 - 2); if d > 0 { x = 1 } }
+-- longer than the longest duration --
+//want ErrRange
+//tla:model
+func model() { d := time.Duration(1<<63 - 1); if d + time.Duration(x) > 0 { x = 1 } }
 -- duration as a number in place --
 //want error: converting *time.Duration to *int64
 //tla:model
