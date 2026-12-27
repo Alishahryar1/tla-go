@@ -158,7 +158,7 @@ func model() { mu.Lock(); mu.Unlock(); f() }
 var i any = new(runtime.Error)
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); if i != nil { i.(func())() }; runtime.GC() }
+func model() { mu.Lock(); mu.Unlock(); if i != nil { runtime.GC() } }
 -- recursion in an invariant --
 //want unsupported: recursion in an invariant
 func down(n int) bool { return n == 0 || down(n-1) }

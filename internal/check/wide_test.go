@@ -2,6 +2,7 @@ package check_test
 
 import (
 	"fmt"
+	"math"
 	"testing"
 
 	"github.com/Alishahryar1/tla-go/internal/shard"
@@ -36,7 +37,7 @@ func TestWideOnlyIfNeeded(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			spec, err := pkg.Translate(pkg.Models[0], false)
+			spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: math.MaxInt, Around: nil})
 			if err != nil {
 				t.Fatal(err)
 			}

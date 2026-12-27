@@ -109,22 +109,32 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 	return results, nil
 }
 
-// checkModel checks a model with small integers if that is possible, since TLC is
-// faster with those.
+// checkModel checks a model with small integers and few steps if that is possible, since
+// TLC is faster with those.
 func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function, opts Options) (Result, error) {
-	for _, wide := range []bool{false, true} {
-		spec, err := pkg.Translate(model, wide)
+	const steps = 1000 // most models have less than half of that
+
+	how := translate.Options{Wide: false, Steps: steps, Around: nil}
+
+	for {
+		spec, err := pkg.Translate(model, how)
 		if err != nil {
 			return Result{}, fmt.Errorf("translating it: %w", err)
 		}
 
 		result, err := run(ctx, model.Name(), spec, opts)
-		if spec.Wide || !errors.Is(err, ErrRange) {
+
+		far, isFar := errors.AsType[*translate.FarError](err)
+
+		switch {
+		case isFar:
+			how.Around = append(how.Around, far.Functions...)
+		case errors.Is(err, ErrRange) && !spec.Wide:
+			how.Wide = true
+		default:
 			return result, err
 		}
 	}
-
-	return Result{}, ErrRange
 }
 
 // run runs TLC on spec.
@@ -152,7 +162,7 @@ func runIn(ctx context.Context, dir, model string, spec *translate.Spec, opts Op
 
 	found, err := tlc.Run(ctx, opts.Jar, dir, translate.ModuleName, opts.Workers)
 	if err != nil {
-		return Result{}, reason(err)
+		return Result{}, reason(spec, err)
 	}
 
 	result := Result{Model: model, States: found.States, Violation: nil}
@@ -180,10 +190,15 @@ func write(dir string, spec *translate.Spec) error {
 }
 
 // reason returns what the Go code did if that is why TLC failed.
-func reason(err error) error {
+func reason(spec *translate.Spec, err error) error {
 	failed, ok := errors.AsType[*tlc.Error](err)
 	if !ok {
 		return fmt.Errorf("checking the module: %w", err)
+	}
+
+	stop := spec.Reached(failed.Output)
+	if stop != nil {
+		return fmt.Errorf("the program gets to code that cannot be checked: %w", stop)
 	}
 
 	for _, known := range []struct {

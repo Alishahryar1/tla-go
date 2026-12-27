@@ -130,6 +130,8 @@ func (c *compiler) allPoints() []*point {
 // time it is reached.
 func (c *compiler) point(key pointKey) *point {
 	if known := c.points[key]; known != nil {
+		c.approach(known)
+
 		return known
 	}
 

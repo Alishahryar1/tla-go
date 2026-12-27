@@ -2,8 +2,8 @@
 //
 // It works from go/ssa, not from syntax, so a construct is supported when the
 // SSA instructions it compiles to are. Anything else is reported as an
-// *UnsupportedError: it is never skipped, because a skipped instruction could
-// hide a bug.
+// *UnsupportedError if the program can get to it: it is never skipped, because a
+// skipped instruction could hide a bug.
 package translate
 
 import (

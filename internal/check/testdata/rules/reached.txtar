@@ -1,0 +1,125 @@
+Code that is not supported stops the check if any schedule gets to it, and only then.
+-- header --
+package p
+
+import ("fmt"; "runtime"; "sync"; "time")
+
+var _ = fmt.Sprint
+var _ = runtime.GC
+var _ = time.Now
+var mu sync.Mutex
+var x int
+var never bool
+type worker interface { work() }
+type good struct{}
+func (good) work() { x++ }
+type bad struct{}
+func (bad) work() { runtime.GC() }
+-- a branch that is not taken --
+//want ok
+//tla:model
+func model() { if never { runtime.GC() }; mu.Lock(); x++; mu.Unlock() }
+-- a branch that is taken --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() { if !never { runtime.GC() }; mu.Lock(); x++; mu.Unlock() }
+-- a branch that only one schedule takes --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() {
+	go func() { mu.Lock(); x = 1; mu.Unlock() }()
+	mu.Lock()
+	seen := x
+	mu.Unlock()
+	if seen == 1 { runtime.GC() }
+}
+-- a violation without it --
+//want deadlock
+//tla:model
+func model() { if never { runtime.GC() }; mu.Lock(); mu.Lock() }
+-- a violation after it --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() { runtime.GC(); mu.Lock(); mu.Lock() }
+-- a result that nobody uses --
+//want unsupported: which has no model
+//tla:model
+func model() { _ = runtime.NumGoroutine() }
+-- one of two places --
+//want unsupported: calling runtime.ReadMemStats
+//at other.go
+//tla:model
+func model() { if never { runtime.GC() }; other() }
+-- one of two places: other.go --
+package p
+import "runtime"
+func other() { runtime.ReadMemStats(nil) }
+-- a function that is not called --
+//want ok
+func collect() { mu.Lock(); defer mu.Unlock(); runtime.GC() }
+//tla:model
+func model() { f := collect; if never { f() }; x++ }
+-- a method of another type --
+//want ok
+//tla:model
+func model() { all := []worker{good{}, bad{}}; all[0].work() }
+-- the method of that type --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() { all := []worker{good{}, bad{}}; all[1].work() }
+-- a goroutine that is not started --
+//want ok
+//tla:model
+func model() { if never { go runtime.GC() }; x++ }
+-- a goroutine that is started --
+//want unsupported: which has no model
+//tla:model
+func model() { go runtime.GC(); x++ }
+-- a deferred call that is not reached --
+//want ok
+//tla:model
+func model() { if never { defer runtime.GC() }; x++ }
+-- a deferred builtin that is not reached --
+//want ok
+var m map[int]int
+//tla:model
+func model() { defer mu.Unlock(); mu.Lock(); if never { defer clear(m) }; x++ }
+-- a deferred call that is reached --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() { for range 2 { defer runtime.GC() }; x++ }
+-- an operation on memory --
+//want ok
+var m map[complex128]int
+//tla:model
+func model() { if never { m[0] = 1 }; x++ }
+-- a channel --
+//want ok
+var c chan complex128
+//tla:model
+func model() { if never { select { case <-c: case c <- 1: } }; x++ }
+-- a channel that is used --
+//want unsupported: values of type complex128
+var c = make(chan complex128, 1)
+//tla:model
+func model() { x++; c <- 1 }
+-- a value that depends on the way --
+//want ok
+var z complex128
+//tla:model
+func model() { v := 1; if never { if z == 1 { v = 2 } }; mu.Lock(); x = v; mu.Unlock() }
+-- a date in a log line --
+//want ok
+//tla:model
+func model() { if never { println(time.Now().Format(time.RFC3339)) }; x++ }
+-- a panic before it --
+//want panic: divide by zero
+//tla:model
+func model() { _ = 1 / x; runtime.GC() }
+-- in an invariant --
+//want unsupported: recursion in an invariant
+func down(n int) bool { return n == 0 || down(n-1) }
+//tla:invariant
+func inv() bool { return !never || down(x) }
+//tla:model
+func model() { mu.Lock(); mu.Unlock(); x = 1 }

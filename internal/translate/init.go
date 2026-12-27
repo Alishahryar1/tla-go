@@ -34,7 +34,8 @@ func (c *compiler) initFrames() []string {
 	for i, init := range inits {
 		for _, name := range slices.Sorted(maps.Keys(pkgs[i].Members)) {
 			if global, ok := pkgs[i].Members[name].(*ssa.Global); ok && rel.has(global) {
-				c.global(global, global.Pos())
+				// If it is not supported, whatever uses it finds that too.
+				_ = catchUnsupported(func() { c.global(global, global.Pos()) })
 			}
 		}
 

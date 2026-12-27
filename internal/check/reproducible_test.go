@@ -2,6 +2,7 @@ package check_test
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"slices"
 	"strings"
@@ -97,7 +98,7 @@ func translated(t *testing.T, dir string) string {
 	var text strings.Builder
 
 	for _, model := range pkg.Models {
-		spec, err := pkg.Translate(model, false)
+		spec, err := pkg.Translate(model, translate.Options{Wide: false, Steps: math.MaxInt, Around: nil})
 		if err != nil {
 			t.Fatal(err)
 		}

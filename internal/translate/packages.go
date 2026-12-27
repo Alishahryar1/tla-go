@@ -202,17 +202,20 @@ func (p *Package) inShim(pos token.Pos) bool {
 func (c *compiler) outsideLibrary(pos token.Pos) (token.Pos, *ssa.Function) {
 	var called *ssa.Function
 
+	// A function is entered after the one that calls it, or that it is a literal in.
+	before := len(c.entries)
+
 	for c.pkg.inLibrary(pos) || c.pkg.inShim(pos) {
 		var inner *entry // the innermost function around pos
 
-		for index, entry := range c.entries {
+		for index, entry := range c.entries[:before] {
 			syntax := entry.fn.Syntax()
 			if syntax == nil || pos < syntax.Pos() || pos >= syntax.End() {
 				continue
 			}
 
 			if inner == nil || syntax.Pos() > inner.fn.Syntax().Pos() {
-				inner = &c.entries[index]
+				inner, before = &c.entries[index], index
 			}
 		}
 
