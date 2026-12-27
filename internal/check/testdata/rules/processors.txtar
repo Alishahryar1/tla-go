@@ -1,0 +1,72 @@
+Programs that ask for the number of processors or for a time zone, or show values as
+they look in Go code.
+-- header --
+package p
+
+import ("errors"; "fmt"; "runtime"; "time")
+
+var _ = errors.New
+var _ = fmt.Sprint
+var _ = runtime.Gosched
+var _ = time.Second
+type box struct { n int }
+var x int
+var u uint = 1
+-- as many goroutines as processors --
+//want panic: all
+var tokens = make(chan int, runtime.GOMAXPROCS(0))
+//tla:model
+func model() { for range runtime.NumCPU() { go func() { tokens <- 1 }() }; for range runtime.NumCPU() { <-tokens }; panic("all") }
+-- setting the number --
+//want ok
+//tla:model
+func model() { if old := runtime.GOMAXPROCS(4); old != runtime.NumCPU() || runtime.GOMAXPROCS(-1) != 4 { panic("wrong") } }
+-- time zones --
+//want ok
+var zone = time.Local
+//tla:model
+func model() { now := time.Now(); if !now.In(zone).Equal(now) || !now.In(time.UTC).Equal(now) || zone != time.Local || time.UTC == time.Local { panic("wrong") } }
+-- no time zone --
+//want panic: time: missing Location in call to Time.In
+//tla:model
+func model() { time.Now().In(nil) }
+-- texts of plain values --
+//want ok
+//tla:model
+func model() { var v any = 5; if s := fmt.Sprintf("%#v %#v %#v %#v", -3, true, v, any(nil)); s != "-3 true 5 <nil>" { panic(s) } }
+-- a text that is not needed --
+//want ok
+func run(task any) { switch task := task.(type) { case func(): task(); default: panic(fmt.Sprintf("unsupported type: %#v", task)) } }
+//tla:model
+func model() { defer func() { recover() }(); run(func() { x++ }) }
+-- a text that is needed --
+//want ErrFormat
+func run(task any) string { return fmt.Sprintf("%#v", task) }
+//tla:model
+func model() { x = len(run(box{1})) }
+-- an error in Go syntax --
+//want ErrFormat
+//tla:model
+func model() { x = len(fmt.Sprintf("%#v", errors.New("no"))) }
+-- unsigned numbers look different --
+//want unsupported: fmt.Sprintf with %#v for a value of type uint
+//tla:model
+func model() { x = len(fmt.Sprintf("%#v", u)) }
+-- bytes in a text of a generic function --
+//want ok
+func f[T any](v T, b []byte) (T, error) { return v, fmt.Errorf("%s!", b) }
+//tla:model
+func model() { if _, err := f(1, []byte("no")); err.Error() != "no!" { panic("wrong") } }
+-- a type parameter in a text --
+//want ok
+type name string
+func (n name) String() string { return "<" + string(n) + ">" }
+func f[T any](v T) string { fmt.Println(v); return fmt.Sprintf("%v", v) }
+func g[T int | bool](v T) string { return fmt.Sprintf("%#v %T", v, v) }
+//tla:model
+func model() { if s := f(1) + f("a") + f(name("b")) + g(2) + g(true); s != "1a<b>2 inttrue bool" { panic(s) } }
+-- bytes in a text while they change --
+//want data race
+var b = []byte("no")
+//tla:model
+func model() { go func() { b[0] = 'g' }(); x = len(fmt.Sprintf("%s", b)) }

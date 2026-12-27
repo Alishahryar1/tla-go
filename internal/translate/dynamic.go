@@ -305,30 +305,43 @@ func (u *usage) typeNameOf(val string) string {
 	return out.String()
 }
 
-// textOf returns the text of the interface value val if it holds a string or, if
-// basic, a number or boolean. For other types, the check fails.
-func (u *usage) textOf(val string, basic bool) string {
+// textOf returns the text of the interface value val as the function called name in the
+// replacement of package errors does. The check fails for values of other types.
+func (u *usage) textOf(val, name string) string {
+	shows := map[string]func(types.Type) bool{
+		"basicText": isBasicText, "stringText": isString, "plainText": isPlainText,
+	}[name]
+
 	var out strings.Builder
 
 	for index, typ := range u.types {
-		var text string
-
-		switch {
-		case !u.boxed[index+1]:
-		case isString(typ):
-			text = val + "[2]"
-		case basic && isInt(typ):
-			text = u.text(val+"[2]", typ)
-		case basic && isBool(typ):
-			text = fmt.Sprintf(`IF %s[2] THEN "true" ELSE "false"`, val)
-		}
-
-		if text != "" {
-			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, index+1, text)
+		if u.boxed[index+1] && shows(typ) {
+			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, index+1, u.basicText(val+"[2]", typ))
 		}
 	}
 
 	return fmt.Sprintf("%sAssert(FALSE, %q)", out.String(), FormatError)
+}
+
+// basicText returns the text of val, a string, number or boolean of type typ.
+func (u *usage) basicText(val string, typ types.Type) string {
+	switch {
+	case isString(typ):
+		return val
+	case isBool(typ):
+		return fmt.Sprintf(`IF %s THEN "true" ELSE "false"`, val)
+	default:
+		return u.text(val, typ)
+	}
+}
+
+func isBasicText(typ types.Type) bool { return isString(typ) || isInt(typ) || isBool(typ) }
+
+// isPlainText reports whether values of type typ look the same with %#v and %d or %t.
+func isPlainText(typ types.Type) bool {
+	basic, ok := typ.(*types.Basic)
+
+	return ok && (isInt(basic) && !isUnsigned(basic) && !isFloat(basic) || isBool(basic))
 }
 
 // target is a function that a call through a value can run, and the number of

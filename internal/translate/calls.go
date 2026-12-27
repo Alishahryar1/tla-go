@@ -258,7 +258,15 @@ func (g *generator) formatBasic(verb rune, typ types.Type, val string) (formatte
 		return formatted{g.alias(typ), val, false}, true
 	}
 
+	if verb == 's' && isBytes(typ) {
+		return formatted{g.alias(typ), "atomicBytes(" + val + ")", false}, true
+	}
+
 	return formatted{g.alias(typ), "string(" + val + ")", false}, isString(typ)
+}
+
+func isBytes(typ types.Type) bool {
+	return isSlice(typ) && types.Identical(sliceType(typ).Elem(), types.Typ[types.Byte])
 }
 
 // known reports whether formatting a value of type typ only runs its method name,
@@ -320,7 +328,9 @@ func hasNoTypeParams(typ types.Type) bool {
 	switch typ := types.Unalias(typ).(type) {
 	case *types.Basic:
 		return true
-	case *types.Pointer:
+	case *types.Map:
+		return hasNoTypeParams(typ.Key()) && hasNoTypeParams(typ.Elem())
+	case interface{ Elem() types.Type }: // a pointer, slice, array or channel
 		return hasNoTypeParams(typ.Elem())
 	case *types.Interface:
 		return typ.Empty()

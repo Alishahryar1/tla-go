@@ -117,10 +117,24 @@ func look[T any](s []T) {}
 // belong to, if nobody sees the text.
 func unseen(any) string { return "" }
 
+// atomicBytes returns the text in b, for %s.
+func atomicBytes(b []byte) string { return string(b) }
+
 // basicText returns the text of a number, string or boolean, and stringText that
 // of a string. The check fails for other values. The translator knows them.
 func basicText(v any) string
 func stringText(v any) string
+
+// goText returns the text of a value for %#v.
+func goText(v any) string {
+	if v == nil {
+		return "<nil>"
+	}
+	return plainText(v)
+}
+
+// plainText does what basicText does, but only for values that look the same in Go code.
+func plainText(v any) string
 
 // typeName returns the name of the type of what v holds, as %T shows it. The
 // check fails if that is not known.

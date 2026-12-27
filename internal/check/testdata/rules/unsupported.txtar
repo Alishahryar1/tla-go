@@ -95,10 +95,10 @@ var args []any
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", args...) }
 -- type parameter in an error --
 //want unsupported: a type parameter
-func f[T int](v T) error { return fmt.Errorf("%v", v) }
+func f[T int](v []T) error { return fmt.Errorf("%v", v) }
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); _ = f(1) }
+func model() { mu.Lock(); mu.Unlock(); _ = f([]int{1}) }
 -- wrapping in a text --
 //want unsupported: fmt.Sprintf with %w
 
@@ -358,7 +358,7 @@ var wg sync.WaitGroup
 func model() { mu.Lock(); mu.Unlock(); defer wg.Go(func() {}) }
 -- initial value from elsewhere --
 //want unsupported: which has no model
-var y = runtime.NumCPU()
+var y = runtime.NumGoroutine()
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); x = y }

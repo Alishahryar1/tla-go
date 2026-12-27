@@ -66,7 +66,7 @@ func refersToText(typ types.Type) bool {
 }
 
 // atomicText returns the call at a spot if it is one of an atomic function in the
-// replacement of package strings.
+// replacement of package strings, or of atomicBytes in that of package errors.
 func atomicText(here spot) *ssa.Call {
 	call, ok := here.instr.(*ssa.Call)
 	if !ok || here.site != nil {
@@ -74,7 +74,8 @@ func atomicText(here spot) *ssa.Call {
 	}
 
 	function := call.Call.StaticCallee()
-	if function == nil || !isAtomic(function) || function.Pkg.Pkg.Path() != shimPath+pathStrings {
+	if function == nil || !isAtomic(function) ||
+		!slices.Contains([]string{shimPath + pathStrings, shimPath + pathErrors}, function.Pkg.Pkg.Path()) {
 		return nil
 	}
 

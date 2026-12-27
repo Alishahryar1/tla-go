@@ -9,6 +9,24 @@ func Goexit() { exit() }
 // Gosched does nothing: other goroutines can run between any two steps.
 func Gosched() {}
 
+// NumCPU returns 2, so that programs with a goroutine for each processor stay small.
+func NumCPU() int { return 2 }
+
+var procs = NumCPU()
+
+func GOMAXPROCS(n int) int {
+	if n <= 0 {
+		return procs
+	}
+	return atomicSetProcs(n)
+}
+
+func atomicSetProcs(n int) int {
+	old := procs
+	procs = n
+	return old
+}
+
 // Callers finds one caller, that no program can tell anything about.
 func Callers(skip int, pc []uintptr) int {
 	if len(pc) == 0 {
