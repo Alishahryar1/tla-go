@@ -146,14 +146,18 @@ func (c *compiler) execValue(cur *run, here spot) (string, bool) {
 
 func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	pos := c.pos(inst)
+	if onlyNamesUnit(inst) {
+		return c.bind(cur, inst, c.operand(cur, inst.X, pos))
+	}
+
 	left, right := c.operand(cur, inst.X, pos), c.operand(cur, inst.Y, pos)
 	c.noTime(inst.X.Type(), pos)
 
-	var check string
+	check := c.sameTimes(inst.X.Type(), pos, left, right)
 
 	switch divisor := inst.Y; {
 	case types.IsInterface(inst.X.Type()):
-		check = c.compareCheck(cur, here, left, right)
+		check += c.compareCheck(cur, here, left, right)
 	case isDivision(inst.Op) && isNumber(divisor.Type()):
 		if !isBetween(divisor, 1, math.MaxInt64) && !isBetween(divisor, math.MinInt64, -1) {
 			check = c.must(cur, here, right+" # "+zeroValue(divisor.Type()), "integer divide by zero")
@@ -168,6 +172,13 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	text := check + c.bind(cur, inst, c.operate(inst.Op, inst.X.Type(), inst.Type(), pos, left, right))
 
 	return text + c.learn(cur, inst, cur.top().env[inst])
+}
+
+// onlyNamesUnit reports whether inst is a product like time.Duration(n) * time.Nanosecond.
+// That does not mean that the program compares times that are a nanosecond apart, see
+// mention.
+func onlyNamesUnit(inst *ssa.BinOp) bool {
+	return inst.Op == token.MUL && isDuration(inst.Type()) && isBetween(inst.Y, 1, 1)
 }
 
 func isDivision(oper token.Token) bool { return oper == token.QUO || oper == token.REM }
@@ -606,7 +617,7 @@ func (c *compiler) started(val ssa.Value, pos token.Pos) (*ssa.Function, *ssa.Ma
 	}
 
 	function = c.pkg.function(function)
-	c.needsBody(function, pos, "calling")
+	c.needsBody(function, pos)
 	c.entered(function, pos)
 
 	return function, closure

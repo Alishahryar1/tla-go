@@ -93,7 +93,6 @@ func (u *usage) implementers(typ types.Type) []int {
 // funcValue returns the value of function with the captured values.
 func (c *compiler) funcValue(function *ssa.Function, captured []string, pos token.Pos) string {
 	function = c.pkg.function(function)
-	c.needsBody(function, pos, "using")
 	c.entered(function, pos)
 
 	return tuple(append([]string{strconv.Itoa(c.uses.funcNumber(function))}, captured...))
@@ -103,8 +102,8 @@ func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
 	typ := inst.X.Type()
 	c.checkType(typ, c.pos(inst))
 
-	if hasTime(typ) { // interfaces can be compared
-		c.unsupportedf(c.pos(inst), "a %s in an interface", typ)
+	if hasTime(typ) {
+		c.uses.clock.boxed = true
 	}
 
 	number := c.uses.box(typ)
@@ -193,7 +192,7 @@ func (c *compiler) evaluate(cur *run, call ssa.CallInstruction) (string, []strin
 	}
 
 	if function != nil {
-		c.needsBody(function, pos, "calling")
+		c.needsBody(function, pos)
 	} else if builtin, ok := common.Value.(*ssa.Builtin); ok {
 		c.unsupportedf(pos, "the builtin %s", builtin.Name())
 	}
@@ -239,7 +238,7 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 	}
 
 	if function, _ := c.pkg.callee(call); function != nil {
-		c.needsBody(function, pos, "calling")
+		c.needsBody(function, pos)
 		c.entered(function, pos)
 
 		return c.enter(cur, function, callee, args)
@@ -252,7 +251,7 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 
 	enter := func(cur *run, function *ssa.Function) string {
 		return c.unlessUnsupported(cur, func() string {
-			c.needsBody(function, pos, "calling")
+			c.needsBody(function, pos)
 			c.entered(function, pos)
 
 			return c.enter(cur, function, callee, args)
@@ -369,7 +368,7 @@ func (c *compiler) targets(call *ssa.CallCommon) []target {
 			methods := prog.MethodSets.MethodSet(c.uses.types[number-1])
 			method := c.pkg.function(prog.MethodValue(methods.Lookup(call.Method.Pkg(), call.Method.Name())))
 
-			if isDuration(c.uses.types[number-1]) && isPrinter(call.Value.Parent()) {
+			if typ := c.uses.types[number-1]; (isDuration(typ) || isMoment(typ)) && isPrinter(call.Value.Parent()) {
 				method = c.pkg.shims[pathErrors].Func("unseen")
 			}
 

@@ -123,3 +123,27 @@ func down(n int) bool { return n == 0 || down(n-1) }
 func inv() bool { return !never || down(x) }
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); x = 1 }
+-- a function without a model in a variable --
+//want ok
+var collect = runtime.GC
+//tla:model
+func model() { f := collect; if f == nil { panic("nil") }; x++ }
+-- one of two functions --
+//want ok
+var fns = []func(){ func() { x++ }, runtime.GC }
+//tla:model
+func model() { fns[0]() }
+-- calling such a function --
+//want unsupported: calling runtime.GC, which has no model
+var collect = runtime.GC
+//tla:model
+func model() { collect() }
+-- a goroutine of such a function --
+//want unsupported: calling runtime.GC, which has no model
+var collect = runtime.GC
+//tla:model
+func model() { go collect(); x++ }
+-- passing on such a function --
+//want unsupported: calling runtime.GC, which has no model
+//tla:model
+func model() { var once sync.Once; once.Do(runtime.GC) }

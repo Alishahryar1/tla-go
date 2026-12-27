@@ -83,6 +83,10 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 }
 
 func (c *compiler) unsupportedf(pos token.Pos, format string, args ...any) {
+	panic(c.unsupportedError(pos, format, args...))
+}
+
+func (c *compiler) unsupportedError(pos token.Pos, format string, args ...any) *UnsupportedError {
 	what := fmt.Sprintf(format, args...)
 
 	if from, function := c.outsideLibrary(pos); function != nil {
@@ -93,7 +97,7 @@ func (c *compiler) unsupportedf(pos token.Pos, format string, args ...any) {
 		pos = from
 	}
 
-	panic(&UnsupportedError{Pos: c.pkg.fset.Position(pos), What: what})
+	return &UnsupportedError{Pos: c.pkg.fset.Position(pos), What: what}
 }
 
 // spot is a place in the code: before an instruction, or at a deferred call that
