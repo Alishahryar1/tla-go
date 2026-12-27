@@ -183,7 +183,9 @@ func returnsMemory(function *ssa.Function) bool {
 func (c *compiler) runWhole(cur *run, inst *ssa.Call, function *ssa.Function, args []string) string {
 	pairs := returnsMemory(function)
 
-	text, result := c.apart(cur, whole, pairs, function, "", args)
+	text, result := c.apart(cur, whole, pairs, func(inner *run) string {
+		return c.enter(inner, function, "", args)
+	})
 	if !pairs {
 		return text + c.bind(cur, inst, result)
 	}

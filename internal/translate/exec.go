@@ -279,11 +279,17 @@ func (c *compiler) execIf(cur *run, here spot, inst *ssa.If) string {
 		return c.jump(cur, here.block, known)
 	}
 
-	cur.branches++
-	other := cur.clone()
+	var joins []*join
+	if cur.mode != stepping {
+		joins = joinsAfter(cur, here.block)
+	}
 
-	return fmt.Sprintf("IF %s\nTHEN %s\nELSE %s", cond,
+	cur.branches++
+	other, after := cur.clone(), cur.clone()
+	text := fmt.Sprintf("IF %s\nTHEN %s\nELSE %s", cond,
 		indent(c.jump(cur, here.block, 0)), indent(c.jump(other, here.block, 1)))
+
+	return c.define(after, joins) + text
 }
 
 func (c *compiler) execReturn(cur *run, inst *ssa.Return) string {

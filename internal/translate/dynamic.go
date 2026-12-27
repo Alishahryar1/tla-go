@@ -247,6 +247,21 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 		args = append([]string{callee + "[2]"}, args...)
 	}
 
+	for _, target := range targets {
+		c.needsBody(target.fn, pos, "calling")
+		c.entered(target.fn, pos)
+	}
+
+	choose := func(cur *run) string { return c.choose(cur, here, targets, callee, args) }
+	if len(targets) <= 1 { // nothing follows if there is none
+		return choose(cur)
+	}
+
+	return c.separate(cur, call, call.Signature(), choose)
+}
+
+// choose runs the one of targets that callee stands for.
+func (c *compiler) choose(cur *run, here spot, targets []target, callee string, args []string) string {
 	crash := c.crash(cur, here, nilPointer)
 	if len(targets) == 0 {
 		return crash
@@ -256,9 +271,6 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 	fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
 
 	for num, target := range targets {
-		c.needsBody(target.fn, pos, "calling")
-		c.entered(target.fn, pos)
-
 		branch := cur.clone()
 		if len(targets) > 1 {
 			branch.branches++

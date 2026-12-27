@@ -44,7 +44,7 @@ type compiler struct {
 	receivers []receiver
 	live      map[*ssa.Function]liveness
 	pure      map[*ssa.Function]bool                    // the answers of isPure
-	choosing  map[*ssa.Function]bool                    // the functions that loop over a map, or call one that does
+	choosing  map[any]bool                              // the calls that loop over a map, by the keys of separate
 	choices   int                                       // how many loops over maps there are in invariants so far
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
@@ -65,7 +65,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		receivers: nil,
 		live:      map[*ssa.Function]liveness{},
 		pure:      map[*ssa.Function]bool{},
-		choosing:  map[*ssa.Function]bool{},
+		choosing:  map[any]bool{},
 		choices:   0,
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
 		entries:   nil,
@@ -123,6 +123,7 @@ type frame struct {
 	defers  string // the pending deferred calls, last one last; empty if fn has none
 	visited map[*ssa.BasicBlock]bool
 	loops   map[*ssa.BasicBlock]string // the operators of the loops being translated
+	joins   map[*ssa.BasicBlock]*join  // and of the code after branches
 	panic   string                     // the panic, while unwinding from one, and empty otherwise
 	at      spot                       // the call being made, for all but the top frame
 }
@@ -134,6 +135,7 @@ func newFrame(function *ssa.Function) *frame {
 		defers:  "",
 		visited: map[*ssa.BasicBlock]bool{},
 		loops:   map[*ssa.BasicBlock]string{},
+		joins:   map[*ssa.BasicBlock]*join{},
 		panic:   "",
 		at:      spot{nil, 0, nil, nil},
 	}
@@ -192,7 +194,8 @@ func (r *run) clone() *run {
 
 	for i, old := range r.frames {
 		entered := *old
-		entered.env, entered.visited, entered.loops = maps.Clone(old.env), maps.Clone(old.visited), maps.Clone(old.loops)
+		entered.env, entered.visited = maps.Clone(old.env), maps.Clone(old.visited)
+		entered.loops, entered.joins = maps.Clone(old.loops), maps.Clone(old.joins)
 		copied.frames[i] = &entered
 	}
 
@@ -311,11 +314,18 @@ func (c *compiler) jump(cur *run, block *ssa.BasicBlock, succ int) string {
 	text := c.endLoops(cur, spotAt(target, firstNonPhi(target)))
 	vals := c.phiValues(cur, block, succ)
 
-	if cur.mode != stepping && slices.ContainsFunc(target.Preds, target.Dominates) {
-		return text + c.loop(cur, target, vals)
+	frame := cur.top()
+	if meeting := frame.joins[target]; meeting != nil && frame.loops[target] == "" {
+		if meeting.defined {
+			c.unsupportedf(c.pos(spotAt(target, len(vals)).instr), "a goto into a loop in %s", cur.mode)
+		}
+
+		meeting.arrivals = append(meeting.arrivals, vals)
+
+		return text + apply(meeting.name, stateAt(cur, target, vals))
 	}
 
-	return text + c.follow(cur, target, vals)
+	return text + c.arrive(cur, target, vals)
 }
 
 // phiValues returns the values of the phis after edge number succ out of block. All
@@ -366,70 +376,16 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 	return c.walk(cur, start)
 }
 
-// loop translates a jump to the start of a loop, where a step cannot be split.
-// The loop is a recursive operator of all that can differ between iterations:
-// the phis, with values vals, and memory. What follows the loop is part of it.
-func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string {
-	frame := cur.top()
-	args := slices.DeleteFunc(slices.Clone(vals), func(v string) bool { return v == "" })
-	texts := textLoops(frame, target)
-
-	for _, inner := range texts {
-		args = append(args, frame.env[inner])
-	}
-
-	args = append(args, cur.mem)
-
-	name := frame.loops[target]
-	if name != "" { // the next iteration
-		return fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
-	}
-
-	name = cur.newName("loop")
-	frame.loops[target], frame.visited[target] = name, true
-
-	params := make([]string, 0, len(args))
-
-	for i, val := range vals {
-		if val != "" {
-			phi := as[ssa.Phi](target.Instrs[i])
-			frame.env[phi] = cur.newName(c.name(phi))
-			params = append(params, frame.env[phi])
-		}
-	}
-
-	for _, inner := range texts {
-		frame.env[inner] = cur.newName(c.name(inner))
-		params = append(params, frame.env[inner])
-	}
-
-	cur.mem = cur.newName("mem1")
-	params = append(params, cur.mem)
-
-	const margin = 6
-
-	return fmt.Sprintf("LET RECURSIVE %s(%s)\n    %s(%s) ==\n      %s\nIN %s(%s)",
-		name, strings.Repeat("_, ", len(params)-1)+"_", name, strings.Join(params, ", "),
-		indentBy(margin, c.walk(cur, spotAt(target, len(vals)))), name, strings.Join(args, ", "))
-}
-
 // enter starts running function in a new frame.
 func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args []string) string {
 	function = c.variant(function)
-	if cur.mode == stepping || len(cur.frames) == 0 || len(function.Blocks) == 1 || c.choosing[function] {
-		return c.enterHere(cur, function, closure, args)
+	enter := func(cur *run) string { return c.enterHere(cur, function, closure, args) }
+
+	if len(function.Blocks) == 1 {
+		return enter(cur)
 	}
 
-	choices, apart := c.choices, cur.clone()
-
-	text, result := c.enterApart(apart, function, closure, args)
-	if c.choices > choices {
-		c.choosing[function] = true
-
-		return c.enterHere(cur, function, closure, args)
-	}
-
-	return text + c.goOn(apart, function.Signature.Results().Len() > 0, result+"[1]")
+	return c.separate(cur, function, function.Signature, enter)
 }
 
 // enterHere enters function as a part of the expression so far.
@@ -456,34 +412,6 @@ func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, a
 	frame.visited[start.block] = true
 
 	return c.walk(cur, start)
-}
-
-// enterApart enters function as an expression of its own, and returns text that
-// defines the result, and its name. Otherwise, what follows the call would be part of
-// each branch in function, and of each branch after the next call, so that a few
-// calls in a row would make a huge expression.
-//
-// That is wrong if function loops over a map, because what follows must hold for
-// every order, see execNext.
-func (c *compiler) enterApart(cur *run, function *ssa.Function, closure string, args []string) (string, string) {
-	text, result := c.apart(cur, cur.mode, true, function, closure, args)
-	cur.mem = cur.newName("mem1")
-
-	// TLC works out only what is used, but a panic counts in any case.
-	return text + fmt.Sprintf("IF %s = <<>> THEN %s ELSE\nLET %s == %s[2] IN\n",
-		result, result, cur.mem, result), result
-}
-
-// apart translates a call of function as an expression of its own. It returns text
-// that defines the result, and its name.
-func (c *compiler) apart(
-	cur *run, purpose mode, pairs bool, function *ssa.Function, closure string, args []string,
-) (string, string) {
-	inner := newRun(purpose, "")
-	inner.mem, inner.defined, inner.fresh = cur.mem, cur.defined, maps.Clone(cur.fresh)
-	inner.outer, inner.pairs = cur.outer+len(cur.frames), pairs
-
-	return cur.let("result", c.enter(inner, function, closure, args))
 }
 
 // ret returns from the top frame.
