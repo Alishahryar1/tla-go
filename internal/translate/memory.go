@@ -329,8 +329,8 @@ func (o owned) leaks(val ssa.Value, use ssa.Instruction) bool {
 	switch use := use.(type) {
 	case *ssa.DebugRef, *ssa.UnOp, *ssa.BinOp, *ssa.Return, *ssa.Lookup, *ssa.Range:
 		return false
-	case *ssa.Convert:
-		return !isTextOfSlice(use)
+	case *ssa.Convert, *ssa.MakeInterface:
+		return !becomesText(use)
 	case *ssa.MapUpdate:
 		return use.Key == val || use.Value == val
 	case *ssa.Store:
@@ -343,6 +343,18 @@ func (o owned) leaks(val ssa.Value, use ssa.Instruction) bool {
 		return o.leaksIn(val, use)
 	default:
 		return true
+	}
+}
+
+// becomesText reports whether instr only serves to make a text from what it converts.
+func becomesText(instr ssa.Instruction) bool {
+	switch inst := instr.(type) {
+	case *ssa.Convert:
+		return isTextOfSlice(inst)
+	case *ssa.MakeInterface:
+		return isPrinted(inst) && isPlain(inst.X.Type())
+	default:
+		return false
 	}
 }
 

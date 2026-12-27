@@ -1,6 +1,6 @@
 // Package errors stands in for the standard package in models. It also has the
-// errors that fmt.Errorf makes. The functions for calls of As, AsType, Errorf and
-// Sprintf are generated, see calls.go.
+// errors that fmt.Errorf makes. The functions for calls of As, AsType and those of
+// package fmt are generated, see calls.go.
 package errors
 
 type errorString struct{ text string }
@@ -96,6 +96,26 @@ func formatS(v any) string {
 	}
 	return stringText(v)
 }
+
+// print_V does what formatV does for a text that nobody sees.
+func print_V(v any) {
+	switch v := v.(type) {
+	case nil:
+	case error:
+		v.Error()
+	case interface{ String() string }:
+		v.String()
+	default:
+		basicText(v)
+	}
+}
+
+// look reads the elements of s. The translator does so in one step.
+func look[T any](s []T) {}
+
+// unseen stands for methods that return a text and only read the value that they
+// belong to, if nobody sees the text.
+func unseen(any) string { return "" }
 
 // basicText returns the text of a number, string or boolean, and stringText that
 // of a string. The check fails for other values. The translator knows them.

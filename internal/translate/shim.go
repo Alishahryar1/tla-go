@@ -144,9 +144,13 @@ func isShim(function *ssa.Function) bool {
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
 // replacement uses, so that it takes care of races itself. What package bytes works on
-// belongs to its callers.
+// belongs to its callers, and so does what is printed.
 func usesOwnMemory(function *ssa.Function) bool {
-	return isShim(function) && (function.Pkg == nil || function.Pkg.Pkg.Path() != shimPath+pathBytes)
+	if !isShim(function) || isPrinter(function) {
+		return false
+	}
+
+	return function.Pkg == nil || function.Pkg.Pkg.Path() != shimPath+pathBytes
 }
 
 // isAtomic reports whether function runs in one step.

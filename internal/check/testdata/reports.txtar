@@ -205,3 +205,49 @@ func model() {
 	to[0] = from[1]
 	if to[0] == 5 { panic("copied") }
 }
+-- without printing --
+package p
+
+import ("sync")
+
+type pair struct{ a, b int }
+
+var mu sync.Mutex
+var total int
+
+func work(id int) {
+	p := &pair{id, 1}
+	text := []string{"a", "b"}
+	mu.Lock()
+	total += p.b
+	now := total
+	mu.Unlock()
+	_, _, _ = text, p, now
+}
+
+//tla:model
+func model() { for id := range 3 { go work(id) } }
+-- with printing --
+package p
+
+import ("fmt"; "os"; "sync")
+
+type pair struct{ a, b int }
+
+var mu sync.Mutex
+var total int
+
+func work(id int) {
+	p := &pair{id, 1}
+	text := []string{"a", "b"}
+	fmt.Printf("%d: %v %-5x %q\n", id, *p, id, text)
+	mu.Lock()
+	total += p.b
+	now := total
+	fmt.Fprintln(os.Stderr, "total", now, id)
+	mu.Unlock()
+	_, _, _ = text, p, now
+}
+
+//tla:model
+func model() { for id := range 3 { go work(id) } }

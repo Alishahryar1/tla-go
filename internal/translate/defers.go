@@ -107,7 +107,7 @@ func (c *compiler) pendingCall(cur *run, here spot, inst *ssa.Defer) (string, []
 		}
 
 		vals = append(vals, rest...)
-		for _, arg := range inst.Call.Args {
+		for _, arg := range c.arguments(&inst.Call, c.pos(inst)) {
 			kinds = append(kinds, c.localKind(arg))
 		}
 	}
@@ -161,7 +161,9 @@ func (c *compiler) runDeferred(cur *run, here spot, call string) string {
 		return c.stopDeferred(cur, here, op, args, call)
 	}
 
-	vals := make([]string, 0, len(common.Args)+1)
+	count := len(c.arguments(common, c.pos(here.site)))
+
+	vals := make([]string, 0, count+1)
 	for i := range cap(vals) {
 		vals = append(vals, fmt.Sprintf("%s[%d]", call, i+firstArg))
 	}
@@ -175,7 +177,7 @@ func (c *compiler) runDeferred(cur *run, here spot, call string) string {
 	frame.defers = "Front(" + frame.defers + ")"
 	frame.at = here.deferring(nil)
 
-	return c.perform(cur, here, common, callee, vals[:len(common.Args)])
+	return c.perform(cur, here, common, callee, vals[:count])
 }
 
 // stopDeferred ends the step before a deferred shared operation.
