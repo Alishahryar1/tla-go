@@ -80,3 +80,8 @@ func model() { n = len(fmt.Sprint(f)) }
 //want unsupported: complex
 //tla:model
 func model() { c := complex(f, f); mu.Lock(); mu.Unlock(); n = int(real(c)) }
+-- a function without arguments next to the clock --
+//want ok
+func half() float64 { return 0.5 }
+//tla:model
+func model() { start := time.Now(); f = half(); if time.Since(start) < 0 { panic("back in time") } }

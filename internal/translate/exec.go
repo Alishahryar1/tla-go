@@ -62,7 +62,7 @@ func (c *compiler) exec(cur *run, here spot) (string, bool) {
 // the next one follows.
 func (c *compiler) execLocal(cur *run, here spot) string {
 	switch inst := here.instr.(type) {
-	case *ssa.DebugRef, *ssa.Phi: // a phi gets its value on the jump into its block
+	case *ssa.DebugRef, *ssa.Phi, *ssa.Store: // a phi gets its value on the jump into its block, see returnsItself
 		return ""
 	case *ssa.BinOp:
 		return c.binOp(cur, here, inst)
