@@ -89,7 +89,7 @@ ok    twoWithdrawals: no violations in any of its 34 states
 
 ## Getting started
 
-You need Go, Java, and `tla2tools.jar` v1.8.0 from the
+You need Go 1.26 or newer, Java, and `tla2tools.jar` v1.8.0 from the
 [TLA+ releases](https://github.com/tlaplus/tlaplus/releases).
 
 Install `tla-go`:
