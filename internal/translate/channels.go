@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -81,6 +82,41 @@ func (c *compiler) commResult(instr ssa.Instruction, k int, val, ok string) stri
 	return "0" // a send has no value
 }
 
+// usesReceived reports whether the code uses the value that instr receives, in the
+// case that comes after the given ones.
+func usesReceived(instr ssa.Instruction, before []comm) bool {
+	v := instr.(ssa.Value)
+	at := 0
+	switch in := instr.(type) {
+	case *ssa.UnOp:
+		if !in.CommaOk {
+			return isUsed(v)
+		}
+	case *ssa.Select: // whose value is the case, whether it got something, and what
+		at = 2
+		for _, k := range before {
+			if !k.send {
+				at++
+			}
+		}
+	}
+	for _, use := range *v.Referrers() {
+		if part, ok := use.(*ssa.Extract); ok && part.Index == at && isUsed(part) || !ok && !isDebug(use) {
+			return true
+		}
+	}
+	return false
+}
+
+func isDebug(in ssa.Instruction) bool {
+	_, ok := in.(*ssa.DebugRef)
+	return ok
+}
+
+func isUsed(v ssa.Value) bool {
+	return slices.ContainsFunc(*v.Referrers(), func(in ssa.Instruction) bool { return !isDebug(in) })
+}
+
 // alternative is one way for a send, receive or select to go ahead.
 type alternative struct {
 	which  int // the case, or -1 for default
@@ -122,6 +158,9 @@ func (c *compiler) communicate(s *step, r *run, b *ssa.BasicBlock, i int) {
 				guards: []string{ch + " # 0", "~" + cell + ".closed", cell + ".cap = 0"}})
 			continue
 		}
+		if hasTime(chanElem(cs.ch)) && usesReceived(instr, cases[:k]) {
+			c.uses.clock.ticks = true
+		}
 		idle = append(idle, "~CanReceive("+ch+")")
 		add(k, next(c.commResult(instr, k, "Head("+cell+".buf)", "TRUE"), fmt.Sprintf("[mem EXCEPT ![%s].buf = Tail(@)]", ch)),
 			ch+" # 0", "Len("+cell+".buf) > 0")
@@ -156,7 +195,12 @@ func (c *compiler) makeChan(r *run, b *ssa.BasicBlock, i int, in *ssa.MakeChan) 
 		check = fmt.Sprintf("IF %s < 0\nTHEN %s\nELSE ", n, c.crash(r, b, i, nil, "makechan: size out of range"))
 	}
 	text := c.bind(r, r.top(), in, fmt.Sprintf("Len(%s) + 1", r.mem))
-	return check + text + r.setMem(fmt.Sprintf("Append(%s, [cap |-> %s, buf |-> <<>>, closed |-> FALSE])", r.mem, n))
+	text += r.setMem(fmt.Sprintf("Append(%s, [cap |-> %s, buf |-> <<>>, closed |-> FALSE])", r.mem, n))
+	u := &c.uses.clock
+	if elem := u.valueKind(in.Type().Underlying().(*types.Chan).Elem()); elem != 0 {
+		text += c.trackKinds(r, r.top().env[in], []int{u.kind("chan", elem)}, "1")
+	}
+	return check + text
 }
 
 // writeChannelRules writes how a receiver at any point takes a value that a

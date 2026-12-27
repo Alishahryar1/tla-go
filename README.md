@@ -155,8 +155,12 @@ affect the model.
   Programs always start at the same moment in 2023.
 - **Endless loops** can be checked if they come back to an earlier state. One that
   makes a new timer or channel each time around, such as with `time.After`, never
-  does. Neither does one that keeps setting new deadlines, or that waits for a ticker
-  and calls `time.Now`. Then the check gives up after `-timeout`.
+  does. Then the check gives up after `-timeout`.
+- **Times** count by how far they are from now, so that a loop with a ticker comes
+  back to an earlier state. It never does if the program can tell how long ago
+  something was, however long. That is so if it stores or prints the result of
+  `time.Since` instead of comparing it with a duration, keeps adding to an old time,
+  uses fixed dates, or does more with `Unix` times than add, subtract and compare.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
 - **Large integers** wrap around as in Go. If one needs more than 32 bits, the

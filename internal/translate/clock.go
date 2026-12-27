@@ -28,7 +28,8 @@ import (
 //	         the next moment is different from it
 //	marks    the deadlines from now on
 //	lengths  durations that the program worked out
-const clockOperators = `NewClock == [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}]
+//	kinds    which cells of memory have times in them, see ageOperators
+const clockOperators = `NewClock == [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}, kinds |-> KnownKinds]
 \* The longest durations stand for all that are longer. Calculating with them fails.
 Farthest(forward) == IF forward THEN <<2147483647, 1000000000>> ELSE <<-2147483647 - 1, 0>>
 SetClock(m, to, seen) ==
@@ -64,24 +65,55 @@ func isMoment(t types.Type) bool { return isTime(t, "Time") }
 type clockUse struct {
 	used    bool
 	lengths []string // the durations in the code
+	nanos   []int64  // the same in nanoseconds
 	units   []int64  // of times as integers, in nanoseconds
+	kinds   []string // see ageOperators
+	ticks   bool     // whether the program looks at a time that it received
+	mixed   bool     // whether the program does what the ages of times cannot tell
+
+	fromInts bool // whether the program makes times from integers
+	exact    bool // whether it can tell how far apart two times are, however far
 }
 
 func (u *clockUse) size() int {
 	if !u.used {
 		return 0
 	}
-	return 1 + len(u.lengths) + len(u.units)
+	n := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
+	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact} {
+		if is {
+			n++
+		}
+	}
+	return n
 }
 
 // mention notes that the code has the duration d in it, or -d.
 func (u *clockUse) mention(d *ssa.Const) {
+	marker := isMarker(d)
 	if constant.Sign(d.Value) < 0 {
 		d = ssa.NewConst(constant.UnaryOp(token.SUB, d.Value, 0), d.Type())
 	}
 	text, ok := durationLiteral(d)
 	if u.used && ok && constant.Sign(d.Value) > 0 && !slices.Contains(u.lengths, text) {
 		u.lengths = append(u.lengths, text)
+		if !marker {
+			u.measure(d)
+		}
+	}
+}
+
+// isMarker reports whether d is a negative duration of a few nanoseconds. It is
+// likely one like -1 for no limit, which a program only compares with others.
+func isMarker(d *ssa.Const) bool {
+	return isBetween(d, -999, -1)
+}
+
+// measure notes that the program compares times that are d apart.
+func (u *clockUse) measure(d *ssa.Const) {
+	n, _ := constant.Int64Val(constant.ToInt(d.Value))
+	if n = max(n, -n); !slices.Contains(u.nanos, n) {
+		u.nanos = append(u.nanos, n)
 	}
 }
 
@@ -99,9 +131,9 @@ func (u *clockUse) mentionInt(n *ssa.Const) {
 
 // definitions defines what clockOperators need. The clock is at addr.
 func (u *clockUse) definitions(addr int) string {
-	slices.Sort(u.lengths)
+	lengths := slices.Sorted(slices.Values(u.lengths))
 	return fmt.Sprintf("\\* The clock, if the model has one, and the durations in the code.\nClock == %d\nLengths == {%s}\n",
-		addr, strings.Join(u.lengths, ", "))
+		addr, strings.Join(lengths, ", "))
 }
 
 // clockCall translates a call of one of the functions that the replacements of
