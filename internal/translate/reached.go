@@ -261,6 +261,7 @@ func (m *module) addRan(ran map[string]bool) {
 			if !place.done && (ran[place.name()] || place.alone && m.c.inits[place.block.Parent()] != nil) {
 				m.add(place)
 
+				m.c.formats = m.c.formats || inPackage(place.block.Parent(), pathFmt)
 				again = true
 			}
 		}
@@ -384,7 +385,7 @@ func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool
 			m.add(place)
 
 			for _, lead := range place.leads {
-				if !place.startsFormat(lead) {
+				if m.c.formats || !place.startsFormat(lead) {
 					points.add(1, lead)
 				}
 			}
@@ -396,7 +397,7 @@ func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool
 
 // startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.
 // That is much code, and most programs only use it for errors that a check does not get to. So it
-// is not worth a guess.
+// is not worth a guess until the program has got to some of it.
 func (p *point) startsFormat(lead *point) bool {
 	return inPackage(lead.block.Parent(), pathFmt) && !inPackage(p.block.Parent(), pathFmt)
 }

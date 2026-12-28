@@ -49,6 +49,7 @@ type compiler struct {
 	uses      *usage
 	guesses   bool // whether the program may never get to that step
 	ran       bool // whether it got there in an earlier round
+	formats   bool // whether it got to the source of package fmt in one
 	guessed   bool // whether a step stops early because of that
 	chains    bool // whether local steps also do those after them, see chains.go
 	setup     *relevance
@@ -85,6 +86,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		from:      nil,
 		guesses:   false,
 		ran:       false,
+		formats:   false,
 		guessed:   false,
 		chains:    false,
 		setup:     nil,

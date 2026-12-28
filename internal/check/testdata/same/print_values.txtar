@@ -1,6 +1,6 @@
 Package fmt shows values of any type, with any verb and flag, as Go does. Each function has
 several cases, as these share most of the code that the model needs.
-Functions: structsAndMore lists references mapsOfAll texts numbers floatsAll methods syntax withoutFormat variable wrong genericCode
+Functions: composites targetsAndMaps textsAndNumbers floatsAndSyntax methods inVariables wrongAndGeneric
 -- programs --
 type point struct{ X, Y int }
 type line struct{ From, To point; Name string; ok bool }
@@ -99,3 +99,9 @@ func withoutFormat() int { return mixed() + sprints()*2 + sprintlns()*3 + boxed(
 func variable() int { return whole() + wholeErrors()*2 + wraps()*3 + writes()*4 + unused()*5 }
 func wrong() int { return badVerbs() + mismatches()*2 }
 func genericCode() int { return generics() }
+func composites() int { return structsAndMore() + lists()*2 }
+func targetsAndMaps() int { return references() + mapsOfAll()*2 }
+func textsAndNumbers() int { return texts() + numbers()*2 }
+func floatsAndSyntax() int { return floatsAll() + syntax()*2 }
+func inVariables() int { return withoutFormat() + variable()*2 }
+func wrongAndGeneric() int { return wrong() + genericCode()*2 }
