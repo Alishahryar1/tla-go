@@ -288,7 +288,8 @@ func (t *transition) read() string {
 func (t *transition) write() string {
 	val := as[ssa.Store](t.instr).Val
 
-	return t.cur.setMem(store("mem", t.addr, val.Type(), t.operand(val)))
+	return t.c.checkShared(t.cur, t.c.pos(t.instr), val.Type(), t.addr, "1") +
+		t.cur.setMem(store("mem", t.addr, val.Type(), t.operand(val)))
 }
 
 func (t *transition) lock() string {

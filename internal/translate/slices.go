@@ -346,7 +346,7 @@ func (c *compiler) bulk(cur *run, instr ssa.Instruction) (string, []string) {
 		return c.copyTo(cur, call, target, elemType)
 	}
 
-	text := cur.ownWriteTo(target, target+"[2] > 0")
+	text := cur.ownWriteTo(target, target+"[2] > 0") + c.checkShared(cur, pos, elemType, target+"[1]", target+"[2]")
 	text += cur.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", cur.mem, target, target, tuple(zeros(elemType))))
 
 	return text, []string{elemAccess(target+"[1]", target+"[2]", elemType, true)}
@@ -367,7 +367,7 @@ func (c *compiler) copyTo(cur *run, call *ssa.Call, target string, typ types.Typ
 	accesses := []string{elemAccess(target+"[1]", num, typ, true), elemAccess(from+"[1]", num, typ, false)}
 
 	text, num := cur.let("copied", num)
-	text += cur.ownWriteTo(target, num+" > 0")
+	text += cur.ownWriteTo(target, num+" > 0") + c.checkShared(cur, c.pos(call), typ, target+"[1]", num)
 	text += c.bind(cur, call, c.fromInt(num))
 
 	return text + cur.setMem(fmt.Sprintf("Store(%s, %s[1], Cells(%s, %s[1], %s * %d))",
@@ -382,7 +382,9 @@ func (c *compiler) appendTo(cur *run, call *ssa.Call, target string, typ types.T
 			fmt.Sprintf("%s * %d", num, size(typ)), true, false),
 		access(target+"[1]", fmt.Sprintf("%s[2] * %d", target, size(typ)), false, false)))
 
-	text := cur.ownWriteTo(target, num+" > 0", fmt.Sprintf("%s[2] + %s <= %s[3]", target, num, target))
+	fits := fmt.Sprintf("%s[2] + %s <= %s[3]", target, num, target)
+	text := cur.ownWriteTo(target, num+" > 0", fits) +
+		c.checkShared(cur, c.pos(call), typ, fmt.Sprintf("%s[1] + %s[2] * %d", target, target, size(typ)), num, fits)
 
 	made, grown := cur.let("grown", fmt.Sprintf("AppendTo(%s, %s, %s, %s, %s, %s, %d, %s)",
 		cur.mem, cur.maker, target, num, cells,

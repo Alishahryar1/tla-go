@@ -262,7 +262,8 @@ func (c *compiler) copyText(cur *run, call *ssa.Call, target, from string) (stri
 	accesses := []string{access(target+"[1]", num, true, false)}
 
 	text, num := cur.let("copied", num)
-	text += cur.ownWriteTo(target, num+" > 0")
+	text += cur.ownWriteTo(target, num+" > 0") +
+		c.checkShared(cur, c.pos(call), types.Typ[types.Byte], target+"[1]", num)
 	text += c.bind(cur, call, c.fromInt(num))
 
 	return text + cur.setMem(c.text("Store(%s, %s[1], Bytes(SubSeq(%s, 1, %s)))", cur.mem, target, from, num)), accesses

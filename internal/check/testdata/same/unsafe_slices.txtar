@@ -1,0 +1,23 @@
+The functions of package unsafe that only take slices and texts apart, and put them together.
+Functions: textOfBytes bytesOfText ofElement empty nilPointer nilWithLength negative tooShort structs shares capacity generic sizeOfNothing wideLength
+-- programs --
+func same(got, want string) int { if got == want { return 1 }; println("got", got, "want", want); return 2 }
+func toText(b []byte) string { return unsafe.String(unsafe.SliceData(b), len(b)) }
+func toBytes(s string) []byte { return unsafe.Slice(unsafe.StringData(s), len(s)) }
+func textOfBytes() int { return same(toText([]byte("héllo")), "héllo") }
+func bytesOfText() int { b := toBytes("abc"); return len(b)*1000 + int(b[0]) + int(b[2]) }
+func ofElement() int { b := []byte("hello world"); return same(unsafe.String(&b[6], 5), "world") }
+func empty() int { var none []byte; return len(toText(none)) + len(toBytes("")) + len(toText([]byte{})) + 5 }
+func nilPointer() int { var p *int; s := unsafe.Slice(p, 0); if s == nil { return 1 }; return 2 }
+func message(f func()) (text string) { defer func() { text = fmt.Sprint(recover()) }(); f(); return "none" }
+func nilWithLength() int { var p *int; n := 2; return same(message(func() { _ = unsafe.Slice(p, n) }), "runtime error: unsafe.Slice: ptr is nil and len is not zero") }
+func negative() int { x, n := 1, -1; return same(message(func() { _ = unsafe.Slice(&x, n) }), "runtime error: unsafe.Slice: len out of range") }
+func tooShort() int { b, n := []byte("ab"), -1; return same(message(func() { _ = unsafe.String(&b[0], n) }), "runtime error: unsafe.String: len out of range") }
+type point struct{ x, y int }
+func structs() int { ps := []point{{1, 2}, {3, 4}, {5, 6}}; q := unsafe.Slice(&ps[1], 2); q[1].y = 7; return ps[2].y*10 + q[0].x + len(q) }
+func shares() int { xs := []int{1, 2, 3}; ys := unsafe.Slice(unsafe.SliceData(xs), 2); ys[1] = 9; ys = append(ys, 5); return xs[1]*10 + xs[2] }
+func capacity() int { xs := make([]int, 2, 8); ys := unsafe.Slice(unsafe.SliceData(xs), 5); return cap(ys)*10 + len(ys) }
+func same2[T comparable](s []T) bool { return unsafe.SliceData(s) == &s[0] }
+func generic() int { if same2([]string{"a"}) && same2([]int8{1, 2}) { return 1 }; return 2 }
+func sizeOfNothing() int { s := make([]int, 0, 3); if unsafe.SliceData(s) == &s[:1][0] && unsafe.SliceData([]int(nil)) == nil { return 1 }; return 2 }
+func wideLength() int { var n uint64 = 3; b := []byte("abcd"); return same(unsafe.String(&b[0], n), "abc") }

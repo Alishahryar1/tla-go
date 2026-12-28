@@ -42,6 +42,7 @@ type usage struct {
 	texts    bool                        // whether the module needs textOperators
 	floats   bool                        // whether the module needs floatOperators
 	early    bool                        // whether initialization can start a goroutine
+	shared   bool                        // whether texts share bytes, see unsafe.go
 	random   bool                        // whether the program may calculate with random numbers of any size
 	runes    map[string]bool             // the functions of package unicode that it needs
 	missing  map[string]bool             // the packages that have to be loaded first, by path
@@ -51,7 +52,7 @@ type usage struct {
 func (u *usage) size() int {
 	num := 0
 
-	for _, used := range []bool{u.recovers, u.exits, u.early, u.random} {
+	for _, used := range []bool{u.recovers, u.exits, u.early, u.random, u.shared} {
 		if used {
 			num++
 		}

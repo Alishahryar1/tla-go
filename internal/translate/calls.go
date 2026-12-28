@@ -77,6 +77,8 @@ func (g *generator) addCalls() {
 		for _, decl := range file.Decls {
 			generic := false
 
+			var calls []*ast.CallExpr
+
 			if function, ok := decl.(*ast.FuncDecl); ok {
 				sig := as[types.Func](g.pkg.TypesInfo.Defs[function.Name]).Signature()
 				generic = sig.TypeParams().Len() > 0 || sig.RecvTypeParams().Len() > 0
@@ -89,7 +91,7 @@ func (g *generator) addCalls() {
 
 				switch node := node.(type) {
 				case *ast.CallExpr:
-					g.skipUnread(node)
+					calls = append(calls, node)
 					g.call(node, generic)
 				case *ast.GoStmt:
 					g.goBuiltin(node.Call, generic)
@@ -97,19 +99,82 @@ func (g *generator) addCalls() {
 
 				return true
 			})
+
+			for _, call := range calls {
+				g.unsafeCall(call)
+			}
 		}
 	}
 }
 
-// skipUnread replaces the argument of a call of a function of package unsafe by a constant
-// of the same type. Go does not evaluate it, but its SSA form does if the result of the
-// call is not a constant, since the type has type parameters.
-func (g *generator) skipUnread(call *ast.CallExpr) {
+// unsafeCall changes the call of a function of package unsafe to what is simpler to translate.
+func (g *generator) unsafeCall(call *ast.CallExpr) {
 	builtin, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Builtin)
-	if !ok || !slices.Contains([]string{"Sizeof", "Alignof", "Offsetof"}, builtin.Name()) {
+	if !ok {
 		return
 	}
 
+	bytes := types.NewSlice(types.Typ[types.Byte])
+
+	switch builtin.Name() {
+	case "Sizeof", "Alignof", "Offsetof":
+		g.skipUnread(call)
+	case unsafeStringData: // StringData(s) gets []byte(s) instead of s
+		g.resign(call, []types.Type{bytes}, types.NewPointer(bytes.Elem()))
+		call.Args[0] = g.conversion(call, bytes, call.Args[0])
+	case unsafeString: // String(p, n) becomes string(String(p, n)), where the inner one is like Slice
+		inner := *call
+		*call = *g.conversion(call, types.Typ[types.String], &inner)
+
+		g.resign(&inner, []types.Type{g.typeOf(inner.Args[0]), g.typeOf(inner.Args[1])}, bytes)
+	}
+}
+
+func (g *generator) typeOf(expr ast.Expr) types.Type { return g.pkg.TypesInfo.TypeOf(expr) }
+
+// resign changes the types of the parameters and of the result of the function that call
+// calls.
+func (g *generator) resign(call *ast.CallExpr, params []types.Type, result types.Type) {
+	vars := make([]*types.Var, len(params))
+	for i, typ := range params {
+		vars[i] = types.NewParam(token.NoPos, nil, "", typ)
+	}
+
+	results := types.NewTuple(types.NewParam(token.NoPos, nil, "", result))
+	fun := g.pkg.TypesInfo.Types[call.Fun]
+	fun.Type = types.NewSignatureType(nil, nil, nil, types.NewTuple(vars...), results, false)
+	g.pkg.TypesInfo.Types[call.Fun] = fun
+
+	value := g.pkg.TypesInfo.Types[call]
+	value.Type = result
+	g.pkg.TypesInfo.Types[call] = value
+}
+
+// conversion returns the conversion of expr to typ, at the position of call.
+func (g *generator) conversion(call *ast.CallExpr, typ types.Type, expr ast.Expr) *ast.CallExpr {
+	name := &ast.Ident{NamePos: call.Pos(), Name: typ.String(), Obj: nil}
+
+	// Only the type checker can make a value that says that name is a type.
+	known, err := types.Eval(token.NewFileSet(), nil, token.NoPos, typ.String())
+	if err != nil {
+		panic(err)
+	}
+
+	converted := &ast.CallExpr{
+		Fun: name, Lparen: call.Lparen, Args: []ast.Expr{expr}, Ellipsis: token.NoPos, Rparen: call.Rparen,
+	}
+	g.pkg.TypesInfo.Types[name] = known
+	value := g.pkg.TypesInfo.Types[call]
+	value.Type = typ
+	g.pkg.TypesInfo.Types[converted] = value
+
+	return converted
+}
+
+// skipUnread replaces the argument of such a call by a constant of the same type. Go does
+// not evaluate it, but its SSA form does if the result of the call is not a constant, since
+// the type has type parameters.
+func (g *generator) skipUnread(call *ast.CallExpr) {
 	value := g.pkg.TypesInfo.Types[call.Args[0]]
 	value.Value = constant.MakeInt64(0)
 
