@@ -38,7 +38,7 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 	expl.set(found.Trace[0]["mem"])
 
 	last := found.Trace[len(found.Trace)-1]
-	kind, rule := broken(spec, found)
+	kind, rule := expl.broken(found)
 
 	var (
 		steps   []Step
@@ -75,21 +75,37 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 }
 
 // broken returns the rule that was broken, with its name if it is an invariant.
-func broken(spec *translate.Spec, found *tlc.Result) (Kind, string) {
+func (e *explainer) broken(found *tlc.Result) (Kind, string) {
 	if found.Outcome == tlc.Deadlock {
 		return Deadlock, ""
 	}
 
 	switch found.Invariant {
 	case translate.NoPanic:
+		if e.hasFailed(found.Trace[len(found.Trace)-1]) {
+			return Exit, ""
+		}
+
 		return Panic, ""
 	case translate.NoDataRace:
 		return DataRace, ""
 	case translate.NoBadUnlock:
 		return BadUnlock, ""
 	default:
-		return Invariant, spec.Invariants[found.Invariant]
+		return Invariant, e.spec.Invariants[found.Invariant]
 	}
+}
+
+// hasFailed reports whether the program has ended with an error.
+func (e *explainer) hasFailed(state tlc.State) bool {
+	for index := range state["stacks"].Items() {
+		frames := framesOf(state, index+1)
+		if len(frames) > 0 && e.pointOf(frames[len(frames)-1]).Fails {
+			return true
+		}
+	}
+
+	return false
 }
 
 // The variable action has the goroutine of a step, its pc, which way it went, and

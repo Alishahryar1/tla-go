@@ -301,12 +301,17 @@ func (c *compiler) alloc(cur *run, inst *ssa.Alloc) string {
 
 // makeMap allocates a map, whatever the size it is given, even if negative.
 func (c *compiler) makeMap(cur *run, inst *ssa.MakeMap) string {
-	typ, clock := mapType(inst.Type()), &c.uses.clock
-	text := c.allocate(cur, inst, 1) + cur.extend(tuple([]string{newMap}))
+	return c.newMap(cur, inst, mapType(inst.Type()), newMap)
+}
 
-	key, val := clock.valueKind(typ.Key()), clock.valueKind(typ.Elem())
-	if key != 0 || val != 0 {
-		text += c.trackKinds(cur, cur.top().env[inst], []int{clock.kind("map", key, val)}, "1")
+// newMap allocates a map with the given contents, and makes val its address.
+func (c *compiler) newMap(cur *run, val ssa.Value, typ *types.Map, contents string) string {
+	clock := &c.uses.clock
+	text := c.allocate(cur, val, 1) + cur.extend(tuple([]string{contents}))
+
+	key, elem := clock.valueKind(typ.Key()), clock.valueKind(typ.Elem())
+	if key != 0 || elem != 0 {
+		text += c.trackKinds(cur, cur.top().env[val], []int{clock.kind("map", key, elem)}, "1")
 	}
 
 	return text
@@ -369,7 +374,7 @@ func (c *compiler) execPanic(cur *run, here spot, inst *ssa.Panic) string {
 	place := c.point(key)
 	if place.Text == "panic" {
 		place.val = func(mem Memory, val tlc.Value) string {
-			return c.uses.formatValue(mem, val, inst.X.Type(), 1)
+			return ": " + c.uses.formatValue(mem, val, inst.X.Type(), 1)
 		}
 	}
 
@@ -413,8 +418,11 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 	}
 
 	if function := inst.Call.StaticCallee(); function != nil && isShim(function) && len(function.Blocks) == 0 {
-		if function.Name() == "exit" {
+		switch function.Name() {
+		case goexitCall:
 			return c.exit(cur, here), true
+		case "fail":
+			return c.fail(cur, here, c.operand(cur, inst.Call.Args[0], c.pos(inst))), true
 		}
 
 		if text, ok := c.callShim(cur, here, inst, function.Name()); ok {
@@ -516,12 +524,14 @@ func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (s
 		}
 
 		return c.runAtomic(cur, here), true
-	case oper.isOneOf(Spawn, Close, Send, Receive, Select, ChanLen):
+	case oper.isOneOf(Spawn, Close, Send, Receive, Select, ChanLen, Exit):
 		return c.execComm(cur, here, oper)
 	case oper.isOneOf(Append, Copy, Clear, ReadText):
 		return c.execBulk(cur, here, args)
 	case oper.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext, SyncMapNext):
 		return c.execMap(cur, here, oper, args)
+	case oper == MapClone:
+		return c.execClone(cur, here, as[ssa.MakeInterface](args[0]))
 	case oper == SpawnDone:
 		c.started(args[1], c.pos(here.instr))
 	}
@@ -529,7 +539,7 @@ func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (s
 	return c.execAccess(cur, here, oper, args[0])
 }
 
-// execComm translates an operation on channels or a go statement.
+// execComm translates an operation on channels, a go statement or the end of the program.
 func (c *compiler) execComm(cur *run, here spot, oper Op) (string, bool) {
 	pos := c.pos(here.instr)
 

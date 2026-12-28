@@ -147,6 +147,21 @@ func (c *compiler) execMap(cur *run, here spot, oper Op, args []ssa.Value) (stri
 	return checks + c.stop(cur, shared, here), true
 }
 
+// execClone does the same for a copy of a map.
+func (c *compiler) execClone(cur *run, here spot, from *ssa.MakeInterface) (string, bool) {
+	pos, typ := c.pos(here.instr), mapType(from.X.Type())
+	c.checkType(typ.Key(), pos)
+	c.checkType(typ.Elem(), pos)
+
+	if c.private(from.X) || c.alone || !cur.shares() {
+		text, _ := c.useMap(cur, here.instr, "")
+
+		return text, false
+	}
+
+	return c.stop(cur, shared, here), true
+}
+
 // checkMapUse returns text that crashes if the operation on the map dict panics.
 func (c *compiler) checkMapUse(cur *run, here spot, oper Op, args []ssa.Value, dict string) string {
 	var checks string
@@ -223,6 +238,10 @@ func (c *compiler) useMap(cur *run, instr ssa.Instruction, pick string) (string,
 
 // callMap does the same for a builtin function.
 func (c *compiler) callMap(cur *run, call *ssa.Call) (string, string) {
+	if oper, args := sharedCall(&call.Call); oper == MapClone {
+		return c.cloneMap(cur, call, as[ssa.MakeInterface](args[0]))
+	}
+
 	args := make([]string, len(call.Call.Args))
 	for i, arg := range call.Call.Args {
 		args[i] = c.operand(cur, arg, c.pos(call))
@@ -247,6 +266,20 @@ func (c *compiler) callMap(cur *run, call *ssa.Call) (string, string) {
 	}
 
 	return cur.setMem(fmt.Sprintf("%s(%s, %s)", empty, cur.mem, dict)), mapAccess(dict, true, false)
+}
+
+// heldValue is the index of the value in an interface, after the number of its type.
+const heldValue = 2
+
+// cloneMap makes a map with the entries of from, which is not nil. The call returns it in an
+// interface.
+func (c *compiler) cloneMap(cur *run, call *ssa.Call, from *ssa.MakeInterface) (string, string) {
+	dict := cur.part(c.operand(cur, from, c.pos(call)), heldValue)
+	entries := fmt.Sprintf("[entries |-> Entries(%s, %s), loops |-> {}]", cur.mem, dict)
+	text := c.newMap(cur, call, mapType(from.X.Type()), entries)
+	boxed := cur.assemble([]string{strconv.Itoa(c.uses.box(from.X.Type())), cur.top().env[call]})
+
+	return text + c.bind(cur, call, boxed), mapAccess(dict, false, false)
 }
 
 // mapAccess returns the access to memory of a use of dict, which can be nil. All

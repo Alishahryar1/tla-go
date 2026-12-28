@@ -1,0 +1,54 @@
+-- header --
+package p
+
+import ("maps"; "sync"; "time")
+
+var _ = time.Now
+var mu sync.Mutex
+var m = map[string]int{"a": 1}
+var x int
+-- copying while it changes --
+//want data race
+//tla:model
+func model() { go func() { m["a"] = 2 }(); x = len(maps.Clone(m)) }
+-- two copies --
+//want ok
+//tla:model
+func model() { go func() { _ = maps.Clone(m) }(); c := maps.Clone(m); c["b"] = 1; x = m["a"] }
+-- copying under a lock --
+//want ok
+//tla:model
+func model() {
+	go func() { mu.Lock(); m["b"] = 2; mu.Unlock() }()
+	mu.Lock(); c := maps.Clone(m); mu.Unlock()
+	if len(c) != 1 && (len(c) != 2 || c["b"] != 2) { panic("wrong") }
+}
+-- both orders --
+//want panic: later
+//tla:model
+func model() {
+	go func() { mu.Lock(); m["b"] = 2; mu.Unlock() }()
+	mu.Lock(); c := maps.Clone(m); mu.Unlock()
+	if len(c) == 2 { panic("later") }
+}
+-- in an invariant --
+//want invariant
+//tla:invariant
+func small() bool { c := maps.Clone(m); c["z"] = 1; return len(c) < 3 }
+//tla:model
+func model() { m["b"] = 1 }
+-- a copy that is shared --
+//want data race
+//tla:model
+func model() { c := maps.Clone(m); go func() { c["a"] = 2 }(); c["b"] = 1 }
+-- values with a time --
+//want panic: expired
+var ends = map[string]time.Time{}
+//tla:model
+func model() {
+	ends["a"] = time.Now().Add(time.Second)
+	c := maps.Clone(ends)
+	clear(ends)
+	time.Sleep(time.Minute)
+	if time.Now().After(c["a"]) { panic("expired") }
+}
