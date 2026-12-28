@@ -141,8 +141,17 @@ AgedView ==
       aged == [seen |-> clock.seen, marks |-> {AgeOf(d, ages) : d \in clock.marks}, lengths |-> clock.lengths,
                kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)},
                phase |-> IF Phase THEN clock.now[2] ELSE 0]
-      agedCell(i, v) == IF i = Clock THEN aged
-                        ELSE IF i \in DOMAIN clock.kinds THEN Aged(clock.kinds[i], v, ages) ELSE v
+      agedCell(i) == IF i = Clock THEN aged ELSE Aged(clock.kinds[i], At(mem, i), ages)
+      timed == {Clock} \cup DOMAIN clock.kinds
+      \* The cells of a part from first to last, with ages in those of cells. Few have times, and
+      \* there can be large tables between them, which TLC copies much faster as a whole.
+      RECURSIVE agedCells(_, _, _, _)
+      agedCells(p, first, last, cells) ==
+        IF cells = {} THEN SubSeq(mem[p], first, last)
+        ELSE IF first = last THEN <<agedCell(Address(p, first))>>
+        ELSE LET half == (first + last) \div 2
+             IN agedCells(p, first, half, {c \in cells : c <= half})
+                \o agedCells(p, half + 1, last, {c \in cells : c > half})
       \* Whether all this can be calculated, and a step is much longer than the 1ns
       \* that the clock moves to get past a deadline.
       canAge == /\ grid[1] > 0 \/ grid[2] >= 1000
@@ -151,7 +160,8 @@ AgedView ==
                 /\ \A d \in near : clock.now[1] - d[1] \in -MostSeconds(grid)..MostSeconds(grid)
   IN IF ~canAge THEN <<stacks, mem, touched>>
      ELSE <<[g \in DOMAIN stacks |-> [i \in DOMAIN stacks[g] |-> AgedFrame(stacks[g][i], ages)]],
-            [p \in DOMAIN mem |-> [c \in DOMAIN mem[p] |-> agedCell(Address(p, c), mem[p][c])]], touched>>
+            [p \in DOMAIN mem |-> agedCells(p, 1, Len(mem[p]), {Cell(i) : i \in {i \in timed : Part(i) = p}})],
+            touched>>
 
 `
 

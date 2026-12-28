@@ -2,6 +2,7 @@ package check_test
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,31 +67,44 @@ func TestGoesOnInTheInnermostFunction(t *testing.T) {
 	t.Errorf("the program is not done after %d rounds", most)
 }
 
-// TestEndsAtAssertions checks that nobody waits for a trace that is not used.
-func TestEndsAtAssertions(t *testing.T) {
+// TestEndsBeforeTheTrace checks that nobody waits for a trace that is not used.
+func TestEndsBeforeTheTrace(t *testing.T) {
 	shard.Select(t)
 	t.Parallel()
 
 	const (
 		module = "---- MODULE Model ----\nEXTENDS Integers, TLC\nVARIABLE x\nInit == x = 0\n" +
-			"Next == x' = IF x = 5 THEN Assert(FALSE, <<\"why\", x>>) ELSE x + 1\n====\n"
+			"Next == x' = IF x = 5 THEN %s ELSE x + 1\n====\n"
 		config = "INIT Init\nNEXT Next\n"
+		failed = 255 // the exit code
 	)
 
-	_, err := tlc.Run(t.Context(), tlcJar(t), writeModule(t, module, config), "Model", 1)
+	for _, test := range []struct {
+		name, last, output string
+		code               int
+	}{
+		{"assertion", `Assert(FALSE, <<"why", x>>)`, `<<"why", 5>>`, 14},
+		{"overflow", "x * 1000000000", "Overflow when computing 5*1000000000", failed},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	failed, ok := errors.AsType[*tlc.Error](err)
-	if !ok {
-		t.Fatalf("got %v, want an error of TLC", err)
-	}
+			dir := writeModule(t, fmt.Sprintf(module, test.last), config)
+			_, err := tlc.Run(t.Context(), tlcJar(t), dir, "Model", 1)
 
-	if !strings.HasSuffix(strings.TrimSpace(failed.Output), `<<"why", 5>>`) {
-		t.Errorf("the output does not end with the message:\n%s", failed.Output)
-	}
+			failed, ok := errors.AsType[*tlc.Error](err)
+			if !ok {
+				t.Fatalf("got %v, want an error of TLC", err)
+			}
 
-	const assertion = 14
-	if failed.ExitCode != assertion {
-		t.Errorf("got exit code %d, want %d", failed.ExitCode, assertion)
+			if !strings.HasSuffix(strings.TrimSpace(failed.Output), test.output) {
+				t.Errorf("the output does not end with the message:\n%s", failed.Output)
+			}
+
+			if failed.ExitCode != test.code {
+				t.Errorf("got exit code %d, want %d", failed.ExitCode, test.code)
+			}
+		})
 	}
 }
 
