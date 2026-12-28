@@ -1,0 +1,163 @@
+A variable whose initialization has code that is not supported matters only if the
+program uses it. Mentioning it does not make a check fail.
+-- header --
+package p
+
+import ("fmt"; "os"; "sync")
+
+var never bool
+var x int
+var done bool
+var _ = fmt.Sprint
+var _ = os.Getenv
+var _ sync.Once
+-- not used --
+//want ok
+var host = os.Getenv("HOST")
+
+//tla:model
+func model() { if never { println(host) } }
+-- used --
+//want unsupported: calling os.Getenv, which has no model
+var host = os.Getenv("HOST")
+
+//tla:model
+func model() { if !never { println(host) } }
+-- used in another goroutine --
+//want unsupported: calling os.Getenv, which has no model
+var host = os.Getenv("HOST")
+
+//tla:model
+func model() { go func() { x = len(host) }() }
+-- used through another variable --
+//want unsupported: calling os.Getenv, which has no model
+var host = os.Getenv("HOST")
+var length = len(host)
+
+//tla:model
+func model() { if never { println(host) }; x = length }
+-- another variable not used --
+//want ok
+var host = os.Getenv("HOST")
+var length = len(host)
+
+//tla:model
+func model() { if never { println(host, length) } }
+-- set by init --
+//want unsupported: calling os.Getenv, which has no model
+var home string
+func init() { home = "/"; home = os.Getenv("HOME") }
+
+//tla:model
+func model() { x = len(home) }
+-- set through a pointer --
+//want unsupported: calling os.Getenv, which has no model
+var home string
+var at = &home
+func init() { *at = os.Getenv("HOME") }
+
+//tla:model
+func model() { x = len(home) }
+-- set by a function --
+//want ok
+type fatal struct{ err error }
+func fatalf(format string, args ...any) fatal { return fatal{fmt.Errorf(format, args...)} }
+var tooLarge = fatalf("more than %d", 5)
+
+//tla:model
+func model() { if never { println(tooLarge.err) } }
+-- set by a function and used --
+//want unsupported: fmt.Errorf
+type fatal struct{ err error }
+func fatalf(format string, args ...any) fatal { return fatal{fmt.Errorf(format, args...)} }
+var tooLarge = fatalf("more than %d", 5)
+
+//tla:model
+func model() { x = len(tooLarge.err.Error()) }
+-- set by a function with branches --
+//want ok
+func pick(n int) string { for i := range n { if i > 1 { return os.Getenv("HOST") } }; return "" }
+var host = pick(5)
+
+//tla:model
+func model() { if never { println(host) } }
+-- the other variables are set --
+//want invariant
+var host = os.Getenv("HOST")
+var user = os.Getenv("USER")
+var five = 5
+func init() { x = five }
+
+//tla:model
+func model() { if never { println(host, user) }; done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- code that the initialization does not get to --
+//want invariant
+var host = "a"
+func init() { if never { host = os.Getenv("HOST") } }
+
+//tla:model
+func model() { done = host == "a" }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- in an invariant --
+//want unsupported: calling os.Getenv, which has no model
+var host = os.Getenv("HOST")
+
+//tla:model
+func model() { x = 1 }
+
+//tla:invariant
+func short() bool { return len(host) < 5 }
+-- set by a Once --
+//want ok
+var once sync.Once
+var host string
+func init() { once.Do(func() { host = os.Getenv("HOST") }) }
+
+//tla:model
+func model() { if never { println(host) } }
+-- set by a Once and used --
+//want unsupported: calling os.Getenv, which has no model
+var once sync.Once
+var host string
+var five = 1
+func init() { once.Do(func() { five = 5; host = os.Getenv("HOST") }) }
+
+//tla:model
+func model() { x = five }
+-- set through a map --
+//want unsupported: calling os.Getenv, which has no model
+var ptrs = map[string]*int{"x": &x}
+func size(s string) int { for range 2 { x++ }; return len(s) }
+func init() { *ptrs["x"] = size(os.Getenv("HOST")) }
+
+//tla:model
+func model() { done = x == 2 }
+-- set by a method --
+//want unsupported: calling os.Getenv, which has no model
+type loader interface{ load() }
+type env struct{ to *int }
+func (e env) load() { for range 2 { *e.to = len(os.Getenv("HOST")) } }
+var all = []loader{env{&x}}
+func init() { for _, l := range all { l.load() } }
+
+//tla:model
+func model() { done = x == 2 }
+-- next to a goroutine --
+//want unsupported: calling os.Getenv, which has no model
+var host string
+func init() { go func() { x = 1 }(); host = os.Getenv("HOST") }
+
+//tla:model
+func model() { x = len(host) }
+-- panic before it --
+//want panic: too soon
+var host = first() + os.Getenv("HOST")
+func first() string { if !never { panic("too soon") }; return "" }
+
+//tla:model
+func model() { if never { println(host) } }

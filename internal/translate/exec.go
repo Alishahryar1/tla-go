@@ -153,7 +153,7 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	left, right := c.operand(cur, inst.X, pos), c.operand(cur, inst.Y, pos)
 	c.noTime(inst.X.Type(), pos)
 
-	check := c.sameTimes(inst.X.Type(), pos, left, right)
+	check := c.sameTimes(cur, inst.X.Type(), pos, left, right)
 
 	switch divisor := inst.Y; {
 	case types.IsInterface(inst.X.Type()):

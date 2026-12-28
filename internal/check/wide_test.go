@@ -37,7 +37,9 @@ func TestWideOnlyIfNeeded(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: math.MaxInt, Around: nil})
+			opts := translate.Options{Wide: false, Steps: math.MaxInt, Around: nil, Unset: nil}
+
+			spec, err := pkg.Translate(pkg.Models[0], opts)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -4,5 +4,5 @@ package translate
 func (p *Package) Missing() []string {
 	const steps = 1000
 
-	return p.attempt(p.Models[0], Options{Wide: false, Steps: steps, Around: nil}).more
+	return p.attempt(p.Models[0], Options{Wide: false, Steps: steps, Around: nil, Unset: nil}).more
 }

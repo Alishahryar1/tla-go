@@ -50,7 +50,7 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 
 	const limit = 10
 
-	spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: limit, Around: nil})
+	spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: limit, Around: nil, Unset: nil})
 	if err != nil {
 		t.Fatal(err)
 	}

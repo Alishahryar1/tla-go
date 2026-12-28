@@ -325,7 +325,7 @@ func (c *compiler) hashCheck(cur *run, here spot, typ types.Type, key string) st
 	c.noTime(typ, c.pos(here.instr))
 
 	why := c.unsupportedError(c.pos(here.instr), "a map key that holds a time.Time")
-	check := c.refuseIf(c.uses.withTime(typ, key), why)
+	check := c.refuseIf(cur, c.uses.withTime(typ, key), why)
 
 	conds := c.uses.unhashable(typ, key)
 	if len(conds) == 0 {

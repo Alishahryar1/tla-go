@@ -24,7 +24,7 @@ func withSetup(t *testing.T, setup string) string {
 
 	const steps = 1000
 
-	spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: steps, Around: nil})
+	spec, err := pkg.Translate(pkg.Models[0], translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -99,8 +99,9 @@ func (c *compiler) zeroMemory() string {
 // and the marks below.
 type relevance struct {
 	parent map[any]any
-	rank   map[any]int  // of the roots, at least the length of the longest path to them
-	used   map[any]bool // the roots of the groups of the variables in use
+	rank   map[any]int          // of the roots, at least the length of the longest path to them
+	used   map[any]bool         // the roots of the groups of the variables in use
+	vars   map[*ssa.Global]bool // all variables that the initializers can use
 }
 
 // code marks the body of a function, as opposed to a reference to it: having a
@@ -111,7 +112,9 @@ type code struct{ fn *ssa.Function }
 type outside struct{}
 
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
-	rel := &relevance{parent: map[any]any{}, rank: map[any]int{}, used: map[any]bool{}}
+	rel := &relevance{
+		parent: map[any]any{}, rank: map[any]int{}, used: map[any]bool{}, vars: map[*ssa.Global]bool{},
+	}
 	trace := &tracer{
 		c: c, rel: rel, inits: inits, visited: map[*ssa.Function]bool{},
 		calls: nil, external: nil, references: nil,
@@ -164,6 +167,21 @@ func (rel *relevance) join(one, other any) bool {
 	rel.parent[one] = other
 
 	return true
+}
+
+// varsWith returns the names of the variables in the group of node.
+func (rel *relevance) varsWith(node any) []string {
+	var names []string
+
+	for global := range rel.vars {
+		if rel.find(global) == rel.find(node) {
+			names = append(names, global.String())
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
 }
 
 // has reports whether node is in the group of a variable in use.
@@ -257,7 +275,9 @@ func (t *tracer) connectOperands(instr ssa.Instruction, callee *ssa.Function) {
 		switch val := (*operand).(type) {
 		case nil, *ssa.Const, *ssa.Builtin:
 		case *ssa.Global:
-			t.rel.join(instr, t.c.pkg.variable(val))
+			global := t.c.pkg.variable(val)
+			t.rel.vars[global] = true
+			t.rel.join(instr, global)
 		case *ssa.Function:
 			if function := t.c.pkg.function(val); function != callee {
 				t.refer(instr, function)
@@ -323,6 +343,29 @@ func (t *tracer) connectReferences() bool {
 	}
 
 	return changed
+}
+
+// setAt returns the names of the variables that a package initializer may set with the
+// code around instr.
+func (c *compiler) setAt(instr ssa.Instruction) []string {
+	if instr == nil || c.inits[instr.Parent()] == nil {
+		return nil
+	}
+
+	return c.inits[instr.Parent()].varsWith(instr)
+}
+
+// settings returns the same for where the initializers wait for a call, by pc.
+func (c *compiler) settings() map[string][]string {
+	settings := map[string][]string{}
+
+	for _, place := range c.points {
+		if place.alone && place.kind == resume && c.inits[place.block.Parent()] != nil {
+			settings[place.pc] = c.setAt(place.instr)
+		}
+	}
+
+	return settings
 }
 
 // skips reports whether the code is in a package initializer itself, at a value or

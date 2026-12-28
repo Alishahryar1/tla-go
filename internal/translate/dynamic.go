@@ -34,15 +34,16 @@ type usage struct {
 	funcs   []*ssa.Function
 	clock   clockUse
 
-	recovers bool            // whether a deferred call can stop a panic
-	exits    bool            // whether a goroutine can call runtime.Goexit
-	wide     bool            // whether integers are wide
-	texts    bool            // whether the module needs textOperators
-	floats   bool            // whether the module needs floatOperators
-	early    bool            // whether initialization can start a goroutine
-	random   bool            // whether the program may calculate with random numbers of any size
-	runes    map[string]bool // the functions of package unicode that it needs
-	missing  map[string]bool // the packages that have to be loaded first, by path
+	recovers bool                        // whether a deferred call can stop a panic
+	exits    bool                        // whether a goroutine can call runtime.Goexit
+	wide     bool                        // whether integers are wide
+	texts    bool                        // whether the module needs textOperators
+	floats   bool                        // whether the module needs floatOperators
+	early    bool                        // whether initialization can start a goroutine
+	random   bool                        // whether the program may calculate with random numbers of any size
+	runes    map[string]bool             // the functions of package unicode that it needs
+	missing  map[string]bool             // the packages that have to be loaded first, by path
+	unset    map[string]UnsupportedError // see Options.Unset
 }
 
 func (u *usage) size() int {
@@ -406,10 +407,10 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 	return p.qualified(function.Pkg, function.Name())
 }
 
-func newUsage(wide bool) *usage {
+func newUsage(opts Options) *usage {
 	uses := new(usage)
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
-	uses.wide = wide
+	uses.wide, uses.unset = opts.Wide, opts.Unset
 
 	return uses
 }

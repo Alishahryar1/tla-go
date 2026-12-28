@@ -114,7 +114,7 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function, opts Options) (Result, error) {
 	const steps = 1000 // most models have less than half of that
 
-	how := translate.Options{Wide: false, Steps: steps, Around: nil}
+	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: map[string]translate.UnsupportedError{}}
 
 	for {
 		spec, err := pkg.Translate(model, how)
@@ -125,10 +125,15 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 		result, err := run(ctx, model.Name(), spec, opts)
 
 		far, isFar := errors.AsType[*translate.FarError](err)
+		unset, isUnset := errors.AsType[*translate.UnsetError](err)
 
 		switch {
 		case isFar:
 			how.Around = append(how.Around, far.Functions...)
+		case isUnset:
+			for _, name := range unset.Vars {
+				how.Unset[name] = unset.Why
+			}
 		case errors.Is(err, ErrRange) && !spec.Wide:
 			how.Wide = true
 		default:
