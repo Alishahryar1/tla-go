@@ -24,6 +24,10 @@ import (
 const (
 	maxBranches = 6
 	maxInlined  = 6
+
+	// maxCopying is after how many branches a step ends where branches meet, as each way there
+	// has a copy of what follows.
+	maxCopying = 3
 )
 
 // maxDefined limits the definitions in a step of code that runs alone. TLC goes through
@@ -483,10 +487,12 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 	return c.walk(cur, start)
 }
 
-// endsBefore reports whether a step ends before target. Code that runs alone does so where
+// endsBefore reports whether a step ends before target. Code that runs alone does so wherever
 // branches meet, so that what follows is not in the module once for each of them.
 func (c *compiler) endsBefore(cur *run, target *ssa.BasicBlock) bool {
-	return cur.top().visited[target] || cur.branches > maxBranches || c.splits(cur) && len(target.Preds) > 1
+	copies := cur.atomic == 0 && cur.branches >= maxCopying
+
+	return cur.top().visited[target] || cur.branches > maxBranches || (c.splits(cur) || copies) && len(target.Preds) > 1
 }
 
 // enter starts running function in a new frame. The arguments are vals if these are known.

@@ -1,6 +1,7 @@
 package translate_test
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -12,8 +13,6 @@ import (
 // to any of the types, and a step that has all ways through several calls would be huge.
 func TestNestedCallsThroughInterfaces(t *testing.T) {
 	t.Parallel()
-
-	const atMost = 1_000_000
 
 	var types, wraps strings.Builder
 
@@ -39,7 +38,38 @@ func model() {
 }
 `, nil)
 
-	opts := translate.Options{Wide: false, Steps: 1000, Around: nil, Unset: nil, EveryOrder: false}
+	checkSize(t, pkg, 1_000_000)
+}
+
+// TestSortingLocalSlice checks that the module stays small if code with many branches only
+// uses memory that no other goroutine can see, so that nothing in it has to end a step.
+func TestSortingLocalSlice(t *testing.T) {
+	t.Parallel()
+
+	pkg := load(t, `package p
+
+import "slices"
+
+var x int
+
+//tla:model
+func model() {
+	var xs []int
+	for i := range 30 { xs = append(xs, i*17%31) }
+	slices.Sort(xs)
+	slices.SortFunc(xs, func(a, b int) int { return a%4 - b%4 })
+	x = xs[0]
+}
+`, nil)
+
+	checkSize(t, pkg, 2_000_000)
+}
+
+// checkSize checks that the module of the first model of pkg has at most so many bytes.
+func checkSize(t *testing.T, pkg *translate.Package, atMost int) {
+	t.Helper()
+
+	opts := translate.Options{Wide: false, Steps: math.MaxInt, Around: nil, Unset: nil, EveryOrder: false}
 
 	spec, err := pkg.Translate(pkg.Models[0], opts)
 	if err != nil {
