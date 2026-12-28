@@ -211,7 +211,10 @@ func (m *module) addSteps(opts Options) {
 		m.c.guesses = true
 		defer func() { m.c.guesses = false }()
 
-		m.addNearest(m.stack(opts.Around), growth*max(opts.Steps, len(opts.Ran)))
+		limit := max(opts.Steps, len(opts.Ran))
+		m.addWaiting(m.stack(opts.Around), limit)
+		m.addNearest(m.near(opts.Around), growth*limit)
+		m.addNearest(m.initializing(), limit)
 	}
 
 	for _, place := range m.c.allPoints() {
@@ -241,18 +244,55 @@ func (m *module) addRan(ran map[string]bool) {
 const growth = 2
 
 // stack returns the points at places, which are those of a stack.
-func (m *module) stack(places []string) *nearest {
+func (m *module) stack(places []string) [][]*point {
 	named := make(map[string][]*point, len(places))
 	for _, place := range m.c.allPoints() {
 		named[place.name()] = append(named[place.name()], place)
 	}
 
-	stack := newNearest()
-	for index, name := range slices.Backward(places) {
-		stack.add((len(places)-1-index)*later, named[name]...)
+	stack := make([][]*point, len(places))
+	for i, name := range places {
+		stack[i] = named[name]
 	}
 
 	return stack
+}
+
+// initializing returns the points where package initializers can get to.
+func (m *module) initializing() *nearest {
+	points := newNearest()
+
+	for _, place := range m.c.allPoints() {
+		if place.alone && !place.done {
+			points.add(0, place)
+		}
+	}
+
+	return points
+}
+
+// near returns the points of a stack, from where the program goes on.
+func (m *module) near(places []string) *nearest {
+	points := newNearest()
+	stack := m.stack(places)
+
+	for index, frame := range slices.Backward(stack) {
+		points.add((len(stack)-1-index)*later, frame...)
+	}
+
+	return points
+}
+
+// addWaiting translates what the functions of a stack do once their calls return, but not what
+// other functions do that they call. Each gets the same share of limit.
+func (m *module) addWaiting(stack [][]*point, limit int) {
+	for _, frame := range slices.Backward(stack) {
+		points := newNearest()
+		points.add(0, frame...)
+		m.addNearestIn(points, limit/len(stack), func(place *point) bool {
+			return place.block.Parent() == frame[0].block.Parent()
+		})
+	}
 }
 
 // later is how much further away a point counts if a call has to return first. The program is
@@ -286,8 +326,17 @@ func (n *nearest) add(further int, places ...*point) {
 // addNearest translates the steps at the points and those that can be reached from there, the
 // nearest first, but no more than limit.
 func (m *module) addNearest(points *nearest, limit int) {
+	m.addNearestIn(points, limit, func(*point) bool { return true })
+}
+
+// addNearestIn does so for the points for which isIn holds.
+func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool) {
 	for ; points.at < len(points.away); points.at++ {
 		for _, place := range points.away[points.at] {
+			if !isIn(place) {
+				continue
+			}
+
 			if !place.done && place.hasStep() {
 				if limit == 0 {
 					continue
