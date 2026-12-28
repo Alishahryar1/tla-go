@@ -52,6 +52,7 @@ const (
 	exitDeadlock = 11
 	exitSafety   = 12
 	exitAssert   = 14
+	exitFailed   = 255
 )
 
 var (
@@ -115,13 +116,13 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 	java.Dir = dir
 
 	out := new(output)
-	out.failed = func() { stop(errAsserted) }
+	out.failed = func() { stop(errStopped) }
 	java.Stdout, java.Stderr = out, out
 
 	err := runWithUs(java)
 
-	if errors.Is(context.Cause(ctx), errAsserted) {
-		return nil, &Error{exitAssert, out.text.String()}
+	if errors.Is(context.Cause(ctx), errStopped) {
+		return nil, &Error{out.code, out.text.String()}
 	}
 
 	if ctx.Err() != nil {
