@@ -224,7 +224,7 @@ func (c *compiler) runWhole(cur *run, inst *ssa.Call, function *ssa.Function, ar
 	pairs := returnsMemory(function)
 
 	text, result := c.apart(cur, whole, pairs, func(inner *run) string {
-		return c.enter(inner, function, "", args)
+		return c.enter(inner, function, "", args, nil)
 	})
 	if !pairs {
 		return text + c.bind(cur, inst, result)

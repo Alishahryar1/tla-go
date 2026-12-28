@@ -161,6 +161,7 @@ func (a *ahead) enter(here spot, call *ssa.Call) (spot, bool) {
 	closure, args := a.c.evaluate(a.cur, call)
 	a.c.entered(function, a.c.pos(call))
 	function = a.c.variant(function)
+	a.c.lend(function, a.c.lentBy(here))
 
 	a.cur.top().at = here
 

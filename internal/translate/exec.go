@@ -416,7 +416,7 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 
 	cur.top().at = here
 	if function := c.readingFor(inst); function != nil {
-		return c.enter(cur, function, callee, args), true
+		return c.enter(cur, function, callee, args, nil), true
 	}
 
 	return c.perform(cur, here, &inst.Call, callee, args), true
@@ -542,7 +542,7 @@ func (c *compiler) execComm(cur *run, here spot, oper Op) (string, bool) {
 func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool) {
 	pos := c.pos(here.instr)
 	shares := func(arg ssa.Value) bool {
-		return !isString(arg.Type()) && spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
+		return !isString(arg.Type()) && spreadOf(arg) == nil && !c.private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
 	}
 
 	if cur.mode == stepping && !c.alone && !usesOwnMemory(here.block.Parent()) && slices.ContainsFunc(args, shares) {
@@ -594,7 +594,7 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 // Most replacements of standard packages take care of their own variables. But
 // errors.As also writes to the variable that it was given.
 func (c *compiler) hidden(cur *run, here spot, addr ssa.Value, expr string) bool {
-	if c.alone || private(addr) || cur.fresh[expr] {
+	if c.alone || c.private(addr) || cur.fresh[expr] {
 		return true
 	}
 
@@ -686,7 +686,7 @@ func (c *compiler) ownWrite(cur *run, addr ssa.Value, expr string, pos token.Pos
 		c.onlyInSteps(cur, pos)
 	}
 
-	if private(addr) {
+	if c.private(addr) {
 		return ""
 	}
 

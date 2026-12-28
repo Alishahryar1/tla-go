@@ -1,0 +1,132 @@
+A function can lend a variable of its own to others. No goroutine but its own can see it
+then, unless one of them keeps it, hands it on or returns it. Each program here has a data
+race that a check must not miss because it takes the variable for a private one.
+-- header --
+package p
+
+import "sync"
+
+type box struct { n int; next *box; items []int; m map[string]int }
+
+func (b *box) add(n int)       { b.n += n }
+func (b *box) keep()           { kept = b }
+func (b *box) keepLater()      { b.add(1); b.keep() }
+func (b *box) self() *box      { return b }
+func (b *box) start()          { go b.add(1) }
+func (b *box) capture() func() { return func() { b.n++ } }
+func (b *box) send()           { boxes <- b }
+func (b *box) part() *int      { return &b.n }
+func (b *box) link(to *box)    { b.next = to }
+func (b *box) deep(n int)      { if n == 0 { b.keep(); return }; b.n++; b.deep(n - 1) }
+func (b *box) sum() int        { s := 0; for _, i := range b.items { s += i }; return s }
+func (b *box) count(k string)  { b.m[k]++ }
+func (b *box) box()            { any(b).(adder).add(1); held = b }
+func either(a, b *box) *box    { if a.n > b.n { return a }; return b }
+
+type adder interface { add(int) }
+
+var kept *box
+var held any
+var boxes = make(chan *box, 1)
+var mu sync.Mutex
+var never bool
+-- lent to methods --
+//want ok
+//tla:model
+func model() { for range 2 { go func() { b := box{items: []int{1, 2}, m: map[string]int{}}; b.add(1); b.add(b.sum()); b.count("a"); if b.n != 4 || b.m["a"] != 1 { panic("wrong") } }() } }
+-- kept in a variable --
+//want data race
+//tla:model
+func model() { var b box; b.add(1); b.keep(); go func() { kept.n = 2 }(); b.add(1) }
+-- kept by a function that a function calls --
+//want data race
+//tla:model
+func model() { var b box; b.keepLater(); go func() { kept.n = 2 }(); b.add(1) }
+-- kept at the end of a recursion --
+//want data race
+//tla:model
+func model() { var b box; b.deep(2); go func() { kept.n = 2 }(); b.add(1) }
+-- returned --
+//want data race
+//tla:model
+func model() { var b box; kept = b.self(); go func() { kept.n = 2 }(); b.add(1) }
+-- a part that is returned --
+//want data race
+//tla:model
+func model() { var b box; p := b.part(); go func() { *p = 2 }(); b.add(1) }
+-- one of two that is returned --
+//want data race
+//tla:model
+func model() { var a, b box; c := either(&a, &b); go c.add(1); b.add(1) }
+-- started with it --
+//want data race
+//tla:model
+func model() { var b box; b.start(); b.add(1) }
+-- captured --
+//want data race
+//tla:model
+func model() { var b box; f := b.capture(); go f(); b.add(1) }
+-- sent --
+//want data race
+//tla:model
+func model() { go func() { b := <-boxes; b.add(1) }(); var b box; b.send(); b.add(1) }
+-- linked to another one --
+//want data race
+//tla:model
+func model() { var a, b box; a.link(&b); kept = a.next; go func() { kept.n = 2 }(); b.add(1) }
+-- in an interface --
+//want data race
+//tla:model
+func model() { var b box; b.box(); go held.(adder).add(1); b.add(1) }
+-- lent and shared in turn --
+//want data race
+var shared box
+//tla:model
+func model() { var b box; b.add(1); go shared.add(1); shared.add(1) }
+-- shared before it is lent --
+//want data race
+var shared box
+//tla:model
+func model() { go shared.add(1); shared.add(1); var b box; b.add(1) }
+-- shared by an interface --
+//want data race
+var shared adder = new(box)
+//tla:model
+func model() { var b box; b.add(1); go shared.add(1); shared.add(1) }
+-- shared by a function value --
+//want data race
+var shared = new(box)
+var add = (*box).add
+//tla:model
+func model() { var b box; b.add(1); go add(shared, 1); add(shared, 1) }
+-- shared by a deferred call --
+//want data race
+var shared box
+//tla:model
+func model() { var b box; b.add(1); go func() { defer shared.add(1) }(); defer shared.add(1) }
+-- slice that is shared --
+//want data race
+var items = []int{1}
+//tla:model
+func model() { b := box{items: []int{1}}; b.sum(); go func() { items[0] = 2 }(); c := box{items: items}; c.sum() }
+-- slice that is lent --
+//want data race
+var items = []int{1}
+func first(s []int) int { return s[0] }
+//tla:model
+func model() { first([]int{1}); go func() { items[0] = 2 }(); first(items) }
+-- map that is shared --
+//want data race
+var m = map[string]int{}
+//tla:model
+func model() { a := box{m: map[string]int{}}; a.count("a"); b, c := box{m: m}, box{m: m}; go b.count("a"); c.count("a") }
+-- while a caller holds a lock --
+//want ok
+var shared box
+//tla:model
+func model() { for range 2 { go func() { mu.Lock(); shared.add(1); mu.Unlock(); var b box; b.add(1) }() } }
+-- lent while a call panics --
+//want data race
+func (b *box) fail() { defer b.keep(); panic("no") }
+//tla:model
+func model() { var b box; func() { defer func() { recover() }(); b.fail() }(); go func() { kept.n = 2 }(); b.add(1) }
