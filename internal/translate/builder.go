@@ -122,7 +122,7 @@ func (c *compiler) textAccesses(cur *run, here spot) []string {
 // knows nothing that others can change. Then the call is a single expression.
 
 // runsWhole reports whether calls of function are translated in that way: it takes
-// only strings and other basic values, one of them a string if it is not in package math,
+// only strings and other basic values, one of them a string unless it isMath,
 // uses no variables, and neither panics nor calls what is not known here.
 func (c *compiler) runsWhole(function *ssa.Function) bool {
 	params := slices.Collect(function.Signature.Params().Variables())
@@ -148,11 +148,11 @@ func (c *compiler) wholeFunction(cur *run, inst *ssa.Call) *ssa.Function {
 	return function
 }
 
-// isMath reports whether function is in package math or math/bits, or in the replacement
-// of the first. Those work only on their arguments.
+// isMath reports whether function is in package math, math/bits or internal/strconv, or in
+// the replacement of one. Those work only on their arguments.
 func isMath(function *ssa.Function) bool {
 	return function.Pkg != nil &&
-		slices.Contains([]string{pathMath, pathBits}, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath))
+		slices.Contains([]string{pathMath, pathBits, pathNumbers}, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath))
 }
 
 // hasEffectKnown reports whether function has code, or is one without side effects that

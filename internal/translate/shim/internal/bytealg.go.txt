@@ -1,0 +1,12 @@
+// Package bytealg stands in for parts of the internal package in models: for functions on
+// text that are written in assembly.
+package bytealg
+
+func IndexByteString(s string, c byte) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == c {
+			return i
+		}
+	}
+	return -1
+}

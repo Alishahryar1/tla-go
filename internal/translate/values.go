@@ -152,6 +152,26 @@ func isExtreme(call *ssa.CallCommon) bool {
 	return ok && (b.Name() == "min" || b.Name() == "max")
 }
 
+// sizeIn returns the value of a call of unsafe.Sizeof or unsafe.Alignof, if it is one that
+// is supported. It is not a constant if the type of the argument has type parameters.
+func sizeIn(call *ssa.CallCommon) (int64, bool) {
+	builtin, ok := call.Value.(*ssa.Builtin)
+	if !ok {
+		return 0, false
+	}
+
+	sizes := types.SizesFor("gc", "amd64")
+
+	switch builtin.Name() {
+	case "Sizeof":
+		return sizes.Sizeof(call.Args[0].Type()), true
+	case "Alignof":
+		return sizes.Alignof(call.Args[0].Type()), true
+	default:
+		return 0, false
+	}
+}
+
 // extreme returns the value of a call of min or max, and the text that it needs
 // before it.
 func (c *compiler) extreme(cur *run, call *ssa.Call) (string, string) {

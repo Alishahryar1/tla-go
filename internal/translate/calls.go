@@ -3,6 +3,7 @@ package translate
 import (
 	"fmt"
 	"go/ast"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -88,6 +89,7 @@ func (g *generator) addCalls() {
 
 				switch node := node.(type) {
 				case *ast.CallExpr:
+					g.skipUnread(node)
 					g.call(node, generic)
 				case *ast.GoStmt:
 					g.goBuiltin(node.Call, generic)
@@ -97,6 +99,23 @@ func (g *generator) addCalls() {
 			})
 		}
 	}
+}
+
+// skipUnread replaces the argument of a call of a function of package unsafe by a constant
+// of the same type. Go does not evaluate it, but its SSA form does if the result of the
+// call is not a constant, since the type has type parameters.
+func (g *generator) skipUnread(call *ast.CallExpr) {
+	builtin, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Builtin)
+	if !ok || !slices.Contains([]string{"Sizeof", "Alignof", "Offsetof"}, builtin.Name()) {
+		return
+	}
+
+	value := g.pkg.TypesInfo.Types[call.Args[0]]
+	value.Value = constant.MakeInt64(0)
+
+	unread := &ast.BasicLit{ValuePos: call.Args[0].Pos(), ValueEnd: call.Args[0].End(), Kind: token.INT, Value: "0"}
+	g.pkg.TypesInfo.Types[unread] = value
+	call.Args[0] = unread
 }
 
 // source returns the generated file of a package.

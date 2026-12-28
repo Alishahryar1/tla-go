@@ -1,0 +1,15 @@
+// Package stringslite stands in for parts of the internal package in models: for the
+// functions that depend on the processor or on where texts are in memory.
+package stringslite
+
+func Clone(s string) string { return s }
+
+func Index(s, substr string) int {
+	n := len(substr)
+	for i := 0; i+n <= len(s); i++ {
+		if s[i:i+n] == substr {
+			return i
+		}
+	}
+	return -1
+}
