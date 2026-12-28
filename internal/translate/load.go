@@ -166,7 +166,7 @@ func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
 	cfg.Mode = packages.LoadSyntax | packages.NeedModule
 	cfg.Dir = p.dir
 	cfg.BuildFlags = p.settings.buildFlags()
-	p.markStandard(cfg, paths)
+	p.markStandard(cfg)
 
 	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
 	if err != nil {
@@ -182,11 +182,13 @@ func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
 
 	var errs []error
 
-	for _, pkg := range pkgs {
-		for _, err := range pkg.Errors {
-			errs = append(errs, err)
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		if pkg.IllTyped { // or a package that it imports, whose errors come first
+			for _, err := range pkg.Errors {
+				errs = append(errs, err)
+			}
 		}
-	}
+	})
 
 	return pkgs, errors.Join(errs...)
 }
