@@ -106,7 +106,7 @@ func Find(args []string) ([]string, error) {
 // Check model-checks every model in the package in dir. If some cannot be checked, it also
 // returns the results of the others.
 func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
-	pkg, err := translate.Load(dir)
+	pkg, err := translate.Load(ctx, dir)
 	if err != nil {
 		return nil, fmt.Errorf("loading the package: %w", err)
 	}

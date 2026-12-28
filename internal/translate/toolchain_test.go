@@ -1,0 +1,116 @@
+package translate_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"testing"
+	"testing/fstest"
+
+	"github.com/Alishahryar1/tla-go/internal/translate"
+)
+
+// The test runs its own program again under the name go. This variable tells that one where
+// the real one is.
+const realGoVar = "TLA_GO_TEST_REAL_GO"
+
+func TestMain(m *testing.M) {
+	if program := os.Getenv(realGoVar); program != "" {
+		os.Exit(oldGo(program))
+	}
+
+	os.Exit(m.Run())
+}
+
+// oldGo does what a go command of version 1.21 does if a go.mod asks for a newer one: that
+// one does the work, except without modules, as nothing asks for it then.
+func oldGo(program string) int {
+	if os.Getenv("GO111MODULE") == "off" {
+		_, _ = fmt.Fprintln(os.Stdout, "[go1.1 go1.20 go1.21]")
+
+		return 0
+	}
+
+	cmd := exec.CommandContext(context.Background(), "go")
+	cmd.Path, cmd.Err = program, nil
+	cmd.Args = append(cmd.Args, os.Args[1:]...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
+
+	err := cmd.Run()
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+		return exit.ExitCode()
+	}
+
+	if err != nil {
+		panic(err)
+	}
+
+	return 0
+}
+
+// TestNewerToolchain checks that the standard library is read as code for the version of Go
+// that a module asks for, and not for an older one that is installed.
+func TestNewerToolchain(t *testing.T) {
+	program, err := exec.LookPath("go")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv(realGoVar, program)
+	t.Setenv("PATH", pretendGo(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Loops over functions are newer than Go 1.21. Package slices has some.
+	pkg := load(t, `package p
+
+import "slices"
+
+//tla:model
+func model() { _ = slices.Collect(slices.Values([]int{1})) }
+`, nil)
+
+	const steps = 1000
+
+	opts := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil, EveryOrder: false}
+
+	_, err = pkg.Translate(pkg.Models[0], opts)
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// pretendGo copies this program to a new directory as go. It returns that directory.
+func pretendGo(t *testing.T) string {
+	t.Helper()
+
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	file := new(fstest.MapFile)
+	file.Mode = 0o700
+
+	file.Data, err = fs.ReadFile(os.DirFS(filepath.Dir(self)), filepath.Base(self))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	name := "go"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+
+	dir := t.TempDir()
+
+	err = os.CopyFS(dir, fstest.MapFS{name: file})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return dir
+}

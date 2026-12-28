@@ -219,6 +219,9 @@ left out. In invariants, unsupported code is always an error.
   something was, however long. That is so if it stores or prints the result of
   `time.Since` instead of comparing it with a duration, keeps adding to an old time,
   uses fixed dates, or does more with `Unix` times than add, subtract and compare.
+- **The version of Go** is the one that `go` uses in the module, even if another one is
+  installed. The one that `tla-go` was built with must be at least as new. If it is not,
+  update Go and install `tla-go` again.
 - **Timers in old modules:** if the `go` line in `go.mod` is below 1.23, stopping or
   resetting a timer can leave a value in its channel, as in Go.
 - **Large integers** wrap around as in Go. If one needs more than 32 bits, the

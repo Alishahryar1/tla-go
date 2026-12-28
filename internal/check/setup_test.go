@@ -17,7 +17,7 @@ func withSetup(t *testing.T, setup string) string {
 		"//tla:model\nfunc model() { x = len(table) }\n"
 	prog := program{name: "", text: text, others: nil}
 
-	pkg, err := translate.Load(prog.write(t))
+	pkg, err := translate.Load(t.Context(), prog.write(t))
 	if err != nil {
 		t.Fatal(err)
 	}

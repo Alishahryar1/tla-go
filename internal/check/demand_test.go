@@ -43,7 +43,7 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 
 	prog := program{name: "", text: long("if !never { return }"), others: nil}
 
-	pkg, err := translate.Load(prog.write(t))
+	pkg, err := translate.Load(t.Context(), prog.write(t))
 	if err != nil {
 		t.Fatal(err)
 	}

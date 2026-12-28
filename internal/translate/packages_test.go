@@ -65,7 +65,7 @@ func load(t *testing.T, text string, others map[string]string) *translate.Packag
 		}
 	}
 
-	pkg, err := translate.Load(dir)
+	pkg, err := translate.Load(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}
