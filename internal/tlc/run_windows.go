@@ -11,15 +11,15 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// outputOf runs java and returns what it writes. Java and what it starts are in a job,
+// runWithUs runs java. Java and what it starts are in a job,
 // which Windows ends when this program is killed, because that closes its only handle.
-func outputOf(java *exec.Cmd) ([]byte, error) {
+func runWithUs(java *exec.Cmd) error {
 	job, err := newJob()
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	out, err := combinedOutput(java, func() {
+	err = run(java, func() {
 		// This fails if java has ended. If it fails for another reason, the check
 		// works as well, but java can outlive this program.
 		_ = java.Process.WithHandle(func(process uintptr) {
@@ -27,7 +27,7 @@ func outputOf(java *exec.Cmd) ([]byte, error) {
 		})
 	})
 
-	return out, errors.Join(err, windows.CloseHandle(job))
+	return errors.Join(err, windows.CloseHandle(job))
 }
 
 func newJob() (windows.Handle, error) {

@@ -39,7 +39,7 @@ const maxDepth = 30
 type compiler struct {
 	pkg       *Package
 	points    map[pointKey]*point
-	queue     []*point
+	from      *point // whose step is being translated, if any
 	uses      *usage
 	inits     map[*ssa.Function]*relevance // of the package initializers
 	names     map[ssa.Value]string         // TLA+ names of globals and local values
@@ -61,7 +61,6 @@ type compiler struct {
 	alone bool
 
 	refused []refusal // the steps that are not translated
-	far     []*point  // whose steps are not translated, at least not yet
 	stops   []stop    // where steps end, see refuse
 	ahead   *ahead    // the setup that is done before TLC starts
 }
@@ -70,7 +69,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 	return &compiler{
 		pkg:       pkg,
 		points:    map[pointKey]*point{},
-		queue:     nil,
+		from:      nil,
 		uses:      uses,
 		inits:     map[*ssa.Function]*relevance{},
 		names:     map[ssa.Value]string{},
@@ -89,7 +88,6 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		alone: false,
 
 		refused: nil,
-		far:     nil,
 		stops:   nil,
 		ahead:   nil,
 	}

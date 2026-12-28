@@ -6,9 +6,9 @@ import (
 	"syscall"
 )
 
-// outputOf runs java and returns what it writes. Linux kills java when this program is
+// runWithUs runs java. Linux kills java when this program is
 // killed.
-func outputOf(java *exec.Cmd) ([]byte, error) {
+func runWithUs(java *exec.Cmd) error {
 	// To Linux, the parent is the thread that starts java. See go.dev/issue/27505.
 	runtime.LockOSThread()
 
@@ -17,5 +17,5 @@ func outputOf(java *exec.Cmd) ([]byte, error) {
 	java.SysProcAttr = new(syscall.SysProcAttr)
 	java.SysProcAttr.Pdeathsig = syscall.SIGKILL
 
-	return combinedOutput(java, func() {})
+	return run(java, func() {})
 }

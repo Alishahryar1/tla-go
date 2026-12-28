@@ -33,7 +33,7 @@ type Spec struct {
 	Begin       string                             // goroutine 1's first pc until the packages are initialized
 	stops       []stop                             // the code that TLC may stop at
 	settings    map[string][]string                // the variables that initializers set at points, by pc
-	functions   map[string]string                  // the functions that points are in, by pc
+	places      map[string]string                  // the names of the points, by pc
 }
 
 // Options say how to translate.
@@ -41,10 +41,10 @@ type Options struct {
 	// Wide is whether integers can have 64 bits. Otherwise TLC fails if one gets too large
 	// for it, unless the model needs such integers in any case.
 	Wide bool
-	// Steps is how many steps to translate from the start, the nearest first, and from each
-	// function in Around. TLC fails if it gets to another one, see FarError.
+	// Steps is how many steps to translate from the start, the nearest first, and near the
+	// places of each FarError in Around. TLC fails if it gets to another one.
 	Steps  int
-	Around []string
+	Around [][]string
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
@@ -218,9 +218,9 @@ func (m *module) spec() *Spec {
 		Wide:       m.c.uses.wide,
 		Begin:      m.first.pc,
 
-		stops:     m.c.stops,
-		settings:  m.c.settings(),
-		functions: m.c.functions(),
+		stops:    m.c.stops,
+		settings: m.c.settings(),
+		places:   m.c.places(),
 	}
 }
 

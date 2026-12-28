@@ -2,7 +2,6 @@
 package tlc
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -52,6 +51,7 @@ const (
 	exitOK       = 0
 	exitDeadlock = 11
 	exitSafety   = 12
+	exitAssert   = 14
 )
 
 var (
@@ -107,10 +107,22 @@ func (c command) arguments(meta string) []string {
 }
 
 func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) {
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
+
 	java := exec.CommandContext(ctx, "java")
 	java.Args = append(java.Args, cmd.arguments(meta)...)
 	java.Dir = dir
-	out, err := outputOf(java)
+
+	out := new(output)
+	out.failed = func() { stop(errAsserted) }
+	java.Stdout, java.Stderr = out, out
+
+	err := runWithUs(java)
+
+	if errors.Is(context.Cause(ctx), errAsserted) {
+		return nil, &Error{exitAssert, out.text.String()}
+	}
 
 	if ctx.Err() != nil {
 		return nil, fmt.Errorf("TLC did not finish: %w", context.Cause(ctx))
@@ -120,11 +132,11 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 		return nil, fmt.Errorf("running TLC: %w", err)
 	}
 
-	output, code := string(out), java.ProcessState.ExitCode()
+	text, code := out.text.String(), java.ProcessState.ExitCode()
 
-	result, ok := parse(output, code)
+	result, ok := parse(text, code)
 	if !ok {
-		return nil, &Error{code, output}
+		return nil, &Error{code, text}
 	}
 
 	if result.Outcome == Passed {
@@ -139,25 +151,21 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 	return result, nil
 }
 
-// combinedOutput is like the method of cmd, but calls started once it runs.
-func combinedOutput(cmd *exec.Cmd, started func()) ([]byte, error) {
-	var out bytes.Buffer
-
-	cmd.Stdout, cmd.Stderr = &out, &out
-
+// run is like the method of cmd, but calls started once it runs.
+func run(cmd *exec.Cmd, started func()) error {
 	err := cmd.Start()
 	if err != nil {
-		return nil, fmt.Errorf("starting it: %w", err)
+		return fmt.Errorf("starting it: %w", err)
 	}
 
 	started()
 
 	err = cmd.Wait()
 	if err != nil {
-		return out.Bytes(), fmt.Errorf("waiting for it: %w", err)
+		return fmt.Errorf("waiting for it: %w", err)
 	}
 
-	return out.Bytes(), nil
+	return nil
 }
 
 // parse returns what TLC found, or false if it failed.

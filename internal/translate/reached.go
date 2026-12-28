@@ -19,7 +19,8 @@ import (
 //
 // In the same way, a large library has far more code than a program gets to. So only the
 // steps near the start are translated at first. If TLC gets to another one, the next
-// translation also has all steps of the functions that are running there, and those near them.
+// translation also has the steps near the places where the running functions go on. It does the
+// same as the one before up to then, so it gets further each time.
 
 // stopped is what TLC fails with, followed by an index of Spec.stops.
 const stopped = "tla-go: stopped at "
@@ -57,10 +58,10 @@ func (e *UnsetError) Error() string {
 
 // FarError reports that TLC got to a step that is not translated.
 type FarError struct {
-	Functions []string // that are running then, for Options.Around
+	Places []string // where the functions that are running then go on, for Options.Around
 }
 
-func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Functions, ", ") }
+func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Places, ", ") }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
 // translated: an *UnsupportedError, *UnsetError or *FarError. It is nil if TLC failed for
@@ -69,12 +70,12 @@ func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
 		pcs := stackOf(stack)
 
-		functions := make([]string, len(pcs))
+		places := make([]string, len(pcs))
 		for i, pc := range pcs {
-			functions[i] = s.functions[pc]
+			places[i] = s.places[pc]
 		}
 
-		return &FarError{functions}
+		return &FarError{places}
 	}
 
 	match := stopIndex.FindStringSubmatchIndex(output)
@@ -154,88 +155,129 @@ NoStop ==
 `, strings.Join(pcs, ", "), why.String())
 }
 
-// addSteps translates opts.Steps steps from where the program starts, all of the functions
-// opts.Around, and as many from each of these. It makes TLC stop at the others.
+// addSteps translates opts.Steps steps from where the program starts, and then more near
+// each of opts.Around. It makes TLC stop at the others.
 func (m *module) addSteps(opts Options) {
-	m.addNear(opts.Steps)
+	first := newNearest()
+	first.add(0, m.c.allPoints()...)
+	m.addNearest(first, opts.Steps)
 
-	for m.addAround(opts) {
+	for _, places := range opts.Around {
+		m.addNearest(m.stack(places), opts.Steps)
 	}
 
-	for _, place := range m.c.far {
-		m.c.refused = append(m.c.refused, refusal{place.pc, ""})
-	}
-}
-
-// addAround translates what is left of the first of opts.Around that has steps which are
-// not translated, and what is near. It reports whether there is one.
-func (m *module) addAround(opts Options) bool {
-	for _, function := range opts.Around {
-		isIn := func(p *point) bool { return p.block.Parent().String() == function }
-		if !slices.ContainsFunc(m.c.far, isIn) {
-			continue
-		}
-
-		for _, place := range m.c.far {
-			if isIn(place) {
-				m.c.queue = append(m.c.queue, place)
-			}
-		}
-
-		m.c.far = slices.DeleteFunc(m.c.far, isIn)
-		m.addNear(max(opts.Steps, len(m.c.queue)))
-
-		return true
-	}
-
-	return false
-}
-
-// addNear translates the steps from the points in the queue and those that can be reached
-// from there, the nearest first, but no more than limit. The others become far.
-func (m *module) addNear(limit int) {
-	for count := 0; len(m.c.queue) > 0; {
-		next := m.c.queue[0]
-		m.c.queue = m.c.queue[1:]
-
-		switch next.kind {
-		case crash:
-			m.crashes = append(m.crashes, strconv.Quote(next.pc))
-		case exit: // only for reports
-		case shared, local, begin, resume, deferred, finish, unwind:
-			if count == limit {
-				m.c.far = append(m.c.far, next)
-
-				continue
-			}
-
-			count++
-
-			step := m.c.step(next)
-			if step != nil {
-				m.steps = append(m.steps, step)
-			}
+	for _, place := range m.c.allPoints() {
+		if !place.done {
+			m.c.refused = append(m.c.refused, refusal{place.pc, ""})
 		}
 	}
 }
 
-// functions returns the names of the functions that the points are in, by pc.
-func (c *compiler) functions() map[string]string {
+// stack returns the points at places, which are those of a stack.
+func (m *module) stack(places []string) *nearest {
+	named := make(map[string][]*point, len(places))
+	for _, place := range m.c.allPoints() {
+		named[place.name()] = append(named[place.name()], place)
+	}
+
+	stack := newNearest()
+	for index, name := range slices.Backward(places) {
+		stack.add((len(places)-1-index)*later, named[name]...)
+	}
+
+	return stack
+}
+
+// later is how much further away a point counts if a call has to return first. The program is
+// about to run the function that is called, and may stay there for long.
+const later = 8
+
+// nearest holds points by how many steps they are away.
+type nearest struct {
+	seen map[*point]bool
+	away [][]*point
+	at   int // the distance of the points that are translated now
+}
+
+func newNearest() *nearest { return &nearest{map[*point]bool{}, nil, 0} }
+
+// add adds the points that are not there yet, further steps after the ones at n.at.
+func (n *nearest) add(further int, places ...*point) {
+	for len(n.away) <= n.at+further {
+		n.away = append(n.away, nil)
+	}
+
+	for _, place := range places {
+		if !n.seen[place] {
+			n.seen[place] = true
+			n.away[n.at+further] = append(n.away[n.at+further], place)
+		}
+	}
+}
+
+// addNearest translates the steps at the points and those that can be reached from there, the
+// nearest first, but no more than limit.
+func (m *module) addNearest(points *nearest, limit int) {
+	for ; points.at < len(points.away); points.at++ {
+		for _, place := range points.away[points.at] {
+			if !place.done && place.hasStep() {
+				if limit == 0 {
+					continue
+				}
+
+				limit--
+			}
+
+			m.add(place)
+
+			if len(place.leads) > 0 {
+				points.add(1, place.leads...)
+			}
+		}
+	}
+}
+
+// hasStep reports whether a goroutine can go on from the point.
+func (p *point) hasStep() bool { return p.kind != crash && p.kind != exit }
+
+// add translates the step at place, unless that is done.
+func (m *module) add(place *point) {
+	if place.done {
+		return
+	}
+
+	place.done = true
+
+	if place.kind == crash {
+		m.crashes = append(m.crashes, strconv.Quote(place.pc))
+	}
+
+	if !place.hasStep() {
+		return
+	}
+
+	m.c.from = place
+	defer func() { m.c.from = nil }()
+
+	if step := m.c.step(place); step != nil {
+		m.steps = append(m.steps, step)
+	}
+}
+
+// name returns text that stands for the point in all translations of the program, unlike
+// its pc. A few points can have the same one.
+func (p *point) name() string {
+	return fmt.Sprintf("%s, block %d, instruction %d", p.block.Parent(), p.block.Index, p.index)
+}
+
+// places returns the names of the points by pc.
+func (c *compiler) places() map[string]string {
 	names := make(map[string]string, len(c.points))
 	for _, place := range c.points {
-		names[place.pc] = place.block.Parent().String()
+		names[place.pc] = place.name()
 	}
 
 	return names
-}
-
-// approach queues the step at place if it was too far from the others until now.
-func (c *compiler) approach(place *point) {
-	index := slices.Index(c.far, place)
-	if index >= 0 {
-		c.far = slices.Delete(c.far, index, index+1)
-		c.queue = append(c.queue, place)
-	}
 }
 
 // unlessUnsupported returns the rest of a step, which translate returns, or an expression
