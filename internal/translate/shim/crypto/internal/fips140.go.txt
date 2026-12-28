@@ -1,0 +1,11 @@
+// Package fips140 stands in for parts of the package in models: its self-tests and its notes
+// about approved functions do nothing unless a program runs in this mode.
+package fips140
+
+var Enabled bool
+
+func CAST(name string, f func() error) {}
+func PCT(name string, f func() error)  {}
+func RecordApproved()                  {}
+func RecordNonApproved()               {}
+func ResetServiceIndicator()           {}

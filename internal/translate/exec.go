@@ -477,7 +477,13 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 	switch name {
 	case "itoa", "utoa":
 		return c.bind(cur, inst, c.uses.text(arg(), inst.Call.Args[0].Type())), true
-	case "basicText", "stringText", "plainText":
+	case "otherFormat":
+		c.unsupportedf(c.pos(inst), "this verb or flag in a format")
+
+		return "", true
+	case "isText":
+		return c.bind(cur, inst, c.uses.holdsText(arg())), true
+	case "basicText", "stringText", "plainText", "numberText", "boolText":
 		return c.bind(cur, inst, c.uses.textOf(arg(), name)), true
 	case "typeName":
 		return c.bind(cur, inst, c.uses.typeNameOf(arg())), true

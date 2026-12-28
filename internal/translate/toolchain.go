@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"os/exec"
 	"regexp"
+	"strings"
 
 	"golang.org/x/tools/go/packages"
 )
@@ -25,23 +26,53 @@ var language = regexp.MustCompile(`\bgo1\.\d+`)
 
 var errNoVersion = errors.New("unknown version of Go")
 
-// languageIn returns the version of the language that the standard library is written in, for
-// the module in dir.
-func languageIn(ctx context.Context, dir string) (string, error) {
-	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION")
+// settings are those of the go command for a module.
+type settings struct {
+	language string // the version of Go that the standard library is written in
+	tags     string // the build tags
+}
+
+func (s settings) buildFlags() []string { return []string{"-tags=" + s.tags} }
+
+// settingsIn returns the settings for the module in dir.
+func settingsIn(ctx context.Context, dir string) (settings, error) {
+	var found settings
+
+	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOFLAGS")
 	cmd.Dir = dir
 
 	out, err := cmd.Output()
 	if err != nil {
-		return "", fmt.Errorf("asking for the version of Go in %s: %w", dir, err)
+		return found, fmt.Errorf("asking for the settings of Go in %s: %w", dir, err)
 	}
 
-	version := language.FindString(string(out))
-	if version == "" {
-		return "", fmt.Errorf("%w: %q", errNoVersion, out)
+	version, flags, _ := strings.Cut(string(out), "\n")
+
+	found.language, found.tags = language.FindString(version), tagsIn(flags)
+	if found.language == "" {
+		return found, fmt.Errorf("%w: %q", errNoVersion, version)
 	}
 
-	return version, nil
+	return found, nil
+}
+
+// pure is the build tag for code without assembly in the packages for cryptography, and in
+// many others. That code does the same.
+const pure = "purego"
+
+// tagging matches the flag with the build tags in the variable GOFLAGS, which can be in quotes.
+var tagging = regexp.MustCompile(`(?:^|\s)(?:'--?tags=([^']*)'|"--?tags=([^"]*)"|--?tags=(\S*))`)
+
+// tagsIn returns the build tags in flags, the value of GOFLAGS, and the one for code without
+// assembly. As in Go, the last flag counts, and spaces can be between tags too.
+func tagsIn(flags string) string {
+	var tags []string
+
+	for _, found := range tagging.FindAllStringSubmatch(flags, -1) {
+		tags = strings.Fields(strings.ReplaceAll(strings.Join(found[1:], ""), ",", " "))
+	}
+
+	return strings.Join(append(tags, pure), ",")
 }
 
 // markStandard makes cfg mark the files of those of the packages at paths that are in the
@@ -64,7 +95,7 @@ func (p *Package) markStandard(cfg *packages.Config, paths []string) {
 	cfg.ParseFile = func(fset *token.FileSet, name string, src []byte) (*ast.File, error) {
 		file, err := parser.ParseFile(fset, name, src, parser.AllErrors|parser.ParseComments)
 		if file != nil && files[name] && file.GoVersion == "" {
-			file.GoVersion = p.language
+			file.GoVersion = p.settings.language
 		}
 
 		if list, ok := errors.AsType[scanner.ErrorList](err); ok {

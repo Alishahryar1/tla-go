@@ -348,6 +348,7 @@ func (u *usage) typeNameOf(val string) string {
 func (u *usage) textOf(val, name string) string {
 	shows := map[string]func(types.Type) bool{
 		"basicText": isBasicText, "stringText": isString, "plainText": isPlainText,
+		"numberText": isInt, "boolText": isBool,
 	}[name]
 
 	var out strings.Builder
@@ -359,6 +360,19 @@ func (u *usage) textOf(val, name string) string {
 	}
 
 	return fmt.Sprintf("%sAssert(FALSE, %q)", out.String(), FormatError)
+}
+
+// holdsText returns whether the interface value val holds a string.
+func (u *usage) holdsText(val string) string {
+	var numbers []string
+
+	for index, typ := range u.types {
+		if u.boxed[index+1] && isString(typ) {
+			numbers = append(numbers, strconv.Itoa(index+1))
+		}
+	}
+
+	return fmt.Sprintf("%s[1] \\in {%s}", val, strings.Join(numbers, ", "))
 }
 
 // basicText returns the text of val, a string, number or boolean of type typ.

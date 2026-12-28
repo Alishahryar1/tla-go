@@ -1,0 +1,69 @@
+Functions that pass a format and the arguments that they got to package fmt.
+Functions: sprint sprintln sprintf verbs errorf wrapped writers ownFormats goBytes nothing colors mismatches
+-- programs --
+type level int
+func (l level) String() string { return "level" }
+type name string
+type flag bool
+type code uint8
+type raw []byte
+type broken struct{ why string }
+func (b *broken) Error() string { return b.why }
+type lines struct{ text []string; writes int }
+func (l *lines) Write(p []byte) (int, error) { l.writes++; l.text = append(l.text, string(p)); return len(p), nil }
+
+func same(checks ...bool) int { n := 0; for i, ok := range checks { if ok { n |= 1 << i } }; return n }
+func show(args ...any) string { return fmt.Sprint(args...) }
+func showln(args ...any) string { return fmt.Sprintln(args...) }
+func printf(format string, args ...any) string { return fmt.Sprintf(format, args...) }
+func fail(format string, args ...any) error { return fmt.Errorf(format, args...) }
+
+func sprint() int {
+	return same(show() == "", show("a", "b", 1, 2, true, "c") == "ab1 2 truec", show(1, -2, uint8(3)) == "1 -2 3", show(nil, nil) == "<nil> <nil>",
+		show(name("x"), name("y"), level(1), level(2)) == "xylevel level", show("a", &broken{"b"}, 1) == "ab 1", show(any(1), 2) == "1 2")
+}
+func sprintln() int { return same(showln() == "\n", showln("a", 1, nil) == "a 1 <nil>\n", showln(level(3)) == "level\n") }
+func sprintf() int {
+	return same(printf("") == "", printf("plain") == "plain", printf("100%%") == "100%", printf("%d-%s", 1, "b") == "1-b", printf("%s", "%d") == "%d",
+		printf("%v%v", name("n"), level(1)) == "nlevel", printf("%+v|%#v|%T", 5, -5, level(1)) == "5|-5|main.level" || printf("%T", 1) == "int")
+}
+func verbs() int {
+	return same(printf("%d %d", level(4), code(200)) == "4 200", printf("%t %t", true, flag(false)) == "true false", printf("%s %s", level(1), &broken{"b"}) == "level b",
+		printf("%s", []byte("abc")) == "abc", printf("%s|%v|%d|%t", nil, nil, nil, nil) == "%!s(<nil>)|<nil>|%!d(<nil>)|%!t(<nil>)", printf("%d", uint64(1<<63)) == "9223372036854775808")
+}
+func errorf() int {
+	return same(fail("no").Error() == "no", fail("no %d", 1).Error() == "no 1", errors.Unwrap(fail("no %v", io.EOF)) == nil)
+}
+func wrapped() int {
+	one, two, none := fail("a: %w", io.EOF), fail("%w, %w", io.EOF, io.ErrNoProgress), fail("%w", nil)
+	return same(errors.Is(one, io.EOF), one.Error() == "a: EOF", errors.Unwrap(one) == io.EOF, errors.Is(two, io.ErrNoProgress), errors.Is(two, io.EOF), errors.Unwrap(two) == nil,
+		none.Error() == "%!w(<nil>)", errors.Unwrap(none) == nil)
+}
+func log(w io.Writer, format string, args ...any) (int, error) { return fmt.Fprintf(w, "["+format+"]\n", args...) }
+func writers() int {
+	l := &lines{}
+	n, err := log(l, "%s=%d", "x", 1)
+	fmt.Fprint(l, []any{"a", 1}...)
+	fmt.Fprintln(l, []any{"b"}...)
+	return same(n == 6, err == nil, l.writes == 3, l.text[0] == "[x=1]\n", l.text[1] == "a1", l.text[2] == "b\n")
+}
+var format = "%v and %v"
+func ownFormats() int {
+	short := "%d"
+	return same(fmt.Sprintf(format, 1, "b") == "1 and b", fmt.Sprintf(short, 7) == "7", fmt.Errorf(format, 1, 2).Error() == "1 and 2", fmt.Sprintf(format[:2], true) == "true")
+}
+func goBytes() int {
+	var none []byte
+	b := []byte{0, 9, 16, 255}
+	return same(fmt.Sprintf("%#v", b) == "[]byte{0x0, 0x9, 0x10, 0xff}", fmt.Sprintf("%#v", none) == "[]byte(nil)", fmt.Sprintf("%#v", []byte{}) == "[]byte{}",
+		fmt.Sprintf("%#v", b[:1]) == "[]byte{0x0}", printf("%#v", b[1:2]) == "[]byte{0x9}")
+}
+func nothing() int { var args []any; return same(fmt.Sprint(args...) == "", fmt.Sprintf("a", args...) == "a", fmt.Sprintln(nil...) == "\n") }
+func colors() int {
+	wrap := func(args ...any) func(string, ...any) string { return func(format string, a ...any) string { return fmt.Sprint(args...) + fmt.Sprintf(format, a...) } }
+	return same(wrap("<", 1, ">")("%s!", "x") == "<1>x!")
+}
+func mismatches() int {
+	return same(printf("%d %d", 1) == "1 %!d(MISSING)", printf("%d", 1, "a", nil, 2) == "1%!(EXTRA string=a, <nil>, int=2)", printf("100%") == "100%!(NOVERB)",
+		printf("%", 1) == "%!(NOVERB)%!(EXTRA int=1)", printf("", true) == "%!(EXTRA bool=true)", printf("%s") == "%!s(MISSING)")
+}

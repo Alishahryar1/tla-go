@@ -49,6 +49,10 @@ const (
 	pathRandV2  = "math/rand/v2"
 	pathCrypto  = "crypto/rand"
 	pathSyscall = "syscall"
+	pathCPU     = "internal/cpu"
+	pathFIPS    = "crypto/fips140"
+	pathInFIPS  = "crypto/internal/fips140"
+	pathSig     = "crypto/internal/boring/sig"
 	pathTime    = "time"
 )
 

@@ -13,6 +13,7 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"os"
 	"slices"
 	"strings"
 
@@ -33,7 +34,7 @@ type Package struct {
 	calls map[token.Pos]generated // functions for single calls
 
 	graph     graph
-	language  string                  // the version of Go of the standard library in it
+	settings  settings
 	setBy     map[string][]string     // the packages that set a variable of a standard one, by its name
 	jumps     map[symbol]symbol       // the functions in assembly that only jump to others
 	followed  map[string]*ssa.Package // other packages that are translated, by path
@@ -59,9 +60,12 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 	pkg.dir = dir
 	pkg.setBy = map[string][]string{}
 
+	// Most of the time, those that go env shows are the same.
+	pkg.settings.tags = tagsIn(os.Getenv("GOFLAGS"))
+
 	var (
-		version   string
-		noVersion error
+		found      settings
+		noSettings error
 	)
 
 	done := make(chan struct{})
@@ -69,17 +73,23 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 	go func() { // at the same time, as both wait for the go command
 		defer close(done)
 
-		version, noVersion = languageIn(ctx, dir)
+		found, noSettings = settingsIn(ctx, dir)
 	}()
 
 	err := pkg.load(nil)
 
 	<-done
 
-	pkg.language = version
+	if noSettings != nil {
+		return pkg, errors.Join(err, noSettings)
+	}
 
-	if err == nil {
-		err = noVersion
+	again := found.tags != pkg.settings.tags
+
+	pkg.settings = found
+	if again {
+		pkg.graph, pkg.setBy = nil, map[string][]string{}
+		err = pkg.load(nil)
 	}
 
 	return pkg, err
@@ -108,7 +118,7 @@ func (p *Package) load(paths []string) error {
 		shims:      nil,
 		calls:      nil,
 		graph:      p.graph,
-		language:   p.language,
+		settings:   p.settings,
 		setBy:      p.setBy,
 		jumps:      map[symbol]symbol{},
 		followed:   map[string]*ssa.Package{},
@@ -154,6 +164,7 @@ func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
 	cfg := new(packages.Config)
 	cfg.Mode = packages.LoadSyntax | packages.NeedModule
 	cfg.Dir = p.dir
+	cfg.BuildFlags = p.settings.buildFlags()
 	p.markStandard(cfg, paths)
 
 	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
@@ -197,7 +208,7 @@ func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
 			words := strings.Fields(comment.Text)
 
 			switch directive := words[0]; {
-			case directive == "//go:linkname" && len(words) > 1:
+			case directive == "//go:linkname" && len(words) > 1 && pkg.PkgPath != pathCPU:
 				if variable, ok := pkg.Types.Scope().Lookup(words[1]).(*types.Var); ok {
 					p.set[variable] = directive
 				}

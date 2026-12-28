@@ -1,0 +1,88 @@
+Functions that pass their arguments on to package fmt.
+-- header --
+package p
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+)
+
+type box struct{ n int }
+type counter struct{ n int }
+
+func (c *counter) String() string { c.n++; return "counter" }
+
+var mu sync.Mutex
+var x int
+var c counter
+var _ = errors.New
+
+func text(format string, args ...any) string { return fmt.Sprintf(format, args...) }
+func say(args ...any) { fmt.Println(args...) }
+func sayf(format string, args ...any) { fmt.Printf(format, args...) }
+-- a slice that changes --
+//want data race
+var args = []any{1, 2}
+//tla:model
+func model() { go func() { args[1] = 3 }(); x = len(fmt.Sprint(args...)) }
+-- a printed slice that changes --
+//want data race
+var args = []any{1, 2}
+//tla:model
+func model() { go func() { args[1] = 3 }(); fmt.Println(args...) }
+-- methods of what is formatted --
+//want data race
+//tla:model
+func model() { go text("%v", &c); text("%s", &c) }
+-- methods of what is printed --
+//want data race
+//tla:model
+func model() { go say(&c); sayf("%v\n", &c) }
+-- methods that a printed format does not need --
+//want ok
+//tla:model
+func model() { go sayf("%T\n", &c); sayf("%T %p\n", &c, &c) }
+-- printed texts at the same time --
+//want ok
+//tla:model
+func model() { go say("a", 1); sayf("%s %5.1f %-3d|%*d\n", "b", 1.5, 2, 4, 5) }
+-- a width --
+//want unsupported: this verb or flag in a format
+//tla:model
+func model() { x = len(text("%5d", 1)) }
+-- another verb --
+//want unsupported: this verb or flag in a format
+//tla:model
+func model() { x = len(text("%x", 1)) }
+-- a verb that is not a letter of ASCII --
+//want unsupported: this verb or flag in a format
+//tla:model
+func model() { x = len(text("%é")) }
+-- values that format themselves --
+//want unsupported: a format or arguments in a variable, as a value may format itself
+type own struct{}
+func (own) Format(s fmt.State, verb rune) {}
+//tla:model
+func model() { x = len(text("%v", own{})) }
+-- a value that has no text --
+//want ErrFormat
+//tla:model
+func model() { x = len(text("%v", box{1})) }
+-- a text for a number --
+//want ErrFormat
+//tla:model
+func model() { x = len(text("%d", "a")) }
+-- wrapping without an error --
+//want unsupported: this verb or flag in a format
+//tla:model
+func model() { x = len(text("%w", errors.New("a"))) }
+-- a text that is wrong --
+//want panic
+//tla:model
+func model() { panic(text("%d of %v", 1, 2)) }
+-- bytes in Go syntax while they change --
+//want data race
+var b = []byte("no")
+//tla:model
+func model() { go func() { b[0] = 'g' }(); x = len(fmt.Sprintf("%#v", b)) }

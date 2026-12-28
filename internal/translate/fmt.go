@@ -107,13 +107,24 @@ func formatIn(call *ssa.CallCommon) (formatCall, bool) {
 // arguments returns what call passes to the function that callee returns.
 func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
 	form, formats := formatIn(call)
-	if _, ok := c.pkg.calls[call.Pos()]; !ok || !formats {
+
+	single, ok := c.pkg.calls[call.Pos()]
+	if !ok || !formats {
 		return call.Args
 	}
 
 	args := form.receiver(call)
 
 	last := call.Args[len(call.Args)-1]
+
+	if single.format {
+		args = append(args, call.Args[len(call.Args)-2])
+	}
+
+	if single.slice {
+		return append(args, last)
+	}
+
 	if known, ok := last.(*ssa.Const); ok && known.IsNil() {
 		return args
 	}
@@ -364,10 +375,6 @@ type formatter struct {
 
 // callFormat writes a function that does what a call of package fmt does.
 func (g *generator) callFormat(req *request, call formatCall) string {
-	if req.call.Ellipsis.IsValid() {
-		return "arguments in a slice"
-	}
-
 	out := new(formatter)
 	out.generator, out.req, out.call, out.args = g, req, call, req.call.Args
 
@@ -392,13 +399,7 @@ func (g *generator) callFormat(req *request, call formatCall) string {
 
 	out.silent = call.isSilent(writer, g.ignored[req.call])
 
-	var why string
-	if call.format {
-		why = out.addFormat()
-	} else {
-		why = out.addValues()
-	}
-
+	why := out.addText()
 	if why != "" {
 		return why
 	}
@@ -411,6 +412,18 @@ func (g *generator) callFormat(req *request, call formatCall) string {
 		req.name, strings.Join(out.params, ", "), call.returns, out.body.String(), out.result(writer))
 
 	return ""
+}
+
+// addText adds what is formatted, or returns why it cannot.
+func (f *formatter) addText() string {
+	switch {
+	case f.isWhole():
+		return f.addWhole()
+	case f.call.format:
+		return f.addFormat()
+	default:
+		return f.addValues()
+	}
 }
 
 // addWriter adds the writer and returns an expression for it, or "" for the terminal.
@@ -476,6 +489,10 @@ func (f *formatter) result(writer string) string {
 
 // resultError returns the statement that returns the error with the text.
 func (f *formatter) resultError() string {
+	if f.req.format {
+		return "\treturn errorWith(text, wrapped)\n"
+	}
+
 	switch len(f.wrapped) {
 	case 0:
 		return "\treturn &errorString{text}\n"
@@ -491,12 +508,7 @@ func (f *formatter) resultError() string {
 func (f *formatter) addValues() string {
 	for index := range f.args {
 		if index > 0 && !f.silent {
-			space, why := f.spaceBefore(index)
-			if why != "" {
-				return why
-			}
-
-			f.text = append(f.text, strconv.Quote(space))
+			f.addSpace(index)
 		}
 
 		why := f.addArg("v")
@@ -512,18 +524,18 @@ func (f *formatter) addValues() string {
 	return ""
 }
 
-func (f *formatter) spaceBefore(index int) (string, string) {
+// addSpace adds the space between an argument and the one before it.
+func (f *formatter) addSpace(index int) {
 	left, right := f.pkg.TypesInfo.TypeOf(f.args[index-1]), f.pkg.TypesInfo.TypeOf(f.args[index])
 
 	switch {
 	case f.call.line:
-		return " ", ""
+		f.text = append(f.text, `" "`)
 	case isString(left) || isString(right):
-		return "", ""
-	case types.IsInterface(left) || types.IsInterface(right):
-		return "", "an interface next to a value that is not a string"
+	case types.IsInterface(left) || types.IsInterface(right) || isTypeParam(left) || isTypeParam(right):
+		f.text = append(f.text, fmt.Sprintf("spaceBetween(a%d, a%d)", index, index+1))
 	default:
-		return " ", ""
+		f.text = append(f.text, `" "`)
 	}
 }
 
@@ -535,13 +547,66 @@ func (f *formatter) addFormat() string {
 	known := f.pkg.TypesInfo.Types[f.args[0]].Value
 	f.args = f.args[1:]
 
-	switch {
-	case known != nil:
-		return f.addVerbs(constant.StringVal(known))
-	case f.call.logs && f.silent:
+	if known == nil { // nobody sees the text
 		return f.addValues()
+	}
+
+	return f.addVerbs(constant.StringVal(known))
+}
+
+// isWhole reports whether only the running program knows the format, or how many arguments
+// there are, and that matters.
+func (f *formatter) isWhole() bool {
+	return f.req.call.Ellipsis.IsValid() ||
+		f.call.format && !f.silent && f.pkg.TypesInfo.Types[f.args[0]].Value == nil
+}
+
+// addWhole adds code that goes through the format and the arguments as Go does. It gets the
+// arguments in a slice, or else puts them in one, since a call only has an array for them if
+// something else uses that too.
+func (f *formatter) addWhole() string {
+	if f.hasFormatter() {
+		return "a format or arguments in a variable, as a value may format itself"
+	}
+
+	if f.call.format {
+		f.req.format, f.args = true, f.args[1:]
+		f.params = append(f.params, "f string")
+	}
+
+	if f.req.call.Ellipsis.IsValid() {
+		f.req.slice = true
+		f.params = append(f.params, "args []any")
+	} else {
+		names := make([]string, len(f.args))
+		for i := range f.args {
+			names[i] = f.addParam()
+		}
+
+		fmt.Fprintf(&f.body, "\targs := []any{%s}\n", strings.Join(names, ", "))
+	}
+
+	f.addWholeText()
+
+	return ""
+}
+
+func (f *formatter) addWholeText() {
+	switch {
+	case f.silent && f.call.format:
+		f.body.WriteString("\tprint_Format(f, args)\n")
+	case f.silent:
+		f.body.WriteString("\tPrint_All(args)\n")
+	case f.call.format:
+		fmt.Fprintf(&f.body, "\tprint_Elems(args)\n\tshown, wrapped := format(f, args, %t)\n\t_ = wrapped\n",
+			f.call.returns == returnsError)
+		f.text = []string{"shown"}
+	case f.call.line:
+		f.body.WriteString("\tprint_Elems(args)\n")
+		f.text = []string{"sprintln(args)"}
 	default:
-		return "a format that is not constant"
+		f.body.WriteString("\tprint_Elems(args)\n")
+		f.text = []string{"sprint(args)"}
 	}
 }
 
@@ -677,7 +742,7 @@ func (f *formatter) addArg(verb string) string {
 	}
 
 	fmt.Fprintf(&f.body, "\t%s, _ := %s.(%s)\n", val, param, form.typ)
-	f.addText(letter, form, val, "s"+param[1:])
+	f.addShown(letter, form, val, "s"+param[1:])
 
 	return ""
 }
@@ -686,7 +751,7 @@ func (f *formatter) addArg(verb string) string {
 // by what it holds, if there is one.
 func dynamicText(verb string, typ types.Type) string {
 	switch letter := rune(verb[len(verb)-1]); {
-	case verb == goSyntax && (types.IsInterface(typ) || isPlainText(typ)):
+	case verb == goSyntax && (types.IsInterface(typ) || isPlainText(typ) || types.Identical(typ, bytesType())):
 		return "goText"
 	case verb != goSyntax && holdsAny(typ) && (letter == 'v' || letter == 's'):
 		return fmt.Sprintf("format%c", unicode.ToUpper(letter))
@@ -734,9 +799,9 @@ func noValue(verb rune) string {
 	return fmt.Sprintf("%%!%c(<nil>)", verb)
 }
 
-// addText adds the text of val, which has been formatted with verb. If that takes
+// addShown adds the text of val, which has been formatted with verb. If that takes
 // more than an expression, it is put in a variable called name.
-func (f *formatter) addText(verb rune, form formatted, val, name string) {
+func (f *formatter) addShown(verb rune, form formatted, val, name string) {
 	if verb == 'w' {
 		f.wrapped = append(f.wrapped, val)
 	}

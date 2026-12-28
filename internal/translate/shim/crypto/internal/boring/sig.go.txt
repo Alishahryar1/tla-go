@@ -1,0 +1,7 @@
+// Package sig stands in for the package in models. Its functions only leave a mark in the
+// program that says which cryptography is in it.
+package sig
+
+func BoringCrypto()   {}
+func FIPSOnly()       {}
+func StandardCrypto() {}

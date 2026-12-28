@@ -114,3 +114,59 @@ func pretendGo(t *testing.T) string {
 
 	return dir
 }
+
+// TestBuildTags checks that code without assembly is chosen, besides what the build tags of
+// the user choose, wherever they set these.
+func TestBuildTags(t *testing.T) {
+	const program = `package p
+
+//tla:model
+func model() { if !pure || !mine { panic("others") } }
+`
+
+	others := map[string]string{
+		"pure.go":     "//go:build purego\n\npackage p\n\nconst pure = true\n",
+		"assembly.go": "//go:build !purego\n\npackage p\n\nconst pure = false\n",
+		"mine.go":     "//go:build mine\n\npackage p\n\nconst mine = true\n",
+	}
+
+	for _, flags := range []string{
+		"-tags=other -tags=mine", "--tags=a,mine -trimpath", "'-tags=a mine' -trimpath", `"-tags=mine a"`,
+	} {
+		t.Setenv("GOFLAGS", flags)
+		load(t, program, others)
+	}
+
+	file := filepath.Join(t.TempDir(), "env")
+
+	err := os.WriteFile(file, []byte("GOFLAGS=-tags=mine\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("GOFLAGS", "")
+	t.Setenv("GOENV", file)
+	load(t, program, others)
+}
+
+// TestFindsTagged checks that a pattern matches packages with the files that are checked.
+func TestFindsTagged(t *testing.T) {
+	t.Setenv("GOFLAGS", "-tags=mine")
+
+	dir := t.TempDir()
+
+	for name, text := range map[string]string{
+		"go.mod":  "module p\n\ngo 1.26\n",
+		"pure.go": "//go:build purego && mine\n\npackage p\n\n//tla:model\nfunc model() {}\n",
+	} {
+		err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	found, err := translate.Find(t.Context(), []string{dir + "/..."})
+	if err != nil || len(found) != 1 {
+		t.Errorf("found %v, %v, want one package", found, err)
+	}
+}

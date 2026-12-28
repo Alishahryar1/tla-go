@@ -94,8 +94,8 @@ var (
 
 // Find returns the directories of the packages that args name, which can also be patterns
 // such as ./... for all packages that have models.
-func Find(args []string) ([]string, error) {
-	dirs, err := translate.Find(args)
+func Find(ctx context.Context, args []string) ([]string, error) {
+	dirs, err := translate.Find(ctx, args)
 	if err != nil {
 		return nil, fmt.Errorf("looking for models: %w", err)
 	}

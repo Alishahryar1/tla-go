@@ -61,3 +61,14 @@ func model() { if input != os.Stdin || from != reader(os.Stdin) || input == os.S
 //want unsupported: calling (*os.File).Read, which has no model
 //tla:model
 func model() { _, _ = input.Read(make([]byte, 1)) }
+-- directories --
+//want ok
+//tla:model
+func model() {
+	dir, err := os.Getwd()
+	if err != nil || dir == "" || dir[len(dir)-1] != os.PathSeparator || os.TempDir() == "" { panic("directories") }
+	if home, err := os.UserHomeDir(); home != "" || err == nil { panic("home") }
+	os.Setenv("HOME", "/a"); os.Setenv("USERPROFILE", "/a"); os.Setenv("TMPDIR", "/b"); os.Setenv("TMP", "/b")
+	if home, err := os.UserHomeDir(); home != "/a" || err != nil || os.TempDir() != "/b" { panic("not set") }
+	if os.Getpid() == os.Getppid() || os.Getuid() == 0 || os.Getuid() != os.Geteuid() || os.Getgid() != os.Getegid() { panic("processes") }
+}
