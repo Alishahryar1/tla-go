@@ -4,7 +4,28 @@ package os
 
 import "os"
 
-var Stdin, Stdout, Stderr = new(os.File), new(os.File), new(os.File)
+var Stdin, Stdout, Stderr = asFile(&File{1}), asFile(&File{2}), asFile(&File{3})
+
+// File is an os.File. It has its number plus one, or 0 if it is not open.
+//
+//tla-go:mirror
+type File struct{ file uint8 }
+
+// asFile and fileOf only change the type.
+func asFile(f *File) *os.File
+func fileOf(f *os.File) *File
+
+func File_Fd(f *os.File) uintptr {
+	if f == nil {
+		return ^uintptr(0)
+	}
+	number := fileOf(f).file
+	if number == 0 {
+		var none *int
+		_ = *none
+	}
+	return uintptr(number - 1)
+}
 
 func File_Write(f *os.File, b []byte) (n int, err error) { return len(b), nil }
 

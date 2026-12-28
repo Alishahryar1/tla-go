@@ -32,10 +32,12 @@ type Package struct {
 	calls map[token.Pos]generated // functions for single calls
 
 	graph     graph
+	setBy     map[string][]string     // the packages that set a variable of a standard one, by its name
 	followed  map[string]*ssa.Package // other packages that are translated, by path
 	library   map[string]bool         // the files of those that are in the standard library
 	set       map[types.Object]string // variables that no Go code sets, and the directive that does
 	oldTimers bool                    // whether timers behave as before Go 1.23
+	redirects bool                    // whether a logger of package log can print to a handler of log/slog
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -52,6 +54,7 @@ func (e *UnsupportedError) Error() string {
 func Load(dir string) (*Package, error) {
 	pkg := new(Package)
 	pkg.dir = dir
+	pkg.setBy = map[string][]string{}
 
 	return pkg, pkg.load(nil)
 }
@@ -79,10 +82,12 @@ func (p *Package) load(paths []string) error {
 		shims:      nil,
 		calls:      nil,
 		graph:      p.graph,
+		setBy:      p.setBy,
 		followed:   map[string]*ssa.Package{},
 		library:    map[string]bool{},
 		set:        map[types.Object]string{},
 		oldTimers:  hasOldTimers(pkgs[0].Module),
+		redirects:  false,
 	}
 
 	imports := map[string]*types.Package{}

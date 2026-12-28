@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"math/bits"
@@ -115,6 +116,23 @@ func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
 	number := c.uses.box(typ)
 
 	return cur.assemble([]string{strconv.Itoa(number), c.operand(cur, inst.X, c.pos(inst))})
+}
+
+// boxAs translates the call of a replacement that gives a value the type with a certain name
+// in the original package.
+func (c *compiler) boxAs(cur *run, call *ssa.Call) string {
+	name := constant.StringVal(as[ssa.Const](call.Call.Args[0]).Value)
+	path := strings.TrimPrefix(call.Parent().Pkg.Pkg.Path(), shimPath)
+
+	original := c.pkg.followed[path]
+	if original == nil {
+		c.require(path)
+		c.unsupportedf(c.pos(call), "package %s", path)
+	}
+
+	number := c.uses.box(original.Type(name).Type())
+
+	return cur.assemble([]string{strconv.Itoa(number), c.operand(cur, call.Call.Args[1], c.pos(call)) + "[2]"})
 }
 
 // typeAssert translates x.(T), returning the text before the rest of the step.
@@ -378,7 +396,7 @@ func (c *compiler) targets(call *ssa.CallCommon) []target {
 			methods := prog.MethodSets.MethodSet(c.uses.types[number-1])
 			method := c.pkg.function(prog.MethodValue(methods.Lookup(call.Method.Pkg(), call.Method.Name())))
 
-			if typ := c.uses.types[number-1]; (isDuration(typ) || isMoment(typ)) && isPrinter(call.Value.Parent()) {
+			if onlyReads(c.uses.types[number-1], call.Value.Parent()) {
 				method = c.pkg.shims[pathErrors].Func("unseen")
 			}
 
@@ -395,6 +413,17 @@ func (c *compiler) targets(call *ssa.CallCommon) []target {
 	}
 
 	return targets
+}
+
+// onlyReads reports whether the String method of typ only reads the value if printer calls it.
+func onlyReads(typ types.Type, printer *ssa.Function) bool {
+	if !isPrinter(printer) {
+		return false
+	}
+
+	ofLog := printer.Pkg != nil && printer.Pkg.Pkg.Path() == shimPath+pathSlog
+
+	return isDuration(typ) || isMoment(typ) || ofLog && (isNamed(typ, pathSlog, "Attr") || isNamed(typ, pathSlog, "Value"))
 }
 
 // describeCall names what call calls as the source would.

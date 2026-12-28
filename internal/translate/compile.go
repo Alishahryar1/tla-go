@@ -721,8 +721,10 @@ func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
 			c.unsupportedf(pos, "%s, a variable that has no model", global)
 		}
 		// Any package that can reach the variable may change it when it is
-		// initialized. The standard library is trusted not to do that to its own.
-		if imports := c.pkg.imports(); !imports.standard(path) {
+		// initialized.
+		if imports := c.pkg.imports(); imports.standard(path) {
+			c.require(c.pkg.setters(path, global.Name())...)
+		} else {
 			c.require(imports.importers(path)...)
 		}
 	}

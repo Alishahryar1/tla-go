@@ -81,7 +81,7 @@ var (
 		"(for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
 
 	// ErrLog means that a logger writes where the program can see its text, which has the time.
-	ErrLog = errors.New("a log.Logger is supported only if it writes to os.Stdout, os.Stderr or io.Discard")
+	ErrLog = errors.New("a logger is supported only if it writes to os.Stdout, os.Stderr or io.Discard")
 
 	// ErrFloat means that the result of something depends on the processor, or has no model.
 	ErrFloat = errors.New("a floating-point number does not fit the integer type that it is converted to, " +

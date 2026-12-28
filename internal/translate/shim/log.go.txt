@@ -13,14 +13,16 @@ type writer interface {
 	Write(p []byte) (n int, err error)
 }
 
-// logger is a log.Logger. It starts with the same fields.
-type logger struct {
-	locked bool
-	out    writer
+// Logger is a log.Logger, with its first fields.
+//
+//tla-go:mirror
+type Logger struct {
+	_   bool // the lock
+	out writer
 }
 
 // loggerOf only changes the type.
-func loggerOf(l *log.Logger) *logger
+func loggerOf(l *log.Logger) *Logger
 
 // typeName returns the name of the type of what v holds. The translator knows it.
 func typeName(v any) string
@@ -29,13 +31,43 @@ func typeName(v any) string
 // the program looks at its result.
 func refuse() bool
 
+// redirects reports whether the program has log/slog, so that a logger can print to a handler
+// of that. The translator knows it, and leaves out what depends on it if not.
+func redirects() bool
+
 func Logger_SetOutput(l *log.Logger, w writer) {
 	name := typeName(w)
+	if redirects() {
+		redirect(l, name)
+		loggerOf(l).out = w
+		return
+	}
 	if name != "*os.File" && name != "io.discard" && refuse() {
 		return
 	}
 	loggerOf(l).out = w
 }
+
+// redirect notes whether l prints to a handler of log/slog, given the type of its writer.
+func redirect(l *log.Logger, name string) {
+	switch name {
+	case "*os.File", "io.discard":
+		if l == log.Default() {
+			errors.Redirect(nil)
+		}
+	case handler:
+		if l == log.Default() || refuse() {
+			errors.Redirect(l)
+		}
+	default:
+		if refuse() {
+			return
+		}
+	}
+}
+
+// handler is the type of a writer that gives what is printed to a handler of log/slog.
+const handler = "*slog.handlerWriter"
 
 func Logger_Writer(l *log.Logger) writer { return loggerOf(l).out }
 
@@ -44,10 +76,32 @@ func Logger_Output(l *log.Logger, calldepth int, s string) error {
 	return nil
 }
 
-func Output(calldepth int, s string) error { return nil }
+// Logger_inner_output is what the default handler of log/slog calls.
+func Logger_inner_output(l *log.Logger, pc uintptr, calldepth int, text func([]byte) []byte) error {
+	exists(l)
+	return nil
+}
 
-// exists panics if l is nil.
-func exists(l *log.Logger) { _ = *loggerOf(l) }
+func Output(calldepth int, s string) error {
+	notRedirected()
+	return nil
+}
+
+// exists panics if l is nil. It stops the check if l prints to a handler of log/slog, as
+// nothing here gives that the text.
+func exists(l *log.Logger) {
+	out := loggerOf(l).out
+	if redirects() && typeName(out) == handler && refuse() {
+		return
+	}
+}
+
+// notRedirected does so for the standard logger.
+func notRedirected() {
+	if redirects() {
+		exists(log.Default())
+	}
+}
 
 func Logger_Print(l *log.Logger, v ...any) {
 	exists(l)
@@ -64,8 +118,17 @@ func Logger_Printf(l *log.Logger, format string, v ...any) {
 	errors.Print_All(v)
 }
 
-func Print(v ...any) { errors.Print_All(v) }
+func Print(v ...any) {
+	notRedirected()
+	errors.Print_All(v)
+}
 
-func Println(v ...any) { errors.Print_All(v) }
+func Println(v ...any) {
+	notRedirected()
+	errors.Print_All(v)
+}
 
-func Printf(format string, v ...any) { errors.Print_All(v) }
+func Printf(format string, v ...any) {
+	notRedirected()
+	errors.Print_All(v)
+}

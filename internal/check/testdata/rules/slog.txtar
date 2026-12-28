@@ -1,0 +1,115 @@
+-- header --
+package p
+
+import ("bytes"; "context"; "io"; "log"; "log/slog"; "os"; "sync")
+
+type quiet struct{}
+
+func (quiet) Enabled(context.Context, slog.Level) bool  { return false }
+func (quiet) Handle(context.Context, slog.Record) error { panic("called") }
+func (h quiet) WithAttrs([]slog.Attr) slog.Handler      { return h }
+func (h quiet) WithGroup(string) slog.Handler           { return h }
+
+type named struct { n int }
+
+var mu sync.Mutex
+
+func (v *named) String() string { mu.Lock(); defer mu.Unlock(); return "n" }
+
+type lazy struct { n *int }
+
+func (v lazy) LogValue() slog.Value { return slog.IntValue(*v.n) }
+
+var x int
+var _ = bytes.NewBuffer
+var _ = io.Discard
+var _ = os.Stderr
+var _ = log.Print
+-- several goroutines --
+//want ok
+//tla:model
+func model() { go slog.Info("a", "n", 1); go slog.Warn("b", slog.Int("n", 2)); slog.Error("c") }
+-- a variable that changes --
+//want data race
+//tla:model
+func model() { go func() { x = 1 }(); slog.Info("a", "x", x) }
+-- a level that is not enabled --
+//want ok
+//tla:model
+func model() { v := &named{1}; mu.Lock(); slog.Debug("a", "v", v); mu.Unlock() }
+-- a method that locks --
+//want deadlock
+//tla:model
+func model() { v := &named{1}; mu.Lock(); slog.Info("a", "v", v); mu.Unlock() }
+-- a value that is made later --
+//want data race
+//tla:model
+func model() { go func() { x = 1 }(); slog.Info("a", "v", lazy{&x}) }
+-- a value of a level that is not enabled --
+//want ok
+//tla:model
+func model() { go func() { x = 1 }(); slog.Debug("a", "v", lazy{&x}) }
+-- attributes of a logger --
+//want data race
+//tla:model
+func model() { go func() { x = 1 }(); slog.With("v", lazy{&x}) }
+-- in a group --
+//want data race
+//tla:model
+func model() { go func() { x = 1 }(); slog.Info("a", slog.Group("g", "v", lazy{&x})) }
+-- a text handler --
+//want deadlock
+//tla:model
+func model() { l := slog.New(slog.NewTextHandler(os.Stderr, nil)); v := &named{1}; mu.Lock(); l.WithGroup("g").Info("a", "v", v); mu.Unlock() }
+-- a JSON handler --
+//want data race
+//tla:model
+func model() { l := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})); go func() { x = 1 }(); l.Debug("a", "v", lazy{&x}) }
+-- a function that replaces attributes --
+//want data race
+//tla:model
+func model() {
+	replace := func(groups []string, a slog.Attr) slog.Attr { if a.Key == "msg" { x++ }; return a }
+	l := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{ReplaceAttr: replace}))
+	go l.Info("a"); l.Info("b")
+}
+-- a handler that writes to memory --
+//want ErrLog
+//tla:model
+func model() { var b bytes.Buffer; slog.New(slog.NewTextHandler(&b, nil)).Info("a") }
+-- a handler of the program --
+//want ok
+//tla:model
+func model() { l := slog.New(quiet{}); go l.Info("a", "n", 1); l.With("n", 2).WithGroup("g").Error("b") }
+-- the default logger changes --
+//want ok
+//tla:model
+func model() { slog.SetDefault(slog.New(quiet{})); go slog.SetDefault(slog.New(quiet{})); slog.Info("a") }
+-- the default logger changes while the first one is in use --
+//want ErrLog
+//tla:model
+func model() { go slog.SetDefault(slog.New(quiet{})); slog.Info("a") }
+-- a value that is an attribute --
+//want deadlock
+//tla:model
+func model() { v := &named{1}; mu.Lock(); slog.Info("a", "v", []any{slog.Any("w", v)}[0]); mu.Unlock() }
+-- package log after a change of the default logger --
+//want ErrLog
+//tla:model
+func model() { slog.SetDefault(slog.New(quiet{})); log.Print("a") }
+-- another logger of package log after that --
+//want ok
+//tla:model
+func model() { slog.SetDefault(slog.New(quiet{})); log.New(os.Stderr, "", 0).Print("a") }
+-- package log writes to the terminal again --
+//want ok
+//tla:model
+func model() { slog.SetDefault(slog.New(quiet{})); log.SetOutput(os.Stderr); log.Print("a") }
+-- the first logger after a change of the default logger --
+//want ErrLog
+//tla:model
+func model() { l := slog.Default(); slog.SetDefault(slog.New(quiet{})); l.Info("a") }
+-- a logger of package log for a handler --
+//want ErrLog
+//tla:model
+func model() { slog.NewLogLogger(quiet{}, slog.LevelInfo).Print("a") }

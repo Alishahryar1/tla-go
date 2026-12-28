@@ -1,6 +1,11 @@
 package translate
 
-import "golang.org/x/tools/go/ssa"
+import (
+	"go/ast"
+	"go/types"
+
+	"golang.org/x/tools/go/ssa"
+)
 
 // Missing returns the packages that one attempt to translate the first model finds missing.
 func (p *Package) Missing() []string {
@@ -23,4 +28,9 @@ func (p *Package) MayNotEnd() map[string]bool {
 	}
 
 	return found
+}
+
+// CheckMirrors compares the types of a replacement that are marked with those of the original.
+func CheckMirrors(file *ast.File, pkg, original *types.Package) error {
+	return checkMirrors(file, pkg, original)
 }

@@ -381,6 +381,15 @@ func (g *generator) callFormat(req *request, call formatCall) string {
 		out.addLogger()
 	}
 
+	if call.logs && g.redirects {
+		logger := "nil"
+		if call.method {
+			logger = "l"
+		}
+
+		fmt.Fprintf(&out.body, "\tcheckLogger(%s)\n", logger)
+	}
+
 	out.silent = call.isSilent(writer, g.ignored[req.call])
 
 	var why string

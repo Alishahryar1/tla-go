@@ -218,15 +218,19 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 		arg = c.operand(cur, call.Call.Args[0], c.pos(call))
 	}
 
-	switch name {
-	case "timerOf", "tickerOf", "asTimer", "asTicker", "loggerOf":
+	if onlyRetypes(call.Call.StaticCallee()) {
 		return c.bind(cur, call, arg), true
+	}
+
+	switch name {
 	case "itemsOf":
 		return c.nilCheck(cur, here, call.Call.Args[0], arg) + c.bind(cur, call, arg), true
 	case "refuse":
 		return c.bind(cur, call, fmt.Sprintf("Assert(FALSE, %q)", LogError)), true
 	case "keepsValues":
 		return c.bind(cur, call, boolean(c.pkg.oldTimers)), true
+	case "redirects":
+		return c.bind(cur, call, boolean(c.pkg.redirects)), true
 	case "fill":
 		return c.fill(cur, arg), true
 	case "drain":
@@ -235,6 +239,21 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 		return full + cur.setMem(fmt.Sprintf("[%s EXCEPT !%s.buf = <<>>]", cur.mem, place(arg))), true
 	default:
 		return c.clockCall(cur, call, name)
+	}
+}
+
+// onlyRetypes reports whether function is one without a body, in a replacement, that only
+// gives a pointer another type.
+func onlyRetypes(function *ssa.Function) bool {
+	if function == nil || !isShim(function) || len(function.Blocks) > 0 {
+		return false
+	}
+
+	switch function.Name() {
+	case "timerOf", "tickerOf", "asTimer", "asTicker", "loggerOf", "asText", "asJSON", "fileOf", "asFile":
+		return true
+	default:
+		return false
 	}
 }
 

@@ -149,6 +149,10 @@ func (a *ahead) callee(call *ssa.Call) *ssa.Function {
 
 // enter goes on in the function that is called.
 func (a *ahead) enter(here spot, call *ssa.Call) (spot, bool) {
+	if onlyRetypes(call.Call.StaticCallee()) {
+		return here.next(), a.give(call, a.value(call.Call.Args[0]))
+	}
+
 	function := a.callee(call)
 	if function == nil || len(a.cur.frames) > maxDepth {
 		return here, false

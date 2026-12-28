@@ -1,0 +1,34 @@
+Functions: kinds texts levels parsesLevel levelVar manyAttrs badKeys groups emptyGroups withAttrs resolves resolvesTwice resolvePanics equal floats durations times timesLater anyValues clones nilHandler
+-- programs --
+func same(got, want string) int { if got == want { return 1 }; println("got", got, "want", want); return 2 }
+type memory struct { level slog.Level; prefix string; out *string }
+func (h memory) Enabled(_ context.Context, l slog.Level) bool { return l >= h.level }
+func (h memory) Handle(_ context.Context, r slog.Record) error { *h.out += r.Level.String() + ":" + r.Message + h.prefix; r.Attrs(func(a slog.Attr) bool { *h.out += " " + a.Key + "=" + a.Value.String(); return true }); *h.out += "\n"; return nil }
+func (h memory) WithAttrs(as []slog.Attr) slog.Handler { for _, a := range as { h.prefix += " " + a.Key + "=" + a.Value.String() }; return h }
+func (h memory) WithGroup(name string) slog.Handler { h.prefix += " " + name + "."; return h }
+func logged(f func(l *slog.Logger)) string { var out string; f(slog.New(memory{slog.LevelInfo, "", &out})); return out }
+type pair struct { depth int }
+func (p pair) LogValue() slog.Value { if p.depth > 0 { return slog.AnyValue(pair{p.depth - 1}) }; return slog.StringValue("deep") }
+type broken struct{}
+func (broken) LogValue() slog.Value { panic("no") }
+func kinds() int { s := ""; for _, v := range []slog.Value{slog.AnyValue(nil), slog.BoolValue(true), slog.DurationValue(1), slog.Float64Value(1), slog.IntValue(1), slog.StringValue(""), slog.Uint64Value(1), slog.GroupValue(), slog.AnyValue(pair{0}), slog.AnyValue(slog.KindBool)} { s += v.Kind().String() + " " }; return same(s, "Any Bool Duration Float64 Int64 String Uint64 Group LogValuer Any ") }
+func texts() int { return same(logged(func(l *slog.Logger) { l.Info("a", "s", "x", "n", -1, "b", true, "u", uint8(3)); l.Debug("no"); l.Error("e") }), "INFO:a s=x n=-1 b=true u=3\nERROR:e\n") }
+func levels() int { return same(slog.LevelDebug.String()+slog.Level(1).String()+slog.Level(-5).String()+slog.Level(12).String(), "DEBUGINFO+1DEBUG-1ERROR+4") }
+func parsesLevel() int { var l slog.Level; if err := l.UnmarshalText([]byte("warn+2")); err != nil { return 99 }; return int(l) }
+func levelVar() int { var v slog.LevelVar; a := v.Level(); v.Set(slog.LevelWarn); return int(a)*10 + int(v.Level()) }
+func manyAttrs() int { return same(logged(func(l *slog.Logger) { l.Info("a", "a", 1, "b", 2, "c", 3, "d", 4, "e", 5, "f", 6, "g", 7) }), "INFO:a a=1 b=2 c=3 d=4 e=5 f=6 g=7\n") }
+func badKeys() int { return same(logged(func(l *slog.Logger) { l.Info("a", 7, "alone") }), "INFO:a !BADKEY=7 !BADKEY=alone\n") }
+func groups() int { v := slog.GroupValue(slog.Int("a", 1), slog.String("b", "x")); g := v.Group(); return len(g)*100 + int(g[0].Value.Int64())*10 + len(g[1].Value.String()) }
+func emptyGroups() int { return same(logged(func(l *slog.Logger) { l.Info("a", slog.Group("g"), "n", 1) }), "INFO:a n=1\n") }
+func withAttrs() int { return same(logged(func(l *slog.Logger) { l.With("a", 1).WithGroup("g").With("b", 2).Warn("m", "c", 3); l.Info("n") }), "WARN:m a=1 g. b=2 c=3\nINFO:n\n") }
+func resolves() int { return same(slog.AnyValue(pair{0}).Resolve().String(), "deep") }
+func resolvesTwice() int { return same(slog.AnyValue(pair{5}).Resolve().String(), "deep") }
+func resolvePanics() int { return same(slog.AnyValue(broken{}).Resolve().Kind().String(), "Any") }
+func equal() int { a, b := slog.GroupValue(slog.Int("a", 1)), slog.GroupValue(slog.Int("a", 1)); if a.Equal(b) && !a.Equal(slog.IntValue(1)) && slog.StringValue("x").Equal(slog.StringValue("x")) && !slog.StringValue("x").Equal(slog.StringValue("y")) { return 1 }; return 2 }
+func floats() int { return int(slog.Float64Value(2.5).Float64() * 2) }
+func durations() int { return int(slog.AnyValue(3 * time.Second).Duration() / time.Second) }
+func times() int { a := slog.TimeValue(time.Time{}); if a.Kind() == slog.KindTime && a.Time().IsZero() { return 1 }; return 2 }
+func timesLater() int { a := time.Unix(1700000005, 0); b := slog.AnyValue(a); if b.Kind() == slog.KindTime && b.Time().Equal(a) && b.Equal(slog.TimeValue(a)) && !b.Equal(slog.TimeValue(a.Add(1))) { return 1 }; return 2 }
+func anyValues() int { n, ok := slog.AnyValue(int32(5)).Any().(int64); s, _ := slog.AnyValue("abc").Any().(string); if !ok { return 1 }; return int(n)*10 + len(s) }
+func clones() int { r := slog.NewRecord(time.Time{}, slog.LevelInfo, "m", 0); r.Add("a", 1); c := r.Clone(); c.Add("b", 2); return r.NumAttrs()*10 + c.NumAttrs() }
+func nilHandler() (n int) { defer func() { if recover() != nil { n = 3 } }(); slog.New(nil); return 1 }

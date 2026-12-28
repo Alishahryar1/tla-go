@@ -1,0 +1,219 @@
+// Package slog stands in for parts of the standard package in models: for the handlers that
+// write text. They write only to the terminal or nowhere, so that nobody in the program sees
+// the text. But the program sees which methods they call and which variables they read.
+package slog
+
+import (
+	"log/slog"
+	"time"
+)
+
+// writer is an io.Writer.
+type writer interface {
+	Write(p []byte) (n int, err error)
+}
+
+// commonHandler is what all handlers of the package have.
+//
+//tla-go:mirror
+type commonHandler struct {
+	_      bool // whether it writes JSON, or how
+	opts   slog.HandlerOptions
+	_      []byte
+	_      string
+	groups []string
+	_      int
+	_      *int
+	w      writer
+}
+
+//tla-go:mirror
+type TextHandler struct{ *commonHandler }
+
+//tla-go:mirror
+type JSONHandler struct{ *commonHandler }
+
+//tla-go:mirror
+type defaultHandler struct {
+	ch     *commonHandler
+	output func(pc uintptr, data []byte) error
+}
+
+//tla-go:mirror
+type Value struct {
+	_   [0]func()
+	num uint64
+	any any
+}
+
+// asText and asJSON only change the type.
+func asText(h *TextHandler) *slog.TextHandler
+func asJSON(h *JSONHandler) *slog.JSONHandler
+
+// boxAs returns v with the type of the package that has this name instead of its own.
+func boxAs(name string, v any) any
+
+// typeName returns the name of the type of what v holds. The translator knows it, and
+// basicText, which fails if v holds no number, string or boolean.
+func typeName(v any) string
+func basicText(v any) string
+
+// refuse stops the check once the program looks at its result.
+func refuse() bool
+
+// inner_stack returns what the original does if it finds no callers.
+func inner_stack(skip, frames int) string { return "(no stack)" }
+
+// The original takes a time apart, to save memory.
+func TimeValue(t time.Time) Value { return Value{any: boxAs("timeTime", t)} }
+
+func TextHandler_Handle(h *TextHandler, _ any, r slog.Record) error {
+	h.handle(r, false)
+	return nil
+}
+
+func JSONHandler_Handle(h *JSONHandler, _ any, r slog.Record) error {
+	h.handle(r, true)
+	return nil
+}
+
+func defaultHandler_Handle(h *defaultHandler, _ any, r slog.Record) error {
+	h.ch.showAll(r, false)
+	return h.output(r.PC, nil)
+}
+
+func TextHandler_WithAttrs(h *TextHandler, attrs []slog.Attr) slog.Handler {
+	h.showNew(attrs, false)
+	return asText(&TextHandler{h.commonHandler})
+}
+
+func JSONHandler_WithAttrs(h *JSONHandler, attrs []slog.Attr) slog.Handler {
+	h.showNew(attrs, true)
+	return asJSON(&JSONHandler{h.commonHandler})
+}
+
+// commonHandler_inner_withAttrs is what the default handler calls.
+func commonHandler_inner_withAttrs(h *commonHandler, attrs []slog.Attr) *commonHandler {
+	h.showNew(attrs, false)
+	return h
+}
+
+// handle leaves out the lock around the writer. It would only put goroutines in an order,
+// and they can also come in the other one.
+func (h *commonHandler) handle(r slog.Record, json bool) {
+	if name := typeName(h.w); name != "*os.File" && name != "io.discard" && refuse() {
+		return
+	}
+	if h.opts.ReplaceAttr != nil {
+		if !r.Time.IsZero() {
+			h.show(nil, slog.Time(slog.TimeKey, r.Time), json)
+		}
+		h.show(nil, slog.Any(slog.LevelKey, r.Level), json)
+		if h.opts.AddSource {
+			h.show(nil, slog.Any(slog.SourceKey, r.Source()), json)
+		}
+		h.show(nil, slog.String(slog.MessageKey, r.Message), json)
+	}
+	h.showAll(r, json)
+}
+
+func (h *commonHandler) showAll(r slog.Record, json bool) {
+	r.Attrs(func(attr slog.Attr) bool {
+		h.show(h.groups, attr, json)
+		return true
+	})
+}
+
+// showNew shows the attributes that a new handler has.
+func (h *commonHandler) showNew(attrs []slog.Attr, json bool) {
+	for _, attr := range attrs {
+		h.show(h.groups, attr, json)
+	}
+}
+
+// show does what a handler does to get the text of attr, which is in groups.
+func (h *commonHandler) show(groups []string, attr slog.Attr, json bool) {
+	value := attr.Value.Resolve()
+	if replace := h.opts.ReplaceAttr; replace != nil && value.Kind() != slog.KindGroup {
+		attr.Value = value
+		attr = replace(groups, attr)
+		value = attr.Value.Resolve()
+	}
+	switch value.Kind() {
+	case slog.KindGroup:
+		if attr.Key != "" {
+			groups = append(groups[:len(groups):len(groups)], attr.Key)
+		}
+		for _, inner := range value.Group() {
+			h.show(groups, inner, json)
+		}
+	case slog.KindAny:
+		if json {
+			showJSON(value.Any())
+		} else {
+			showText(value.Any())
+		}
+	}
+}
+
+// showText calls the methods that the text of v comes from. If they panic, the text says so.
+func showText(v any) {
+	defer func() { recover() }()
+	switch v := v.(type) {
+	case *slog.Source, slog.Level, slog.Kind:
+	case slog.Attr:
+		showPart(v.Value)
+	case slog.Value:
+		showPart(v)
+	case interface{ MarshalText() ([]byte, error) }:
+		v.MarshalText()
+	default:
+		print_Text(v)
+	}
+}
+
+// print_Text calls the methods that %v does, of a value that is not from this package.
+func print_Text(v any) {
+	switch v := v.(type) {
+	case nil:
+	case error:
+		v.Error()
+	case interface{ String() string }:
+		v.String()
+	case []byte:
+		look(v)
+	default:
+		basicText(v)
+	}
+}
+
+// look reads the elements of s. The translator does so in one step.
+func look[T any](s []T) {}
+
+// showPart shows a value that is in another one, which calls no LogValue.
+func showPart(v slog.Value) {
+	switch v.Kind() {
+	case slog.KindGroup:
+		for _, attr := range v.Group() {
+			showPart(attr.Value)
+		}
+	case slog.KindAny, slog.KindLogValuer:
+		showText(v.Any())
+	}
+}
+
+// showJSON does so for JSON, which has all that v points to. It knows only simple values.
+func showJSON(v any) {
+	defer func() { recover() }()
+	switch v := v.(type) {
+	case nil, *slog.Source, slog.Level, slog.Kind:
+	case interface{ MarshalJSON() ([]byte, error) }:
+		v.MarshalJSON()
+	case error:
+		v.Error()
+	case interface{ MarshalText() ([]byte, error) }:
+		v.MarshalText()
+	default:
+		basicText(v)
+	}
+}

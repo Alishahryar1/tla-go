@@ -37,6 +37,27 @@ type generator struct {
 	// The calls whose results are not used.
 	ignored map[*ast.CallExpr]bool
 	src     map[string]*strings.Builder // by package
+	// Whether a logger of package log can print to a handler of log/slog.
+	redirects bool
+}
+
+// imports reports whether pkg imports the package at path, directly or not.
+func imports(pkg *types.Package, path string) bool {
+	seen := map[*types.Package]bool{}
+
+	var visit func(pkg *types.Package) bool
+
+	visit = func(pkg *types.Package) bool {
+		if seen[pkg] {
+			return false
+		}
+
+		seen[pkg] = true
+
+		return pkg.Path() == path || slices.ContainsFunc(pkg.Imports(), visit)
+	}
+
+	return visit(pkg)
 }
 
 // request is a call that gets a function of its own.
@@ -54,13 +75,14 @@ func (r *request) knows(typ types.Type) bool { return !r.generic || hasNoTypePar
 
 func newGenerator(pkgs []*packages.Package) *generator {
 	gen := &generator{
-		pkgs:    pkgs,
-		pkg:     nil,
-		needs:   "",
-		types:   types.NewPackage(userTypes, userTypes),
-		calls:   map[token.Pos]generated{},
-		ignored: map[*ast.CallExpr]bool{},
-		src:     map[string]*strings.Builder{pathErrors: {}, pathSync: {}},
+		pkgs:      pkgs,
+		pkg:       nil,
+		needs:     "",
+		types:     types.NewPackage(userTypes, userTypes),
+		calls:     map[token.Pos]generated{},
+		ignored:   map[*ast.CallExpr]bool{},
+		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}},
+		redirects: slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return imports(pkg.Types, pathSlog) }),
 	}
 	for _, pkg := range pkgs {
 		gen.pkg = pkg
