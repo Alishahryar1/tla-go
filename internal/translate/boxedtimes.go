@@ -66,7 +66,7 @@ func (u *usage) timeOperator() string {
 
 // sameTimes returns text that stops the check if left and right, both of type typ, are
 // compared and that may compare times.
-func (c *compiler) sameTimes(typ types.Type, pos token.Pos, left, right string) string {
+func (c *compiler) sameTimes(cur *run, typ types.Type, pos token.Pos, left, right string) string {
 	lefts, rights := c.uses.withTime(typ, left), c.uses.withTime(typ, right)
 
 	both := make([]string, len(lefts))
@@ -74,14 +74,14 @@ func (c *compiler) sameTimes(typ types.Type, pos token.Pos, left, right string) 
 		both[i] = "(" + lefts[i] + " /\\ " + rights[i] + ")"
 	}
 
-	return c.refuseIf(both, c.unsupportedError(pos, "comparing interfaces that hold a time.Time"))
+	return c.refuseIf(cur, both, c.unsupportedError(pos, "comparing interfaces that hold a time.Time"))
 }
 
 // refuseIf returns text that stops the check because of why if any of conds holds.
-func (c *compiler) refuseIf(conds []string, why *UnsupportedError) string {
+func (c *compiler) refuseIf(cur *run, conds []string, why *UnsupportedError) string {
 	if len(conds) == 0 {
 		return ""
 	}
 
-	return fmt.Sprintf("IF %s THEN %s ELSE\n", strings.Join(conds, " \\/ "), c.refuse(why))
+	return fmt.Sprintf("IF %s THEN %s ELSE\n", strings.Join(conds, " \\/ "), c.refuse(cur, why))
 }

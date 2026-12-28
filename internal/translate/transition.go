@@ -45,7 +45,7 @@ func (c *compiler) step(place *point) *step {
 	why := catchUnsupported(func() { result = c.supportedStep(place) })
 	if why != nil {
 		c.receivers = c.receivers[:receivers]
-		c.refused = append(c.refused, refusal{place.pc, c.refuse(why)})
+		c.refused = append(c.refused, refusal{place.pc, c.refuseAt(place, why)})
 	}
 
 	return result

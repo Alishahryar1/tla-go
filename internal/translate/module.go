@@ -31,7 +31,8 @@ type Spec struct {
 	Vars        func(mem Memory) map[string]string // shows the package variables
 	Wide        bool                               // whether integers can have 64 bits
 	Begin       string                             // goroutine 1's first pc until the packages are initialized
-	stops       []UnsupportedError                 // the code that TLC may stop at
+	stops       []stop                             // the code that TLC may stop at
+	settings    map[string][]string                // the variables that initializers set at points, by pc
 	functions   map[string]string                  // the functions that points are in, by pc
 }
 
@@ -44,6 +45,9 @@ type Options struct {
 	// function in Around. TLC fails if it gets to another one, see FarError.
 	Steps  int
 	Around []string
+	// Unset says why the initialization of variables is not supported, by their names. That
+	// matters only once a step or an invariant uses one of them, see UnsetError.
+	Unset map[string]UnsupportedError
 }
 
 // Translate translates model and the invariants of p to TLA+.
@@ -76,7 +80,7 @@ func (p *Package) attempt(model *ssa.Function, opts Options) *attempt {
 	result := new(attempt)
 
 	func() {
-		uses := newUsage(opts.Wide)
+		uses := newUsage(opts)
 
 		defer func() {
 			result.stopped(recover())
@@ -215,6 +219,7 @@ func (m *module) spec() *Spec {
 		Begin:      m.first.pc,
 
 		stops:     m.c.stops,
+		settings:  m.c.settings(),
 		functions: m.c.functions(),
 	}
 }

@@ -3,6 +3,7 @@ package translate
 import (
 	"errors"
 	"fmt"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -32,6 +33,28 @@ var (
 	stackPcs  = regexp.MustCompile(`"(\w+)"`)
 )
 
+// If TLC stops at code that sets variables while the packages are initialized, the program
+// may still never use them. So the next translation leaves out all of the initialization that
+// is connected to that code, and stops where the program uses one of these variables instead.
+
+// stop is a place where TLC stops.
+type stop struct {
+	why  UnsupportedError
+	vars []string // that the package initializer sets there, if that is known
+	deep bool     // whether the stack of the goroutine tells which these are
+}
+
+// UnsetError reports that TLC got to code that is not supported in the initialization of
+// variables.
+type UnsetError struct {
+	Vars []string // all that are connected to it, for Options.Unset
+	Why  UnsupportedError
+}
+
+func (e *UnsetError) Error() string {
+	return e.Why.Error() + ", to initialize " + strings.Join(e.Vars, ", ")
+}
+
 // FarError reports that TLC got to a step that is not translated.
 type FarError struct {
 	Functions []string // that are running then, for Options.Around
@@ -40,33 +63,58 @@ type FarError struct {
 func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Functions, ", ") }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
-// translated: an *UnsupportedError or a *FarError. It is nil if TLC failed for another reason.
+// translated: an *UnsupportedError, *UnsetError or *FarError. It is nil if TLC failed for
+// another reason.
 func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
-		stack, _, _ = strings.Cut(stack, ">>")
-
-		pcs := stackPcs.FindAllStringSubmatch(stack, -1)
+		pcs := stackOf(stack)
 
 		functions := make([]string, len(pcs))
-		for i, match := range pcs {
-			functions[i] = s.functions[match[1]]
+		for i, pc := range pcs {
+			functions[i] = s.functions[pc]
 		}
 
 		return &FarError{functions}
 	}
 
-	match := stopIndex.FindStringSubmatch(output)
+	match := stopIndex.FindStringSubmatchIndex(output)
 	if match == nil {
 		return nil
 	}
 
-	for index := range s.stops {
-		if strconv.Itoa(index) == match[1] {
-			return &s.stops[index]
+	for index, found := range s.stops {
+		if strconv.Itoa(index) != output[match[2]:match[3]] {
+			continue
 		}
+
+		if found.deep {
+			for _, pc := range stackOf(output[match[1]:]) {
+				found.vars = append(found.vars, s.settings[pc]...) // only one initializer is running
+			}
+		}
+
+		if len(found.vars) > 0 {
+			return &UnsetError{found.vars, found.why}
+		}
+
+		return &found.why
 	}
 
 	return nil
+}
+
+// stackOf returns the pcs of the stack that text starts with.
+func stackOf(text string) []string {
+	stack, _, _ := strings.Cut(text, ">>")
+
+	matches := stackPcs.FindAllStringSubmatch(stack, -1)
+
+	pcs := make([]string, len(matches))
+	for i, match := range matches {
+		pcs[i] = match[1]
+	}
+
+	return pcs
 }
 
 // refusal is a step that is not translated.
@@ -201,21 +249,39 @@ func (c *compiler) unlessUnsupported(cur *run, translate func() string) string {
 
 	why := catchUnsupported(func() { text = translate() })
 	if why != nil {
-		return c.refuse(why)
+		return c.refuse(cur, why)
 	}
 
 	return text
 }
 
 // refuse returns an expression that stops TLC because the program got to unsupported code.
-func (c *compiler) refuse(why *UnsupportedError) string {
-	index := slices.Index(c.stops, *why)
-	if index < 0 {
-		index = len(c.stops)
-		c.stops = append(c.stops, *why)
+func (c *compiler) refuse(cur *run, why *UnsupportedError) string {
+	return c.stopWith(stop{*why, c.setAt(cur.setting), c.alone && cur.setting == nil})
+}
+
+// refuseAt does so for the whole step at place.
+func (c *compiler) refuseAt(place *point, why *UnsupportedError) string {
+	if place.alone && c.inits[place.block.Parent()] != nil {
+		return c.stopWith(stop{*why, c.setAt(place.instr), false})
 	}
 
-	return fmt.Sprintf("Assert(FALSE, \"%s%d\")", stopped, index)
+	return c.stopWith(stop{*why, nil, place.alone})
+}
+
+func (c *compiler) stopWith(found stop) string {
+	index := slices.IndexFunc(c.stops, func(other stop) bool { return reflect.DeepEqual(other, found) })
+	if index < 0 {
+		index = len(c.stops)
+		c.stops = append(c.stops, found)
+	}
+
+	message := fmt.Sprintf("\"%s%d\"", stopped, index)
+	if found.deep { // in goroutine 1, the only one
+		message = fmt.Sprintf("<<%s, [i \\in DOMAIN stacks[1] |-> stacks[1][i].pc]>>", message)
+	}
+
+	return "Assert(FALSE, " + message + ")"
 }
 
 // catchUnsupported runs translate and returns the error if that finds code that is not

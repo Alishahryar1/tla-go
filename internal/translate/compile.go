@@ -60,9 +60,9 @@ type compiler struct {
 	// where its steps end.
 	alone bool
 
-	refused []refusal          // the steps that are not translated
-	far     []*point           // whose steps are not translated, at least not yet
-	stops   []UnsupportedError // where steps end, see refuse
+	refused []refusal // the steps that are not translated
+	far     []*point  // whose steps are not translated, at least not yet
+	stops   []stop    // where steps end, see refuse
 }
 
 func newCompiler(pkg *Package, uses *usage) *compiler {
@@ -194,12 +194,13 @@ type run struct {
 	atomic   int             // if not 0, all frames from this one on run in this step
 	outer    int             // how many frames there are around these, see apart
 	pairs    bool            // whether the result is <<value, memory>>
+	setting  ssa.Instruction // of a package initializer, that this code is or runs for, if known
 }
 
 func newRun(purpose mode, base, maker string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false,
+		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false, setting: nil,
 	}
 }
 
@@ -334,6 +335,10 @@ func (c *compiler) walk(cur *run, here spot) string {
 	var out strings.Builder
 
 	for ; here.index < len(here.block.Instrs); here = here.next() {
+		if len(cur.frames) == 1 && c.alone && c.inits[cur.top().fn] != nil {
+			cur.setting = here.instr
+		}
+
 		if c.splits(cur) && len(cur.defined) > maxDefined {
 			return out.String() + c.stop(cur, local, here)
 		}
@@ -685,6 +690,10 @@ func compareValues(a, b ssa.Value) int {
 // returns the one that stands for it.
 func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
 	global = c.pkg.variable(global)
+	if why, unset := c.uses.unset[global.String()]; unset {
+		panic(&why)
+	}
+
 	if path := global.Pkg.Pkg.Path(); global.Pkg != c.pkg.ssa && !strings.HasPrefix(path, shimPath) {
 		c.require(path)
 
