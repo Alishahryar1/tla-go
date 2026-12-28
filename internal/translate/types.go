@@ -70,6 +70,14 @@ const (
 	builtinPanic  = "panic"
 )
 
+// Names of functions of package unsafe.
+const (
+	unsafeSlice      = "Slice"
+	unsafeSliceData  = "SliceData"
+	unsafeString     = "String"
+	unsafeStringData = "StringData"
+)
+
 // boolean returns is in TLA+.
 func boolean(is bool) string {
 	if is {

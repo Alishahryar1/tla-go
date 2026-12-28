@@ -1,0 +1,123 @@
+Memory that is reached through package unsafe is the same memory: races on it are found.
+-- header --
+package p
+
+import ("sync"; "time"; "unsafe")
+
+var mu sync.Mutex
+var _ time.Duration
+var xs = []int{1, 2, 3}
+var bs = []byte("abc")
+var n int
+var text string
+-- write through another slice --
+//want data race
+//tla:model
+func model() { ys := unsafe.Slice(&xs[0], 3); go func() { ys[1] = 5 }(); n = xs[1] }
+-- other elements --
+//want ok
+//tla:model
+func model() { ys := unsafe.Slice(&xs[0], 3); go func() { ys[1] = 5 }(); n = xs[2] }
+-- write with a lock --
+//want ok
+//tla:model
+func model() {
+	ys := unsafe.Slice(unsafe.SliceData(xs), 3)
+	go func() { mu.Lock(); ys[1] = 5; mu.Unlock() }()
+	mu.Lock(); n = xs[1]; mu.Unlock()
+}
+-- text of bytes that change --
+//want data race
+//tla:model
+func model() { go func() { bs[1] = 'x' }(); text = unsafe.String(&bs[0], len(bs)) }
+-- text of other bytes --
+//want ok
+//tla:model
+func model() { go func() { bs[2] = 'x' }(); text = unsafe.String(&bs[0], 2) }
+-- text without a copy --
+//want ok
+//tla:model
+func model() { s := unsafe.String(unsafe.SliceData(bs), 3); go func() { text = s }() }
+-- slice in an invariant --
+//want invariant
+//tla:model
+func model() { xs[2] = 9 }
+//tla:invariant
+func small() bool { for _, x := range unsafe.Slice(unsafe.SliceData(xs), 3) { if x > 5 { return false } }; return true }
+-- pointer arithmetic --
+//want unsupported: unsafe.Pointer
+//tla:model
+func model() { n = *(*int)(unsafe.Add(unsafe.Pointer(&xs[0]), 8)) }
+-- another type at the same place --
+//want unsupported: unsafe.Pointer
+//tla:model
+func model() { text = *(*string)(unsafe.Pointer(&bs)) }
+-- slice that is too long --
+//want error
+//tla:model
+func model() { x := new(int); s := unsafe.Slice(x, 3); n = s[2] }
+-- bytes of a text that change later --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { text = unsafe.String(&bs[0], 3); bs[1] = 'x' }
+-- they change in another goroutine --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { text = unsafe.String(&bs[0], 3); go func() { bs[1] = 'x' }() }
+-- they change in one of the orders --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() {
+	go func() { mu.Lock(); bs[1] = 'x'; mu.Unlock() }()
+	mu.Lock(); text = unsafe.String(&bs[0], 3); mu.Unlock()
+}
+-- they change before --
+//want ok
+//tla:model
+func model() { bs[1] = 'x'; text = unsafe.String(&bs[0], 3); if text != "axc" { panic(text) } }
+-- bytes next to them change --
+//want ok
+//tla:model
+func model() { text = unsafe.String(&bs[1], 1); bs[0] = 'x'; bs[2] = 'x'; copy(bs, "y"); clear(bs[2:]) }
+-- append after them --
+//want ok
+//tla:model
+func model() { b := make([]byte, 2, 8); s := unsafe.String(&b[0], 2); b = append(b, "xy"...); b = append(b, 'z'); text = s }
+-- append over them --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { b := make([]byte, 2, 8); text = unsafe.String(&b[0], 2); b = append(b[:1], 'z') }
+-- append over them that does not fit --
+//want ok
+//tla:model
+func model() { b := make([]byte, 2, 2); text = unsafe.String(&b[0], 2); b = append(b[:1:1], 'z') }
+-- copy over them --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { text = unsafe.String(&bs[0], 3); copy(bs[2:], []byte("x")) }
+-- copy of a text over them --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { text = unsafe.String(&bs[0], 3); copy(bs[2:], "x") }
+-- clear them --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { text = unsafe.String(&bs[0], 3); clear(bs) }
+-- array with them --
+//want unsupported: changing bytes that a string of package unsafe shares
+type header struct { n int; name [4]byte }
+//tla:model
+func model() { h := new(header); text = unsafe.String(&h.name[0], 4); *h = header{} }
+-- bytes of a constant --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { b := unsafe.Slice(unsafe.StringData("abc"), 3); b[0] = 'x' }
+-- with a clock --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { time.Sleep(time.Second); text = unsafe.String(&bs[0], 3); time.Sleep(time.Second); bs[1] = 'x' }
+-- while packages are initialized --
+//want unsupported: changing bytes that a string of package unsafe shares
+var early = unsafe.String(&bs[0], 3)
+//tla:model
+func model() { if early != "abc" { panic(early) }; bs[1] = 'x' }

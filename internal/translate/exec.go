@@ -454,7 +454,7 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 		return c.bind(cur, inst, c.fromInt(strconv.FormatInt(size, decimal))), true
 	}
 
-	return "", false
+	return c.callUnsafe(cur, here, inst)
 }
 
 // callShim translates the call of a function without a body in a replacement, if it
@@ -570,7 +570,7 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 		c.checkCopy(inst.Val, pos)
 
 		if cur.mode != stepping || c.hidden(cur, here, addr, expr) {
-			text += c.ownWrite(cur, addr, expr, pos)
+			text += c.ownWrite(cur, addr, expr, pos) + c.checkShared(cur, pos, inst.Val.Type(), expr, "1")
 			val := c.operand(cur, inst.Val, pos)
 
 			return text + cur.setMem(store(cur.mem, expr, inst.Val.Type(), val)), false

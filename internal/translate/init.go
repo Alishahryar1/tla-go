@@ -427,7 +427,17 @@ func (c *compiler) addresses() string {
 		addr += size(elem(global.Type()))
 	}
 
-	return out.String() + c.uses.clock.definitions(addr) + "KnownKinds == " + c.globalKinds() + "\n"
+	out.WriteString(c.uses.clock.definitions(addr))
+
+	if c.uses.shared {
+		if c.uses.clock.used {
+			addr++
+		}
+
+		fmt.Fprintf(&out, "SharedBytes == %d\n%s", addr, sharedOperators)
+	}
+
+	return out.String() + "KnownKinds == " + c.globalKinds() + "\n"
 }
 
 // globalKinds returns the kinds of the cells of the package variables, or none if

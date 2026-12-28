@@ -155,6 +155,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                            |                         |
 | Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                            |                         |
 | `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                     | Everything else         |
+| `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`. A change of bytes that a string shares is an error                   | `Pointer` and the rest  |
 | Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                          |                         |
 | `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                            | `Builder.Cap`           |
 | `unicode`         | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                      | `CaseRanges`            |

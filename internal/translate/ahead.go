@@ -451,6 +451,10 @@ func (a *ahead) memory() string {
 		cells = append(cells, "NewClock")
 	}
 
+	if a.c.uses.shared {
+		cells = append(cells, "{}")
+	}
+
 	for index, entries := range a.tables {
 		a.made[index] = entries.text()
 	}
