@@ -53,7 +53,7 @@ func (c *compiler) newStepRun(place *point) (*run, bool) {
 
 // writeLocal writes a local step, as the new stack of goroutine g and memory after it.
 func (s *step) writeLocal(out *strings.Builder) {
-	for _, name := range stateName.FindAllString(s.next, -1) {
+	for _, name := range stateName.FindAllString(withoutText(s.next), -1) {
 		if !strings.HasSuffix(name, "|->") { // it is not the field of a record
 			panic("translate: the local step " + s.pc + " uses the state of TLC")
 		}

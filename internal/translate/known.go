@@ -20,7 +20,8 @@ import (
 const (
 	numberText = `(?:\d+|\(-\d+\))`
 	pairText   = `<<(?:` + numberText + `(?:, ` + numberText + `)*)?>>`
-	valueText  = `(?:` + numberText + `|` + pairText + `|TRUE|FALSE|"(?:[^"\\]|\\.)*")`
+	valueText  = `(?:` + numberText + `|` + pairText + `|TRUE|FALSE|` + quotedText + `)`
+	quotedText = `"(?:[^"\\]|\\.)*"`
 
 	// maxSimple is the longest text to repeat instead of giving it a name.
 	maxSimple = 40
@@ -29,8 +30,12 @@ const (
 var (
 	// knownValue matches values. Those of one type are equal only if they have the same text.
 	knownValue = regexp.MustCompile(`^(?:` + valueText + `|<<` + valueText + `(?:, ` + valueText + `)*>>)$`)
+	quoted     = regexp.MustCompile(quotedText)
 	namedValue = regexp.MustCompile(`^(?:[A-Za-z_]\w*|f\.\w+)$`)
 )
+
+// withoutText returns expr with all text in it empty, since that can look like anything.
+func withoutText(expr string) string { return quoted.ReplaceAllLiteralString(expr, `""`) }
 
 // isSimple reports whether expr is a name or a short value, which needs no other name.
 func isSimple(expr string) bool {

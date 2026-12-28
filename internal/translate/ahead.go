@@ -220,7 +220,7 @@ func (a *ahead) exec(here spot) bool {
 	clear(a.cur.defined) // names of definitions that nothing uses
 
 	text, done := a.c.exec(a.cur, here)
-	if done || strings.HasPrefix(text, "IF ") || strings.Contains(text, "Track(") {
+	if done || strings.HasPrefix(text, "IF ") || strings.Contains(withoutText(text), "Track(") {
 		return false // it may crash, or the clock needs to know of it
 	}
 

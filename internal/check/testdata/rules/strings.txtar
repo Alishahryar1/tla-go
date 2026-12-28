@@ -52,3 +52,11 @@ var s = "a"
 func model() { mu.Lock(); s += "é"; mu.Unlock(); mu.Lock(); s += "b"; mu.Unlock() }
 //tla:invariant
 func short() bool { n := 0; for range s { n++ }; return n < 3 }
+-- text that looks like the state of TLC --
+//want ok
+//tla:model
+func model() {
+	all := ""
+	for _, s := range []string{"/stacks:", "mem", "touched' = touched", `a "mem" \`, "Track(1)"} { all += s }
+	if all != "/stacks:memtouched' = toucheda \"mem\" \\Track(1)" { panic(all) }
+}

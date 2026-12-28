@@ -75,14 +75,14 @@ func tagsIn(flags string) string {
 	return strings.Join(append(tags, pure), ",")
 }
 
-// markStandard makes cfg mark the files of those of the packages at paths that are in the
-// standard library with their version.
-func (p *Package) markStandard(cfg *packages.Config, paths []string) {
+// markStandard makes cfg mark the files of the standard library with their version. All of
+// them, since a package that imports one whose code is loaded is type-checked again too.
+func (p *Package) markStandard(cfg *packages.Config) {
 	files := map[string]bool{}
 
-	for _, path := range paths {
+	for path, pkg := range p.graph {
 		if p.graph.standard(path) {
-			for _, file := range p.graph[path].GoFiles {
+			for _, file := range pkg.GoFiles {
 				files[file] = true
 			}
 		}

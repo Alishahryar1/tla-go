@@ -27,11 +27,11 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// oldGo does what a go command of version 1.21 does if a go.mod asks for a newer one: that
-// one does the work, except without modules, as nothing asks for it then.
+// oldGo does what an old go command does if a go.mod asks for a newer one: that one does the
+// work, except without modules, as nothing asks for it then. Go 1.17 has no type parameters.
 func oldGo(program string) int {
 	if os.Getenv("GO111MODULE") == "off" {
-		_, _ = fmt.Fprintln(os.Stdout, "[go1.1 go1.20 go1.21]")
+		_, _ = fmt.Fprintln(os.Stdout, "[go1.1 go1.16 go1.17]")
 
 		return 0
 	}
@@ -64,24 +64,38 @@ func TestNewerToolchain(t *testing.T) {
 	t.Setenv(realGoVar, program)
 	t.Setenv("PATH", pretendGo(t)+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Loops over functions are newer than Go 1.21. Package slices has some.
-	pkg := load(t, `package p
-
-import "slices"
-
-//tla:model
-func model() { _ = slices.Collect(slices.Values([]int{1})) }
-`, nil)
-
 	const steps = 1000
 
 	opts := translate.Options{
 		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
 	}
 
-	_, err = pkg.Translate(pkg.Models[0], opts)
-	if err != nil {
-		t.Error(err)
+	for name, program := range map[string]string{
+		"translated": `package p
+
+import "slices"
+
+//tla:model
+func model() { _ = slices.Collect(slices.Values([]int{1})) }
+`,
+		// Without the export data of math/bits, the packages that import it are read too.
+		"only imported": `package p
+
+import (
+	"math/bits"
+	"math/rand/v2"
+)
+
+//tla:model
+func model() { _ = bits.Len(uint(rand.N(2))) }
+`,
+	} {
+		pkg := load(t, program, nil)
+
+		_, err := pkg.Translate(pkg.Models[0], opts)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }
 
