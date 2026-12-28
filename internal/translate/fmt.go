@@ -124,7 +124,7 @@ func (c *compiler) arguments(call *ssa.CallCommon, pos token.Pos) []ssa.Value {
 	}
 
 	if function, _ := c.pkg.callee(call); function != nil && isPrinter(function) {
-		leaveOutPrivate(spread)
+		c.leaveOutPrivate(spread)
 	}
 
 	return append(args, spread...)
@@ -141,9 +141,9 @@ func (f formatCall) receiver(call *ssa.CallCommon) []ssa.Value {
 
 // leaveOutPrivate replaces the arguments of a function that prints by nil if nobody
 // can notice that it reads them.
-func leaveOutPrivate(args []ssa.Value) {
+func (c *compiler) leaveOutPrivate(args []ssa.Value) {
 	for index, val := range args {
-		if boxed, ok := val.(*ssa.MakeInterface); ok && isPlain(boxed.X.Type()) && private(boxed.X) {
+		if boxed, ok := val.(*ssa.MakeInterface); ok && isPlain(boxed.X.Type()) && c.private(boxed.X) {
 			args[index] = ssa.NewConst(nil, boxed.Type())
 		}
 	}

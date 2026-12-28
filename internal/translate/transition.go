@@ -64,7 +64,7 @@ func (c *compiler) supportedStep(place *point) *step {
 
 	switch place.kind {
 	case begin:
-		result.next = c.enter(cur, place.block.Parent(), "", nil)
+		result.next = c.enter(cur, place.block.Parent(), "", nil, nil)
 
 		return result
 	case finish:
@@ -382,7 +382,7 @@ func (t *transition) spawnDone() string {
 	after := t.c.point(t.spot.key(finish))
 	born := newRun(stepping, fmt.Sprintf("<<[pc |-> %q, wg |-> %s]>>", after.pc, t.addr), nextGoroutine)
 	added := born.setCell(t.addr, "@ + 1")
-	t.born = added + t.c.enter(born, function, closure, nil)
+	t.born = added + t.c.enter(born, function, closure, nil, nil)
 	t.cur.mem = "born.mem"
 
 	return ""

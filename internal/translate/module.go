@@ -49,8 +49,9 @@ type Options struct {
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
 	// EveryOrder has TLC try every order of the steps, also of those whose order cannot
-	// matter. Two goroutines that race then get to be about to access the same memory, so
-	// the variable touched stays empty. The result is the same, only later, which tests check.
+	// matter, or that use what a function was lent, see private.go. Two goroutines that
+	// race then get to be about to access the same memory, so the variable touched stays
+	// empty. The result is the same, only later, which tests check.
 	EveryOrder bool
 }
 
@@ -248,7 +249,7 @@ func (m *module) addInvariants(invariants []*ssa.Function) {
 		var text string
 
 		m.unsupported = cmp.Or(m.unsupported, catchUnsupported(func() {
-			text = m.c.enter(newRun(invariant, "", nextGoroutine), function, "", nil)
+			text = m.c.enter(newRun(invariant, "", nextGoroutine), function, "", nil, nil)
 		}))
 
 		fmt.Fprintf(&m.invariants, "%s == Started =>\n  %s\n\n", name, indent(text))

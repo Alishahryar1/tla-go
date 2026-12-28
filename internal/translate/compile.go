@@ -50,6 +50,7 @@ type compiler struct {
 	receivers []receiver
 	live      map[*ssa.Function]liveness
 	pure      map[*ssa.Function]bool                    // the answers of isPure
+	privates  map[ssa.Value]bool                        // see private
 	choosing  map[any]bool                              // the calls that loop over a map, by the keys of separate
 	choices   int                                       // how many loops over maps there are in invariants so far
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
@@ -81,6 +82,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		receivers: nil,
 		live:      map[*ssa.Function]liveness{},
 		pure:      map[*ssa.Function]bool{},
+		privates:  map[ssa.Value]bool{},
 		choosing:  map[any]bool{},
 		choices:   0,
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
@@ -487,9 +489,11 @@ func (c *compiler) endsBefore(cur *run, target *ssa.BasicBlock) bool {
 	return cur.top().visited[target] || cur.branches > maxBranches || c.splits(cur) && len(target.Preds) > 1
 }
 
-// enter starts running function in a new frame.
-func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args []string) string {
+// enter starts running function in a new frame. The arguments are vals if these are known.
+func (c *compiler) enter(cur *run, function *ssa.Function, closure string, args []string, vals []ssa.Value) string {
 	function = c.variant(function)
+	c.lend(function, vals)
+
 	enter := func(cur *run) string { return c.enterHere(cur, function, closure, args) }
 
 	if len(function.Blocks) == 1 {

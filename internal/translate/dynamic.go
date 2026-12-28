@@ -37,17 +37,19 @@ type usage struct {
 	funcs   []*ssa.Function
 	clock   clockUse
 
-	recovers bool                        // whether a deferred call can stop a panic
-	exits    bool                        // whether a goroutine can call runtime.Goexit
-	wide     bool                        // whether integers are wide
-	texts    bool                        // whether the module needs textOperators
-	floats   bool                        // whether the module needs floatOperators
-	early    bool                        // whether initialization can start a goroutine
-	shared   bool                        // whether texts share bytes, see unsafe.go
-	random   bool                        // whether the program may calculate with random numbers of any size
-	runes    map[string]bool             // the functions of package unicode that it needs
-	missing  map[string]bool             // the packages that have to be loaded first, by path
-	unset    map[string]UnsupportedError // see Options.Unset
+	recovers  bool                        // whether a deferred call can stop a panic
+	exits     bool                        // whether a goroutine can call runtime.Goexit
+	wide      bool                        // whether integers are wide
+	texts     bool                        // whether the module needs textOperators
+	floats    bool                        // whether the module needs floatOperators
+	early     bool                        // whether initialization can start a goroutine
+	shared    bool                        // whether texts share bytes, see unsafe.go
+	random    bool                        // whether the program may calculate with random numbers of any size
+	runes     map[string]bool             // the functions of package unicode that it needs
+	visible   map[*ssa.Parameter]bool     // see private.go
+	noLending bool                        // whether to treat all parameters as visible, see Options.EveryOrder
+	missing   map[string]bool             // the packages that have to be loaded first, by path
+	unset     map[string]UnsupportedError // see Options.Unset
 }
 
 func (u *usage) size() int {
@@ -59,7 +61,9 @@ func (u *usage) size() int {
 		}
 	}
 
-	return num + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + len(u.missing) + u.clock.size()
+	num += len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + len(u.missing) + len(u.visible)
+
+	return num + u.clock.size()
 }
 
 func (u *usage) typeNumber(typ types.Type) int {
@@ -251,7 +255,7 @@ func (c *compiler) argument(cur *run, function *ssa.Function, val ssa.Value, pos
 	c.checkType(val.Type(), pos)
 	arg := c.operand(cur, val, pos)
 
-	if keepsNothing(function) && refersToText(val.Type()) && private(val) {
+	if keepsNothing(function) && refersToText(val.Type()) && c.private(val) {
 		cur.fresh[arg] = true // the function does not know that no other goroutine can use it
 	}
 
@@ -269,7 +273,7 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 		c.needsBody(function, pos)
 		c.entered(function, pos)
 
-		return c.enter(cur, function, callee, args)
+		return c.enter(cur, function, callee, args, c.lentBy(here))
 	}
 
 	targets := cur.narrow(c.targets(call), callee)
@@ -282,7 +286,7 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 			c.needsBody(function, pos)
 			c.entered(function, pos)
 
-			return c.enter(cur, function, callee, args)
+			return c.enter(cur, function, callee, args, nil)
 		})
 	}
 
@@ -446,6 +450,7 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 func newUsage(opts Options) *usage {
 	uses := new(usage)
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
+	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
 	uses.wide, uses.unset = opts.Wide, opts.Unset
 
 	return uses

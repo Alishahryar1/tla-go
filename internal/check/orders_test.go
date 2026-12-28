@@ -12,7 +12,7 @@ import (
 	"github.com/Alishahryar1/tla-go/internal/shard"
 )
 
-// programsVar sets how many random programs TestOrdersThatDoNotMatter checks.
+// programsVar sets how many random programs the tests check that make some.
 const programsVar = "TLA_GO_TEST_PROGRAMS"
 
 // TestOrdersThatDoNotMatter checks random programs twice: once with every order of the steps,
@@ -21,18 +21,7 @@ const programsVar = "TLA_GO_TEST_PROGRAMS"
 func TestOrdersThatDoNotMatter(t *testing.T) {
 	t.Parallel()
 
-	count := 100
-
-	if text := os.Getenv(programsVar); text != "" {
-		var err error
-
-		count, err = strconv.Atoi(text)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	for seed := range count {
+	for seed := range programCount(t, 100) {
 		t.Run(strconv.Itoa(seed), func(t *testing.T) {
 			shard.Select(t)
 			t.Parallel()
@@ -53,6 +42,23 @@ func TestOrdersThatDoNotMatter(t *testing.T) {
 			}
 		})
 	}
+}
+
+// programCount returns programsVar, or usual if that is not set.
+func programCount(t *testing.T, usual int) int {
+	t.Helper()
+
+	text := os.Getenv(programsVar)
+	if text == "" {
+		return usual
+	}
+
+	count, err := strconv.Atoi(text)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return count
 }
 
 type outcome struct {

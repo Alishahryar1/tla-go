@@ -131,7 +131,7 @@ func (c *compiler) execMap(cur *run, here spot, oper Op, args []ssa.Value) (stri
 
 	dict := c.operand(cur, args[0], pos)
 
-	hidden := private(args[0]) || cur.fresh[dict]
+	hidden := c.private(args[0]) || cur.fresh[dict]
 	checks := c.checkMapUse(cur, here, oper, args, dict)
 
 	if !hidden && !oper.isOneOf(MapGet, MapLen) {
