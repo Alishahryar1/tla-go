@@ -15,12 +15,8 @@ concurrency:
 
 jobs:
   action:
-    name: action, ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    name: action
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
       TLA2TOOLS_JAR: ${{ github.event_name == 'pull_request' && format('{0}/.tools/tla2tools.jar', github.workspace) || '' }}

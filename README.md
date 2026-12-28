@@ -136,7 +136,7 @@ jobs:
       - uses: Alishahryar1/tla-go@v0.13.0
 ```
 
-It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the
+The action is tested on Linux. It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the
 same code gives the same result. These inputs are optional:
 
 | Input               | Meaning                                                             | Default |
