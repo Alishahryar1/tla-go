@@ -77,6 +77,9 @@ const (
 	builtinPanic  = "panic"
 )
 
+// stringMethod is the method that says how a value is printed.
+const stringMethod = "String"
+
 // Names of functions of package unsafe.
 const (
 	unsafeSlice      = "Slice"

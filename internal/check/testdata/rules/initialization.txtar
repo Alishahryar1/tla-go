@@ -3,11 +3,11 @@ rejected. Skipping it would check a program that starts in the wrong state.
 -- header --
 package p
 
-import ("context"; "errors"; "fmt"; "os"; "sort"; "strings"; "sync"; "sync/atomic")
+import ("context"; "errors"; "fmt"; "os"; "runtime"; "sort"; "strings"; "sync"; "sync/atomic")
 
 var _ sync.Mutex
 var _ atomic.Bool
-var _, _, _, _, _, _ = errors.New, fmt.Sprint, strings.Map, sort.Slice, context.TODO, os.Stderr
+var _, _, _, _, _, _, _ = runtime.GC, errors.New, fmt.Sprint, strings.Map, sort.Slice, context.TODO, os.Stderr
 
 var x int
 var done bool
@@ -312,8 +312,18 @@ func model() { done = x == 5 }
 
 //tla:invariant
 func notDone() bool { return !done }
--- by other code --
+-- by code that is not supported --
 //want unsupported
+var stats runtime.MemStats
+func init() { runtime.ReadMemStats(&stats); x = int(stats.Alloc) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- by other code --
+//want invariant
 func init() { fmt.Sscan("5", &x) }
 
 //tla:model

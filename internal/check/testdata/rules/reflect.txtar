@@ -1,0 +1,42 @@
+-- header --
+package p
+
+import ("reflect"; "sync")
+
+var _ = reflect.TypeOf
+var mu sync.Mutex
+type named struct { A int }
+var types = map[reflect.Type]int{}
+var last reflect.Type
+-- a registry without a lock --
+//want data race: write types[reflect.TypeOf()]
+//tla:model
+func model() { go func() { types[reflect.TypeOf(1)] = 1 }(); types[reflect.TypeOf("a")] = 2 }
+-- a registry with a lock --
+//want ok
+func add(v any) { mu.Lock(); defer mu.Unlock(); types[reflect.TypeOf(v)]++ }
+//tla:model
+func model() { go add(1); add(named{}); add(&named{}) }
+-- types in reports --
+//want invariant
+//tla:invariant
+func known() bool { return last == nil || last.Kind() != reflect.Struct }
+//tla:model
+func model() { last = reflect.TypeOf(1); last = reflect.TypeOf(named{}) }
+-- types as variables of a package --
+//want ok
+var kinds = []reflect.Type{reflect.TypeFor[error](), reflect.TypeOf(named{}), reflect.PointerTo(reflect.TypeOf(1))}
+//tla:model
+func model() { if kinds[0].Name() != "error" || kinds[1].NumField() != 1 || kinds[2].Elem().Size() != 8 { panic("wrong") } }
+-- values --
+//want unsupported: calling reflect.ValueOf
+//tla:model
+func model() { reflect.ValueOf(1) }
+-- methods --
+//want unsupported: Method
+//tla:model
+func model() { reflect.TypeOf(&mu).Method(0) }
+-- a type of type of type --
+//want unsupported: PointerTo
+//tla:model
+func model() { t := reflect.TypeOf(named{}); for range 3 { t = reflect.PointerTo(t) } }

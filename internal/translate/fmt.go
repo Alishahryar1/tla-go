@@ -260,7 +260,7 @@ func hasOnlyValues(typ types.Type) bool {
 func formatsItself(typ types.Type) bool {
 	methods := types.NewMethodSet(typ)
 
-	return slices.ContainsFunc([]string{"Error", "String", "GoString", "Format"}, func(name string) bool {
+	return slices.ContainsFunc([]string{"Error", stringMethod, "GoString", "Format"}, func(name string) bool {
 		return methods.Lookup(nil, name) != nil
 	})
 }

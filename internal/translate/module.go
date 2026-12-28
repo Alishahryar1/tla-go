@@ -317,6 +317,8 @@ func (m *module) text() string {
 	ages, recovers := m.c.ageRules(), m.c.recoverRules()
 	out.WriteString("\\* The addresses of the package variables.\n" + m.c.addresses() + "\n")
 
+	tables := m.c.tableOperators()
+
 	ints := narrowOperators
 	if m.c.uses.wide {
 		ints = wideOperators + "Zero == WideZero\n" + wideBitOperators
@@ -326,7 +328,7 @@ func (m *module) text() string {
 		ranOperator, intOperators, durationOperators, bitOperators, ints, m.c.uses.floatRules(), clockOperators, operators,
 		sliceOperators, m.c.uses.textRules(), m.c.uses.runeOperators(), trackOperators,
 		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.uses.timeOperator(),
-		m.c.numberRules(), recovers, ages,
+		m.c.numberRules(), recovers, ages, tables,
 	} {
 		out.WriteString(part)
 	}

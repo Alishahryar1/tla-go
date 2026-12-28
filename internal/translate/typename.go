@@ -154,7 +154,7 @@ func (n *typeNamer) named(typ *types.Named) string {
 
 func (n *typeNamer) pkg(pkg *types.Package) string {
 	if n.full {
-		return pkg.Path() + "."
+		return realPath(pkg) + "."
 	}
 
 	return pkg.Name() + "."

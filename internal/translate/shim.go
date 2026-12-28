@@ -356,13 +356,13 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
 	return append(selfContained(),
-		pathErrors, pathOS, pathLog, pathSlog, pathCrypto, pathSyscall, pathSync, pathTime,
+		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
 		"context", "runtime", "runtime/debug")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog) }
+func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog, pathReflect) }
 
 // selfContained returns those of them whose replacements need no other than that of strings.
 func selfContained() []string {

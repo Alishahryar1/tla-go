@@ -1,0 +1,173 @@
+Functions: kinds names shapes elems structs funcs relations byName visible generics made equal panics keys tags iterators
+-- programs --
+type level int
+type named struct { A int; b string; C []byte `json:"c,omitempty" x:"y"` }
+type inner struct { X, Y int }
+type Other struct { X int; Z bool }
+type outer struct { inner; *Other; N named; w int32 }
+type shape interface { Area() int; hidden() }
+type square struct{ side int }
+func (s square) Area() int { return s.side * s.side }
+func (s square) hidden() {}
+func (s *square) Grow() { s.side++ }
+type pairOf[K comparable, V any] struct { Key K; Val V }
+type deep struct { outer; L level }
+
+// sum returns a number for text, whatever the name of this package.
+func sum(text string) (n int) {
+	text = strings.ReplaceAll(strings.ReplaceAll(text, "main.", ""), "p.", "")
+	for _, b := range []byte(text) { n = (n*31 + int(b)) % 1000003 }
+	return n
+}
+func kinds() int { return sum(kindsText()) }
+func names() int { return sum(namesText()) }
+func elems() int { return sum(elemsText()) }
+func structs() int { return sum(structsText()) }
+func funcs() int { return sum(funcsText()) }
+func byName() int { return sum(byNameText()) }
+func visible() int { return sum(visibleText()) }
+func generics() int { return sum(genericsText()) }
+func made() int { return sum(madeText()) }
+func panics() int { return sum(panicsText()) }
+func keys() int { return sum(keysText()) }
+func tags() int { return sum(tagsText()) }
+func iterators() int { return sum(iteratorsText()) }
+
+func kindsText() string {
+	other := reflect.Kind(77).String()
+	text := ""
+	for _, v := range []any{true, 1, int8(1), uint16(2), uintptr(3), 1.5, float32(2), "a", level(3), named{}, &named{}, []int{}, [3]int{}, map[string]int{}, make(chan int), func() {}, error(nil)} {
+		if t := reflect.TypeOf(v); t != nil { text += t.Kind().String() + " " } else { text += "none" }
+	}
+	return text + other
+}
+func namesText() string {
+	text := ""
+	for _, v := range []any{1, "a", level(3), named{}, &named{}, []named{}, map[level][]*named{}, make(<-chan int), func(int, ...string) error { return nil }, struct{ A int }{}, errors.New("a"), pairOf[int, named]{}, time.Second, [2]any{}} {
+		t := reflect.TypeOf(v)
+		text += t.String() + "|" + t.Name() + "|" + strconv.FormatBool(t.PkgPath() == "") + ";"
+	}
+	return text
+}
+func shapes() (n int) {
+	for _, v := range []any{true, 1, int8(1), "a", named{}, outer{}, []int{}, [3]int16{}, struct{}{}, struct { a bool; b int64; c bool }{}, any(nil)} {
+		if v == nil { continue }
+		t := reflect.TypeOf(v)
+		n = n*31%1000003 + int(t.Size())*100 + t.Align()*10
+		if t.Comparable() { n++ }
+	}
+	return n
+}
+func elemsText() string {
+	text := ""
+	for _, v := range []any{&named{}, []int8{}, [3]string{}, map[string]level{}, make(chan<- bool)} { text += reflect.TypeOf(v).Elem().String() + " " }
+	c := reflect.TypeOf(make(<-chan int))
+	return text + reflect.TypeOf(map[level]int{}).Key().Name() + c.ChanDir().String() + strconv.Itoa(reflect.TypeOf([4]int{}).Len()) + strconv.Itoa(reflect.TypeOf(int32(1)).Bits())
+}
+func structsText() string {
+	text, t := "", reflect.TypeOf(outer{})
+	for i := range t.NumField() {
+		f := t.Field(i)
+		text += f.Name + ":" + f.Type.String() + "@" + strconv.Itoa(int(f.Offset)) + strconv.Itoa(f.Index[0])
+		if f.Anonymous { text += "embedded" }
+		if f.IsExported() { text += "!" }
+		if (f.PkgPath == "") != f.IsExported() { text += "wrong" }
+	}
+	return text
+}
+func funcsText() string {
+	t := reflect.TypeOf(func(a int, b ...string) (bool, error) { return false, nil })
+	text := t.String()
+	for i := range t.NumIn() { text += t.In(i).String() + "," }
+	for i := range t.NumOut() { text += t.Out(i).String() + "," }
+	if t.IsVariadic() { text += "variadic" }
+	return text
+}
+func relations() (n int) {
+	bit := 1
+	check := func(ok bool) { if ok { n += bit }; bit *= 2 }
+	s, v, p := reflect.TypeFor[shape](), reflect.TypeOf(square{}), reflect.TypeOf(&square{})
+	i, l := reflect.TypeOf(1), reflect.TypeOf(level(1))
+	check(v.Implements(s))
+	check(p.Implements(s))
+	check(!i.Implements(s))
+	check(v.AssignableTo(s) && !s.AssignableTo(v))
+	check(!i.AssignableTo(l) && i.ConvertibleTo(l))
+	check(i.ConvertibleTo(reflect.TypeOf("")) && !reflect.TypeOf("").ConvertibleTo(i))
+	check(reflect.TypeOf([]int{}).AssignableTo(reflect.TypeFor[[]int]()))
+	check(v.NumMethod() == 1 && p.NumMethod() == 2 && s.NumMethod() == 2)
+	check(s.Kind() == reflect.Interface)
+	return n
+}
+func byNameText() string {
+	text, t := "", reflect.TypeOf(deep{})
+	for _, name := range []string{"X", "Y", "Z", "N", "L", "w", "Other", "none", "C"} {
+		f, ok := t.FieldByName(name)
+		text += name
+		if !ok { text += "-"; continue }
+		for _, i := range f.Index { text += strconv.Itoa(i) }
+		if t.FieldByIndex(f.Index).Name != f.Name { text += "wrong" }
+	}
+	f, ok := t.FieldByNameFunc(func(s string) bool { return s == "Y" || s == "Z" })
+	if !ok { text += f.Name + "twice" }
+	return text
+}
+func visibleText() string {
+	text := ""
+	for _, f := range reflect.VisibleFields(reflect.TypeOf(deep{})) { text += f.Name + strconv.Itoa(len(f.Index)) }
+	return text
+}
+func typeOf[T any]() reflect.Type { return reflect.TypeFor[T]() }
+func genericsText() string { return typeOf[error]().String() + typeOf[pairOf[string, []level]]().Field(1).Type.String() + typeOf[any]().String() + typeOf[*named]().Elem().Name() }
+func madeText() string {
+	t := reflect.TypeOf(named{})
+	p, s := reflect.PointerTo(t), reflect.SliceOf(t)
+	if p != reflect.TypeOf(&named{}) || p.Elem() != t || s.Elem() != t || s != reflect.TypeOf([]named{}) { return "wrong" }
+	return p.String() + s.String()
+}
+func equal() (n int) {
+	bit := 1
+	check := func(ok bool) { if ok { n += bit }; bit *= 2 }
+	a, b := reflect.TypeOf(1), reflect.TypeOf(2)
+	check(a == b)
+	check(a != reflect.TypeOf(level(1)))
+	check(reflect.TypeOf(nil) == nil)
+	check(reflect.TypeOf(struct{ A int }{}) == reflect.TypeOf(struct{ A int }{1}))
+	m := map[reflect.Type]int{a: 3}
+	m[b]++
+	check(m[a] == 4 && len(m) == 1)
+	var v any = a
+	_, ok := v.(fmt.Stringer)
+	check(ok)
+	return n
+}
+func panicsText() string {
+	text := ""
+	try := func(f func()) { defer func() { if s, ok := recover().(string); ok { text += s + ";" } }(); f() }
+	t := reflect.TypeOf(1)
+	try(func() { t.Elem() })
+	try(func() { t.Field(0) })
+	try(func() { t.NumIn() })
+	try(func() { t.Key() })
+	try(func() { t.Len() })
+	try(func() { reflect.TypeOf("").Bits() })
+	try(func() { reflect.TypeOf(named{}).Field(3) })
+	try(func() { t.Implements(t) })
+	return text
+}
+func keysText() string {
+	names := map[reflect.Type]string{reflect.TypeFor[int](): "int", reflect.TypeFor[*named](): "named"}
+	return names[reflect.TypeOf(5)] + names[reflect.TypeOf(&named{})] + names[reflect.TypeOf("")]
+}
+func tagsText() string {
+	f, _ := reflect.TypeOf(named{}).FieldByName("C")
+	v, ok := f.Tag.Lookup("none")
+	if ok { return v }
+	return f.Tag.Get("json") + f.Tag.Get("x") + string(f.Tag)
+}
+func iteratorsText() string {
+	text := ""
+	for f := range reflect.TypeOf(named{}).Fields() { text += f.Name }
+	for t := range reflect.TypeOf(func(int, bool) string { return "" }).Ins() { text += t.Name() }
+	return text
+}
