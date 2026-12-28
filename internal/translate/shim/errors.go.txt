@@ -71,17 +71,41 @@ func (e runtimeError) RuntimeError() {}
 // panics is what "go panic(v)" and "defer panic(v)" run.
 func panics(v any) { panic(v) }
 
+// anyText is fmt.Sprintf and anyError is fmt.Errorf, with their own code. They can format any
+// value, but the functions here, for what is common, take far fewer steps.
+func anyText(format string, args ...any) string
+func anyError(format string, args ...any) error
+
+// isSpecial reports whether fmt does not just call the method Error or String of v: it has a
+// method Format, or is a nil pointer. hasText reports whether v is a string, number or boolean.
+func isSpecial(v any) bool
+func hasText(v any) bool
+func isInteger(v any) bool
+func isBool(v any) bool
+
 // formatV formats a value for %v whose type is not known at the call.
-func formatV(v any) string {
-	switch v := v.(type) {
-	case nil:
+func formatV(v any) string { return shown("%v", v) }
+
+// formatPlus does so for %+v.
+func formatPlus(v any) string { return shown("%+v", v) }
+
+func shown(format string, v any) string {
+	if v == nil {
 		return "<nil>"
+	}
+	if isSpecial(v) {
+		return anyText(format, v)
+	}
+	switch v := v.(type) {
 	case error:
 		return v.Error()
 	case interface{ String() string }:
 		return v.String()
 	}
-	return basicText(v)
+	if hasText(v) {
+		return basicText(v)
+	}
+	return anyText(format, v)
 }
 
 // sprint returns the text of args, with a space between two of them if none is a string.
@@ -120,15 +144,12 @@ func isText(v any) bool
 // format returns a text with args in it, and those of them that it wraps.
 func format(format string, args []any, wraps bool) (text string, wrapped []error) {
 	for {
-		literal, flag, verb, after := nextVerb(format)
+		literal, flags, verb, after := nextVerb(format)
 		text += literal
 		if verb == 0 {
 			return text + extra(args), wrapped
 		}
 		format = after
-		if flag == ' ' || verb >= 0x80 { // or a part of a letter
-			otherFormat()
-		}
 		if verb == '%' {
 			text += "%"
 			continue
@@ -137,16 +158,82 @@ func format(format string, args []any, wraps bool) (text string, wrapped []error
 			text += "%!" + string(rune(verb)) + "(MISSING)"
 			continue
 		}
-		if verb == 'w' {
-			err, isError := args[0].(error)
-			if !wraps || flag != 0 || !isError && args[0] != nil {
-				otherFormat()
+		if verb == 'w' && wraps {
+			if err, ok := args[0].(error); ok {
+				wrapped = append(wrapped, err)
+				verb = 'v'
 			}
-			wrapped = append(wrapped, err)
 		}
-		text += formatArg(flag, verb, args[0])
+		text += formatArg(flags, verb, args[0])
 		args = args[1:]
 	}
+}
+
+// nestedText returns the text of a part of a value. There, fmt does not follow pointers.
+func nestedText(format string, v any) string {
+	if v == nil {
+		return "<nil>"
+	}
+	if hasText(v) || isStringer(v) && !isSpecial(v) {
+		return shown(format, v)
+	}
+	text := anyText(format, []any{v})
+	return text[1 : len(text)-1]
+}
+
+func isStringer(v any) bool {
+	switch v.(type) {
+	case error, interface{ String() string }:
+		return true
+	}
+	return false
+}
+
+// showTarget returns the text of a pointer to what show shows.
+func showTarget[T any](p *T, show func(T) string) string {
+	if p == nil {
+		return "<nil>"
+	}
+	return "&" + show(*p)
+}
+
+// field returns the field of v with this index. The translator knows it, as only the package of
+// a struct can use all of its fields.
+func field[T, S any](v S, index int) T {
+	var none T
+	return none
+}
+
+func formatAll(f string, args []any) string {
+	if isUnusual(f) {
+		return anyText(f, args...)
+	}
+	text, _ := format(f, args, false)
+	return text
+}
+
+// isUnusual reports whether a verb in format takes other arguments than the next one, or is not
+// a letter of ASCII.
+func isUnusual(format string) bool {
+	for {
+		_, flags, verb, after := nextVerb(format)
+		if verb == 0 {
+			return false
+		}
+		if verb >= 0x80 || hasByte(flags, '*') || hasByte(flags, '[') || verb == '%' && flags != "" {
+			return true
+		}
+		format = after
+	}
+}
+
+func hasByte(text string, char byte) bool {
+	for i := 0; i < len(text); i++ {
+		if text[i] == char {
+			return true
+		}
+	}
+	return false
 }
 
 // extra returns what a text ends with if some arguments are left.
@@ -178,30 +265,24 @@ func errorWith(text string, wrapped []error) error {
 	return &wrapErrors{text, notNil(wrapped)}
 }
 
-// otherFormat stops the check.
-func otherFormat()
-
-// nextVerb returns the text before the first verb of format, its flag and letter, or 0, and
-// what comes after it. A flag that has no model is a space.
-func nextVerb(format string) (literal string, flag, verb byte, after string) {
+// nextVerb returns the text before the first verb of format, its flags, width and precision, its
+// letter, or 0, and what comes after it.
+func nextVerb(format string) (literal, flags string, verb byte, after string) {
 	start := 0
 	for start < len(format) && format[start] != '%' {
 		start++
 	}
 	if start == len(format) {
-		return format, 0, 0, ""
+		return format, "", 0, ""
 	}
 	at := start + 1
 	for at < len(format) && isFlag(format[at]) {
-		if flag = format[at]; at > start+1 || flag != '#' && flag != '+' {
-			flag = ' '
-		}
 		at++
 	}
 	if at == len(format) {
-		return format[:start] + "%!(NOVERB)", 0, 0, ""
+		return format[:start] + "%!(NOVERB)", "", 0, ""
 	}
-	return format[:start], flag, format[at], format[at+1:]
+	return format[:start], format[start+1 : at], format[at], format[at+1:]
 }
 
 func isFlag(char byte) bool {
@@ -212,76 +293,73 @@ func isFlag(char byte) bool {
 	return '0' <= char && char <= '9'
 }
 
-func formatArg(flag, verb byte, arg any) string {
-	if flag == '#' && verb == 'v' {
+func formatArg(flags string, verb byte, arg any) string {
+	switch {
+	case flags == "+" && verb == 'v':
+		return formatPlus(arg)
+	case flags == "#" && verb == 'v':
 		return goText(arg)
-	}
-	if verb == 'v' {
+	case flags != "":
+	case verb == 'v':
 		return formatV(arg)
-	}
-	if flag != 0 {
-		otherFormat()
-	}
-	switch verb {
-	case 's':
+	case verb == 's':
 		return formatS(arg)
-	case 'T':
+	case verb == 'T':
 		return typeName(arg)
-	case 'd', 't', 'w':
-		if arg == nil {
-			return "%!" + string(rune(verb)) + "(<nil>)"
-		}
-	}
-	switch verb {
-	case 'd':
+	case verb == 'd' && isInteger(arg):
 		return numberText(arg)
-	case 't':
+	case verb == 't' && isBool(arg):
 		return boolText(arg)
-	case 'w':
-		return formatV(arg)
 	}
-	otherFormat()
-	return ""
+	return anyText("%"+flags+string(rune(verb)), arg)
 }
 
 // print_Format does what others may notice of format: fmt calls methods only for some verbs.
 func print_Format(format string, args []any) {
 	print_Elems(args)
+	if isUnusual(format) {
+		anyText(format, args...)
+		return
+	}
 	for len(args) > 0 {
-		literal, flag, verb, after := nextVerb(format)
-		if flag == ' ' {
-			for i := len(literal); i < len(format)-len(after); i++ {
-				if format[i] == '[' { // the number of an argument
-					verb = 0
-				} else if format[i] == '*' && len(args) > 0 { // a width or precision
-					args = args[1:]
-				}
-			}
-		}
-		format = after
-		switch verb {
-		case 0: // it prints the arguments that are left after the text
+		_, flags, verb, after := nextVerb(format)
+		if verb == 0 { // it prints the arguments that are left after the text
 			Print_All(args)
 			return
-		case '%':
-			continue
 		}
-		if len(args) == 0 {
+		format = after
+		if verb != '%' {
+			print_Arg("%"+flags+string(rune(verb)), args[0])
+			args = args[1:]
+		}
+	}
+}
+
+// print_Arg does so for an argument with a verb.
+func print_Arg(verb string, v any) {
+	switch verb[len(verb)-1] {
+	case 'v', 's', 'q', 'x', 'X':
+		if !hasByte(verb, '#') {
+			print_V(v)
 			return
 		}
-		switch verb {
-		case 'v', 's', 'q', 'x', 'X':
-			print_V(args[0])
-		}
-		args = args[1:]
+	case 'T', 'p':
+		return
+	}
+	if v != nil && !hasText(v) {
+		anyText(verb, v)
 	}
 }
 
 // formatS does so for %s.
 func formatS(v any) string {
-	switch v := v.(type) {
-	case nil:
+	if v == nil {
 		return "%!s(<nil>)"
+	}
+	if isSpecial(v) {
+		return anyText("%s", v)
+	}
+	switch v := v.(type) {
 	case []byte:
 		return atomicBytes(v)
 	case error:
@@ -289,13 +367,22 @@ func formatS(v any) string {
 	case interface{ String() string }:
 		return v.String()
 	}
-	return stringText(v)
+	if isText(v) {
+		return stringText(v)
+	}
+	return anyText("%s", v)
 }
 
 // print_V does what formatV does for a text that nobody sees.
 func print_V(v any) {
+	if v == nil {
+		return
+	}
+	if isSpecial(v) {
+		anyText("%v", v)
+		return
+	}
 	switch v := v.(type) {
-	case nil:
 	case error:
 		v.Error()
 	case interface{ String() string }:
@@ -303,7 +390,9 @@ func print_V(v any) {
 	case []byte:
 		look(v)
 	default:
-		basicText(v)
+		if !hasText(v) {
+			anyText("%v", v)
+		}
 	}
 }
 
@@ -358,8 +447,14 @@ func goText(v any) string {
 	case []byte:
 		return atomicGoBytes(v)
 	}
-	return plainText(v)
+	if isPlain(v) {
+		return plainText(v)
+	}
+	return anyText("%#v", v)
 }
+
+// isPlain reports whether plainText knows the text of v.
+func isPlain(v any) bool
 
 func atomicGoBytes(b []byte) string {
 	if b == nil {

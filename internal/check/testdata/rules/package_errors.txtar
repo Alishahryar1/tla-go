@@ -46,8 +46,3 @@ func model() { b.Env() }
 //at p.go
 //tla:model
 func model() { _ = os.Args }
--- text of a type of another package --
-//want unsupported: fmt.Sprintf with %v for a value of type T
-//at p.go
-//tla:model
-func model() { _ = fmt.Sprintf("%v", b.T{}) }

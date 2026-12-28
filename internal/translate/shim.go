@@ -219,10 +219,10 @@ func isShim(function *ssa.Function) bool {
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
 // replacement uses, so that it takes care of races itself. What packages bytes, binary, slog
-// and reflect work on belongs to their callers, and so do what is printed, what a builtin changes in
-// a goroutine of its own, and generators of random numbers.
+// and reflect work on belongs to their callers, and so do what is printed or shown as text, what a
+// builtin changes in a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
-	if !isShim(function) || isPrinter(function) || runsBuiltin(function) {
+	if !isShim(function) || isPrinter(function) || isShower(function) || runsBuiltin(function) {
 		return false
 	}
 
@@ -304,6 +304,12 @@ func shimText(function string) string {
 func (p *Package) function(function *ssa.Function) *ssa.Function {
 	if function.Pkg == nil || function.Parent() != nil {
 		return function
+	}
+
+	if name := ofFmt(function); name != "" {
+		if pkg := function.Prog.ImportedPackage(pathFmt); pkg != nil {
+			return pkg.Func(name)
+		}
 	}
 
 	if shim := p.shims[function.Pkg.Pkg.Path()]; shim != nil {

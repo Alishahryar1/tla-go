@@ -124,7 +124,7 @@ func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 		t.Fatal(err)
 	}
 
-	how := translate.Options{Wide: false, Steps: steps, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
+	how := translate.Options{Wide: false, Steps: steps, Rounds: 0, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
 
 	var all []*translate.Spec
 

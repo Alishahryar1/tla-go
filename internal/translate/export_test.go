@@ -11,7 +11,7 @@ import (
 func (p *Package) Missing() []string {
 	const steps = 1000
 
-	opts := Options{Wide: false, Steps: steps, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
+	opts := Options{Wide: false, Steps: steps, Rounds: 0, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
 
 	return p.attempt(p.Models[0], opts).more
 }

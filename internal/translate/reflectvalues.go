@@ -29,8 +29,11 @@ func isReflectCall(function *ssa.Function, name string) bool {
 	return function.Pkg != nil && function.Pkg.Pkg.Path() == shimPath+pathReflect && function.Name() == name
 }
 
-// inReflect reports whether function, of a replacement, is in that of reflect.
-func inReflect(function *ssa.Function) bool {
+// inReflect reports whether function is in the replacement of package reflect.
+func inReflect(function *ssa.Function) bool { return inPackage(function, shimPath+pathReflect) }
+
+// inPackage reports whether function is in the package at path.
+func inPackage(function *ssa.Function, path string) bool {
 	if function.Origin() != nil {
 		function = function.Origin()
 	}
@@ -39,7 +42,7 @@ func inReflect(function *ssa.Function) bool {
 		function = function.Parent()
 	}
 
-	return function.Pkg != nil && function.Pkg.Pkg.Path() == shimPath+pathReflect
+	return function.Pkg != nil && function.Pkg.Pkg.Path() == path
 }
 
 // reflectText returns what a step in the replacement of reflect does.

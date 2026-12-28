@@ -452,6 +452,10 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 		return c.asType(cur, inst, strconv.Itoa(c.uses.typeNumber(typ))), true
 	}
 
+	if isField(&inst.Call) {
+		return c.callField(cur, inst), true
+	}
+
 	if isCast(&inst.Call) {
 		return c.cast(cur, inst), true
 	}
@@ -503,12 +507,10 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 	switch name {
 	case "itoa", "utoa":
 		return c.bind(cur, inst, c.uses.text(arg(), inst.Call.Args[0].Type())), true
-	case "otherFormat":
-		c.unsupportedf(c.pos(inst), "this verb or flag in a format")
-
-		return "", true
-	case "isText":
-		return c.bind(cur, inst, c.uses.holdsText(arg())), true
+	case "isText", "hasText", "isInteger", "isBool", "isPlain":
+		return c.bind(cur, inst, c.uses.holds(arg(), shownTypes(name))), true
+	case "isSpecial":
+		return c.bind(cur, inst, c.uses.isSpecial(arg())), true
 	case "basicText", "stringText", "plainText", "numberText", "boolText":
 		return c.bind(cur, inst, c.uses.textOf(arg(), name)), true
 	case "typeName":

@@ -88,6 +88,7 @@ func (o *Options) GoOn(far *FarError) {
 	}
 
 	o.Around = far.Places
+	o.Rounds++
 }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
@@ -213,7 +214,7 @@ func (m *module) addSteps(opts Options) {
 
 		limit := max(opts.Steps, len(opts.Ran))
 		m.addWaiting(m.stack(opts.Around), limit)
-		m.addNearest(m.near(opts.Around), growth*limit)
+		m.addNearest(m.near(opts.Around), guesses(limit, opts.Rounds))
 		m.addNearest(m.initializing(), limit)
 	}
 
@@ -242,6 +243,15 @@ func (m *module) addRan(ran map[string]bool) {
 
 // growth is how many steps to translate for each one that has run.
 const growth = 2
+
+// guesses returns how many steps to translate on a guess after a number of rounds. Few programs
+// need more than two, and code that never runs makes checking them slower. But a program that uses
+// a large package would need many if each got only a little further.
+func guesses(limit, rounds int) int {
+	const usual, most = 2, 4
+
+	return growth * limit << min(max(rounds-usual, 0), most-usual)
+}
 
 // stack returns the points at places, which are those of a stack.
 func (m *module) stack(places []string) [][]*point {

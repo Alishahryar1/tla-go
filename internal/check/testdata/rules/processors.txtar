@@ -39,19 +39,6 @@ func model() { var v any = 5; if s := fmt.Sprintf("%#v %#v %#v %#v", -3, true, v
 func run(task any) { switch task := task.(type) { case func(): task(); default: panic(fmt.Sprintf("unsupported type: %#v", task)) } }
 //tla:model
 func model() { defer func() { recover() }(); run(func() { x++ }) }
--- a text that is needed --
-//want ErrFormat
-func run(task any) string { return fmt.Sprintf("%#v", task) }
-//tla:model
-func model() { x = len(run(box{1})) }
--- an error in Go syntax --
-//want ErrFormat
-//tla:model
-func model() { x = len(fmt.Sprintf("%#v", errors.New("no"))) }
--- unsigned numbers look different --
-//want unsupported: fmt.Sprintf with %#v for a value of type uint
-//tla:model
-func model() { x = len(fmt.Sprintf("%#v", u)) }
 -- bytes in a text of a generic function --
 //want ok
 func f[T any](v T, b []byte) (T, error) { return v, fmt.Errorf("%s!", b) }

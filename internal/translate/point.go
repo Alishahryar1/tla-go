@@ -304,6 +304,8 @@ func shimStep(oper Op, instr ssa.Instruction) string {
 	switch function := instr.Parent(); {
 	case isPrinter(function):
 		return printText(oper, instr)
+	case isShower(function) && oper == Read:
+		return "read what package fmt shows"
 	case inReflect(function):
 		return reflectText(oper)
 	case oper == Write:
