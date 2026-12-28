@@ -138,7 +138,7 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 	const steps = 500 // most models have less than half of that
 
 	how := translate.Options{
-		Wide: false, Steps: steps, Rounds: 0, Around: nil, Ran: nil,
+		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil,
 		Unset: map[string]translate.UnsupportedError{}, EveryOrder: opts.EveryOrder,
 	}
 

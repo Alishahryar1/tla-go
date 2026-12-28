@@ -1,0 +1,19 @@
+The program does not import fmt, so only the types that package log needs are loaded at first.
+-- header --
+package p
+
+import ("log"; "time")
+
+var last any
+-- a value in an interface --
+//want ok
+//tla:model
+func model() { for { last = time.Now(); log.Println("tick", last); time.Sleep(time.Second) } }
+-- a struct --
+//want ok
+//tla:model
+func model() { last = struct{ a, b int }{1, 2}; log.Printf("%q %v", last, last); _ = time.Second }
+-- a panic with a value --
+//want panic
+//tla:model
+func model() { last = struct{ a, b int }{1, 2}; log.Panic(last); _ = time.Second }

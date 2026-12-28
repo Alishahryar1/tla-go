@@ -298,6 +298,10 @@ func (c *compiler) needsBody(function *ssa.Function, pos token.Pos) {
 		c.require(obj.Pkg().Path())
 	}
 
+	if ofFmt(function) != "" { // the program imports only packages that use fmt
+		c.require(pathFmt)
+	}
+
 	name := function.String()
 	if isShim(function) { // the method M of type T is function T_M
 		name = strings.ReplaceAll(strings.TrimPrefix(name, shimPath), "_", ".")

@@ -48,6 +48,7 @@ type compiler struct {
 	endless   *endless
 	uses      *usage
 	guesses   bool // whether the program may never get to that step
+	ran       bool // whether it got there in an earlier round
 	guessed   bool // whether a step stops early because of that
 	chains    bool // whether local steps also do those after them, see chains.go
 	setup     *relevance
@@ -83,6 +84,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		points:    map[pointKey]*point{},
 		from:      nil,
 		guesses:   false,
+		ran:       false,
 		guessed:   false,
 		chains:    false,
 		setup:     nil,
@@ -759,7 +761,7 @@ func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
 	}
 
 	if !slices.Contains(c.uses.globals, global) {
-		if c.guesses && c.setup.takesLong(global) {
+		if c.mayWait() && c.setup.takesLong(global, c.guesses) {
 			panic(tooSoon{})
 		}
 

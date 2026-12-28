@@ -306,9 +306,9 @@ func (p *Package) function(function *ssa.Function) *ssa.Function {
 		return function
 	}
 
-	if name := ofFmt(function); name != "" {
-		if pkg := function.Prog.ImportedPackage(pathFmt); pkg != nil {
-			return pkg.Func(name)
+	if pkg := function.Prog.ImportedPackage(pathFmt); pkg != nil {
+		if original := pkg.Func(ofFmt(function)); original != nil {
+			return original
 		}
 	}
 

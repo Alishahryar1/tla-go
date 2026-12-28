@@ -77,9 +77,15 @@ func isCast(call *ssa.CallCommon) bool {
 	return function != nil && function.Origin() != nil && isReflectCall(function.Origin(), "cast")
 }
 
-// cast translates such a call. A time can then be where the types of variables do not tell.
+// cast translates such a call. A time can then be where the types of variables do not tell. That can
+// make a program that runs forever have endless states, so code that may never run does not do so.
 func (c *compiler) cast(cur *run, call *ssa.Call) string {
-	c.uses.clock.mixed, c.uses.anyKind = true, true
+	if c.mayWait() && c.uses.clock.used && !c.uses.clock.mixed {
+		panic(tooSoon{})
+	}
+
+	c.uses.clock.mixed = c.uses.clock.mixed || !c.mayWait()
+	c.uses.anyKind = true
 
 	return c.bind(cur, call, c.operand(cur, call.Call.Args[0], c.pos(call)))
 }

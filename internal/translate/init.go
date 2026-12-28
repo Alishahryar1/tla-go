@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"go/ast"
 	"go/types"
 	"maps"
 	"slices"
@@ -200,11 +201,17 @@ func (rel *relevance) varsWith(node any) []string {
 func (rel *relevance) has(node any) bool { return rel.used[rel.find(node)] }
 
 // takesLong reports whether much code may run to initialize a variable, such as a regular
-// expression, and only for variables that are not in use yet.
-func (rel *relevance) takesLong(global *ssa.Global) bool {
-	const much = 10 // functions
+// expression, and only for variables that are not in use yet. For the first translation, which has
+// what is near the start, that takes more code.
+func (rel *relevance) takesLong(global *ssa.Global, later bool) bool {
+	const much, veryMuch = 10, 100 // functions
 
-	return !rel.has(global) && rel.code[rel.find(global)] > much
+	limit := veryMuch
+	if later {
+		limit = much
+	}
+
+	return !rel.has(global) && rel.code[rel.find(global)] > limit
 }
 
 // tracer finds the groups.
@@ -283,14 +290,20 @@ func (t *tracer) connectCall(instr ssa.Instruction) *ssa.Function {
 	return callee
 }
 
-// isIsolated reports whether function is one of a replaced package that affects
+// isIsolated reports whether function is one of a replaced package or fmt that affects
 // nothing but its arguments and result. It may run functions among its arguments.
 func isIsolated(function *ssa.Function) bool {
+	if inPackage(function, pathFmt) { // its variables only save it work
+		return function.Signature.Recv() == nil && ast.IsExported(function.Name())
+	}
+
 	return isShim(function) && (!hasCode(function) ||
 		slices.Contains([]string{"New", "OnceFunc", "Once_Do", readsClock, "Since", "Until"}, function.Name()))
 }
 
 func (t *tracer) connectOperands(instr ssa.Instruction, callee *ssa.Function) {
+	call, isCall := instr.(ssa.CallInstruction)
+
 	for _, operand := range instr.Operands(nil) {
 		switch val := (*operand).(type) {
 		case nil, *ssa.Const, *ssa.Builtin:
@@ -299,8 +312,8 @@ func (t *tracer) connectOperands(instr ssa.Instruction, callee *ssa.Function) {
 			t.rel.vars[global] = true
 			t.rel.join(instr, global)
 		case *ssa.Function:
-			if function := t.c.pkg.function(val); function != callee {
-				t.refer(instr, function)
+			if !isCall || callee == nil || operand != &call.Common().Value { // which callee replaces
+				t.refer(instr, t.c.pkg.function(val))
 			}
 		default:
 			t.rel.join(instr, val)

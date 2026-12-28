@@ -115,6 +115,71 @@ func TestGoesOnAfterCalls(t *testing.T) {
 	}
 }
 
+// TestRemembersOtherGoroutines checks that the code that one goroutine is about to run stays when
+// another one gets to code that is not translated.
+func TestRemembersOtherGoroutines(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const (
+		turns, steps = 12, 20
+		most         = 6
+	)
+
+	var text strings.Builder
+
+	text.WriteString("package p\n\nvar there, back = make(chan int), make(chan int)\n\n")
+
+	for i := range turns {
+		fmt.Fprintf(&text, "func ask%d() {\n\tthere <- %d\n\t<-back\n\task%d()\n}\n", i, i, i+1)
+		fmt.Fprintf(&text, "func answer%d() {\n\t<-there\n\tback <- %d\n\tanswer%d()\n}\n", i, i, i+1)
+	}
+
+	fmt.Fprintf(&text, "func ask%d() {}\nfunc answer%d() {}\n\n", turns, turns)
+	text.WriteString("//tla:model\nfunc model() {\n\tgo answer0()\n\task0()\n}\n")
+
+	prog := program{name: "", text: text.String(), others: nil}
+	if rounds := len(translations(t, prog, steps)); rounds > most {
+		t.Errorf("it took %d rounds, want at most %d", rounds, most)
+	}
+}
+
+// TestGoesOnWhereItWas checks that the code that the program is about to run stays when more code
+// splits the steps before it, as an interface can then hold more types.
+func TestGoesOnWhereItWas(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const (
+		steps = 500
+		most  = 5
+		text  = `package p
+
+import (
+	"errors"
+	"fmt"
+)
+
+var errFull = errors.New("full")
+var n int
+
+//tla:model
+func model() {
+	inner := fmt.Errorf("a: %w", errFull)
+	if err := fmt.Errorf("b: %w", inner); !errors.Is(err, errFull) || errors.Unwrap(err) != inner { n = 1 }
+	if fmt.Errorf("%v", inner).Error() != "a: full" { n = 1 }
+	if !errors.Is(fmt.Errorf("%w and %w", inner, errFull), errFull) { n = 1 }
+	var none error
+	if fmt.Errorf("%w", none).Error() != "%!w(<nil>)" { n = 2 }
+}
+`
+	)
+
+	if rounds := len(translations(t, program{name: "", text: text, others: nil}, steps)); rounds > most {
+		t.Errorf("it took %d rounds, want at most %d", rounds, most)
+	}
+}
+
 // translations returns those that it takes to check prog, which has no violations.
 func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 	t.Helper()
@@ -124,7 +189,9 @@ func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 		t.Fatal(err)
 	}
 
-	how := translate.Options{Wide: false, Steps: steps, Rounds: 0, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
+	how := translate.Options{
+		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+	}
 
 	var all []*translate.Spec
 

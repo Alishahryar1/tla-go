@@ -31,11 +31,11 @@ import (
 const stopped = "tla-go: stopped at "
 
 // tooFar is what TLC fails with at a step that is not translated, followed by the pcs of
-// the goroutine's stack and those that goroutines have been at.
+// the goroutine's stack, those that goroutines have been at, and those of all stacks.
 const tooFar = "tla-go: too far"
 
 // stopTooFar stops TLC with that because of the goroutine whose last frame is f.
-const stopTooFar = "Assert(FALSE, <<\"" + tooFar + "\", Pcs(Append(base, f)), Ran>>)"
+const stopTooFar = "Assert(FALSE, <<\"" + tooFar + "\", Pcs(Append(base, f)), Ran, Stacks>>)"
 
 // ranOperator has the pcs where goroutines have been. Each thread of TLC notes them for itself.
 const ranOperator = `Ran == UNION {TLCGet("all")[1][i] : i \in DOMAIN TLCGet("all")[1]}
@@ -71,8 +71,9 @@ func (e *UnsetError) Error() string {
 
 // FarError reports that TLC got to a step that is not translated.
 type FarError struct {
-	Places []string // where the functions that are running then go on, for Options.Around
-	Ran    []string // where goroutines have been, for Options.Ran
+	Places []string   // where the functions that are running then go on, for Options.Around
+	Ran    []string   // where goroutines have been, for Options.Ran
+	Others [][]string // the places of all goroutines, for Options.Others
 }
 
 func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Places, ", ") }
@@ -87,7 +88,12 @@ func (o *Options) GoOn(far *FarError) {
 		o.Ran[name] = true
 	}
 
-	o.Around = far.Places
+	// More code can split the steps before a place, and then TLC stops there first.
+	ahead := slices.DeleteFunc(slices.Concat([][]string{o.Around}, o.Others), func(places []string) bool {
+		return len(places) == 0 || slices.Contains(far.Ran, places[len(places)-1])
+	})
+
+	o.Around, o.Others = far.Places, slices.Concat(ahead, far.Others)
 	o.Rounds++
 }
 
@@ -97,8 +103,17 @@ func (o *Options) GoOn(far *FarError) {
 func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
 		stack, ran, _ := strings.Cut(stack, ">>")
+		ran, all, _ := strings.Cut(ran, "}")
 
-		return &FarError{Places: s.namesOf(stack), Ran: s.namesOf(ran)}
+		var others [][]string
+
+		for other := range strings.SplitSeq(all, ">>") {
+			if places := s.namesOf(other); len(places) > 0 {
+				others = append(others, places)
+			}
+		}
+
+		return &FarError{Places: s.namesOf(stack), Ran: s.namesOf(ran), Others: others}
 	}
 
 	match := stopIndex.FindStringSubmatchIndex(output)
@@ -214,7 +229,7 @@ func (m *module) addSteps(opts Options) {
 
 		limit := max(opts.Steps, len(opts.Ran))
 		m.addWaiting(m.stack(opts.Around), limit)
-		m.addNearest(m.near(opts.Around), guesses(limit, opts.Rounds))
+		m.addNear(slices.Concat([][]string{opts.Around}, opts.Others), guesses(limit, opts.Rounds))
 		m.addNearest(m.initializing(), limit)
 	}
 
@@ -225,9 +240,20 @@ func (m *module) addSteps(opts Options) {
 	}
 }
 
+// addNear translates the steps near the first of the stacks, and if these are fewer than limit, near
+// the next ones, as other goroutines go on too.
+func (m *module) addNear(stacks [][]string, limit int) {
+	for _, stack := range stacks {
+		limit = m.addNearest(m.near(stack), limit)
+	}
+}
+
 // addRan translates the steps that ran before, and those of package initializers, as these run
 // too. Which steps they have depends on the variables that the other steps use.
 func (m *module) addRan(ran map[string]bool) {
+	m.c.ran = true
+	defer func() { m.c.ran = false }()
+
 	for again := true; again; { // as each step can lead to more of them
 		again = false
 
@@ -334,13 +360,13 @@ func (n *nearest) add(further int, places ...*point) {
 }
 
 // addNearest translates the steps at the points and those that can be reached from there, the
-// nearest first, but no more than limit.
-func (m *module) addNearest(points *nearest, limit int) {
-	m.addNearestIn(points, limit, func(*point) bool { return true })
+// nearest first, but no more than limit. It returns how many more could have been.
+func (m *module) addNearest(points *nearest, limit int) int {
+	return m.addNearestIn(points, limit, func(*point) bool { return true })
 }
 
 // addNearestIn does so for the points for which isIn holds.
-func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool) {
+func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool) int {
 	for ; points.at < len(points.away); points.at++ {
 		for _, place := range points.away[points.at] {
 			if !isIn(place) {
@@ -357,11 +383,22 @@ func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool
 
 			m.add(place)
 
-			if len(place.leads) > 0 {
-				points.add(1, place.leads...)
+			for _, lead := range place.leads {
+				if !place.startsFormat(lead) {
+					points.add(1, lead)
+				}
 			}
 		}
 	}
+
+	return limit
+}
+
+// startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.
+// That is much code, and most programs only use it for errors that a check does not get to. So it
+// is not worth a guess.
+func (p *point) startsFormat(lead *point) bool {
+	return inPackage(lead.block.Parent(), pathFmt) && !inPackage(p.block.Parent(), pathFmt)
 }
 
 // hasStep reports whether a goroutine can go on from the point.
@@ -435,8 +472,12 @@ func (c *compiler) unlessUnsupported(cur *run, translate func() string) string {
 	}
 }
 
+// mayWait reports whether the code that is translated now is only a step that the program may never
+// get to. If it does, the next translation has it.
+func (c *compiler) mayWait() bool { return c.from != nil && !c.ran && !c.alone }
+
 // tooSoon is the panic in code that is translated on a guess, if that would start to use a
-// variable whose initialization takes long.
+// variable whose initialization takes long, or keep the clock from using ages.
 type tooSoon struct{}
 
 // catchTooSoon runs translate and reports whether that is too soon.
