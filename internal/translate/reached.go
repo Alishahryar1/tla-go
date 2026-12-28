@@ -34,8 +34,8 @@ const stopped = "tla-go: stopped at "
 // the goroutine's stack and those that goroutines have been at.
 const tooFar = "tla-go: too far"
 
-// stopTooFar stops TLC with that because of goroutine g.
-const stopTooFar = "Assert(FALSE, <<\"" + tooFar + "\", [i \\in DOMAIN stacks[g] |-> stacks[g][i].pc], Ran>>)"
+// stopTooFar stops TLC with that because of the goroutine whose last frame is f.
+const stopTooFar = "Assert(FALSE, <<\"" + tooFar + "\", Pcs(Append(base, f)), Ran>>)"
 
 // ranOperator has the pcs where goroutines have been. Each thread of TLC notes them for itself.
 const ranOperator = `Ran == UNION {TLCGet("all")[1][i] : i \in DOMAIN TLCGet("all")[1]}
@@ -163,7 +163,7 @@ type refusal struct {
 // depend on it. NoStop also notes where the goroutines are, unless all steps are translated.
 func (c *compiler) writeStops(out *strings.Builder) {
 	if len(c.refused) == 0 && !c.guessed {
-		out.WriteString("NoStop == TRUE\n\n")
+		out.WriteString("NoStop == TRUE\n\n\\* Notes that the program gets to pc.\nNote(pc) == TRUE\n\n")
 
 		return
 	}
@@ -182,12 +182,17 @@ func (c *compiler) writeStops(out *strings.Builder) {
 
 	why.WriteString(stopTooFar)
 	fmt.Fprintf(out, `NotTranslated == {%s}
+\* Notes that the program gets to pc.
+Note(pc) == IF pc \in TLCGet(1) THEN TRUE ELSE TLCSet(1, TLCGet(1) \cup {pc})
 NoStop ==
   \A g \in Goroutines : Running(g) =>
-    LET pc == Last(stacks[g]).pc IN
+    LET f == Last(stacks[g])
+        base == Front(stacks[g])
+        pc == f.pc
+    IN
     IF pc \in NotTranslated THEN
       %s
-    ELSE IF pc \in TLCGet(1) THEN TRUE ELSE TLCSet(1, TLCGet(1) \cup {pc})
+    ELSE Note(pc)
 
 `, strings.Join(pcs, ", "), why.String())
 }
@@ -416,7 +421,7 @@ func (c *compiler) stopWith(found stop) string {
 
 	message := fmt.Sprintf("\"%s%d\"", stopped, index)
 	if found.deep { // in goroutine 1, the only one
-		message = fmt.Sprintf("<<%s, [i \\in DOMAIN stacks[1] |-> stacks[1][i].pc]>>", message)
+		message = fmt.Sprintf("<<%s, Pcs(Append(base, f))>>", message)
 	}
 
 	return "Assert(FALSE, " + message + ")"

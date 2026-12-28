@@ -5,7 +5,7 @@ import lru "github.com/hashicorp/golang-lru/v2"
 
 // Model adds two keys to a cache for one.
 //
-// want 248 states
+// want 229 states
 //
 //tla:model
 func Model() {

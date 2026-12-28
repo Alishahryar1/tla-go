@@ -5,7 +5,7 @@ import "github.com/alitto/pond/v2"
 
 // Model runs a task and stops the pool.
 //
-// want 4009 states
+// want 2924 states
 //
 //tla:model
 func Model() {

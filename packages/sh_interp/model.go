@@ -5,7 +5,7 @@ import "mvdan.cc/sh/v3/interp"
 
 // Model makes two runners at the same time.
 //
-// want 473 states
+// want 448 states
 //
 //tla:model
 func Model() {

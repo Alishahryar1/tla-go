@@ -130,6 +130,7 @@ Goroutines == DOMAIN stacks
 Running(g) == Len(stacks[g]) > 0
 Last(s) == s[Len(s)]
 Front(s) == SubSeq(s, 1, Len(s) - 1)
+Pcs(stack) == [i \in DOMAIN stack |-> stack[i].pc]
 Return(below, val) ==
   IF Len(below) = 0 THEN below ELSE [below EXCEPT ![Len(below)].ret = val]
 Store(m, addr, val) ==
@@ -195,6 +196,8 @@ type module struct {
 
 func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *module {
 	comp := newCompiler(p, uses)
+
+	comp.chains = !opts.EveryOrder
 
 	mod := new(module)
 	mod.c, mod.model = comp, model
@@ -342,8 +345,16 @@ Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 	out.WriteString(touchOperators)
 	writeChannelRules(&out, m.c.receivers)
 
+	m.c.writeStops(&out)
+
+	if m.c.chains {
+		m.writeChains(&out)
+	}
+
 	for _, step := range m.steps {
-		step.write(&out)
+		if !step.chained {
+			step.write(&out)
+		}
 	}
 
 	m.writeNext(&out)
@@ -366,17 +377,24 @@ func (m *module) writeNext(out *strings.Builder) {
 		}
 	}
 
-	steps := make([]numbered, len(m.steps))
-	for i, step := range m.steps {
-		steps[i] = numbered{step.point, "At_" + step.pc + "(g)"}
+	var steps []numbered
+
+	for _, step := range m.steps {
+		if !step.chained {
+			steps = append(steps, numbered{step.point, "At_" + step.pc + "(g)"})
+		}
 	}
 
-	fmt.Fprintf(out, "Step(g) ==\n  %s\n\n", search("Last(stacks[g]).pc", steps, tlaFalse))
+	all := search("Last(stacks[g]).pc", steps, tlaFalse)
+	if m.c.chains {
+		all = "IF Last(stacks[g]).pc \\in Local THEN LocalSteps(g) ELSE\n  " + all
+	}
+
+	fmt.Fprintf(out, "Step(g) ==\n  %s\n\n", all)
 	out.WriteString("Finished ==\n")
 	fmt.Fprintf(out, "  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n",
 		strings.Join(idle, ", "))
 	out.WriteString("  /\\ UNCHANGED vars\n\n")
-	m.c.writeStops(out)
 	writeFirst(out, m.goFirst)
 	out.WriteString("Next == NoStop /\\\n  \\/ \\E g \\in Turns :\n       /\\ Running(g)\n")
 

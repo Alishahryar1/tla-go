@@ -5,7 +5,7 @@ import "github.com/sourcegraph/conc"
 
 // Model waits for two goroutines.
 //
-// want 34 states
+// want 29 states
 //
 //tla:model
 func Model() {

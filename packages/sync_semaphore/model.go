@@ -9,7 +9,7 @@ import (
 
 // Model has two goroutines that want all of a semaphore.
 //
-// want 163 states
+// want 154 states
 //
 //tla:model
 func Model() {

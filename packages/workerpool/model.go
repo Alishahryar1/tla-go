@@ -5,7 +5,7 @@ import "github.com/gammazero/workerpool"
 
 // Model stops a pool while it has a task.
 //
-// want 1181 states
+// want 1141 states
 //
 //tla:model
 func Model() {
