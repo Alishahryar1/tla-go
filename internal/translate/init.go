@@ -31,6 +31,9 @@ func (c *compiler) initFrames() []string {
 
 	var frames []string
 
+	c.alone = !c.uses.early
+	defer func() { c.alone = false }()
+
 	for i, init := range inits {
 		for _, name := range slices.Sorted(maps.Keys(pkgs[i].Members)) {
 			if global, ok := pkgs[i].Members[name].(*ssa.Global); ok && rel.has(global) {

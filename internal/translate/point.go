@@ -105,10 +105,11 @@ type pointKey struct {
 	kind   pointKind
 	queued bool   // for a WriteLock that waits for the readers to finish
 	why    string // for a crash
+	alone  bool   // see compiler.alone
 }
 
 func (s spot) key(kind pointKind) pointKey {
-	return pointKey{spot: s, kind: kind, queued: false, why: ""}
+	return pointKey{spot: s, kind: kind, queued: false, why: "", alone: false}
 }
 
 type point struct {
@@ -129,6 +130,8 @@ func (c *compiler) allPoints() []*point {
 // point returns the point for a place in the code, queueing its step the first
 // time it is reached.
 func (c *compiler) point(key pointKey) *point {
+	key.alone = c.alone
+
 	if known := c.points[key]; known != nil {
 		c.approach(known)
 

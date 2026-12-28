@@ -527,7 +527,7 @@ func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool
 		return !isString(arg.Type()) && spreadOf(arg) == nil && !private(arg) && !cur.fresh[c.operand(cur, arg, pos)]
 	}
 
-	if cur.mode == stepping && !usesOwnMemory(here.block.Parent()) && slices.ContainsFunc(args, shares) {
+	if cur.mode == stepping && !c.alone && !usesOwnMemory(here.block.Parent()) && slices.ContainsFunc(args, shares) {
 		return c.stop(cur, shared, here), true
 	}
 
@@ -576,7 +576,7 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 // Most replacements of standard packages take care of their own variables. But
 // errors.As also writes to the variable that it was given.
 func (c *compiler) hidden(cur *run, here spot, addr ssa.Value, expr string) bool {
-	if private(addr) || cur.fresh[expr] {
+	if c.alone || private(addr) || cur.fresh[expr] {
 		return true
 	}
 

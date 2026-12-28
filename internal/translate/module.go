@@ -391,7 +391,7 @@ func (m *module) writeBuiltinRules(out *strings.Builder) {
 	var accesses, unlocks []string
 
 	for _, step := range m.steps {
-		if len(step.accesses) > 0 {
+		if len(step.accesses) > 0 && !step.alone {
 			accesses = append(accesses, fmt.Sprintf("f.pc = %q -> {%s}", step.pc, strings.Join(step.accesses, ", ")))
 		}
 

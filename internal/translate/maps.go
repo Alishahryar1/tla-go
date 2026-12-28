@@ -138,7 +138,7 @@ func (c *compiler) execMap(cur *run, here spot, oper Op, args []ssa.Value) (stri
 		checks += cur.ownWriteAt(dict)
 	}
 
-	if hidden || !cur.shares() {
+	if hidden || c.alone || !cur.shares() {
 		text, _ := c.useMap(cur, here.instr, "")
 
 		return checks + text, false

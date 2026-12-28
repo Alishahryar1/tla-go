@@ -5,7 +5,7 @@ import cmap "github.com/orcaman/concurrent-map/v2"
 
 // Model clears a map while it gets another item.
 //
-// want 5778 states
+// want 5777 states
 //
 //tla:model
 func Model() {

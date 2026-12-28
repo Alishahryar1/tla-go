@@ -1,0 +1,182 @@
+While the packages are initialized there is one goroutine, until that starts another.
+Its reads and writes do not end a step until then, and long code is several steps.
+-- header --
+package p
+
+import ("sync"; "time")
+
+var mu sync.Mutex
+var _ time.Duration
+var x int
+var done bool
+-- race with a goroutine --
+//want data race: write x
+func init() { go func() { x = 1 }(); x = 2 }
+
+//tla:model
+func model() { done = x == 1 }
+-- race with a goroutine that a function starts --
+//want data race: write x
+func start() { go func() { x = 1 }() }
+func init() { x = 3; start(); x = 2 }
+
+//tla:model
+func model() { done = x == 1 }
+-- race of the model with a goroutine --
+//want data race: read x
+func init() { go func() { x = 1 }() }
+
+//tla:model
+func model() { done = x == 1 }
+-- race with a timer --
+//want data race: write x
+func init() { time.AfterFunc(time.Second, func() { x = 1 }); x = 2 }
+
+//tla:model
+func model() { done = x == 1 }
+-- race with a goroutine of a WaitGroup --
+//want data race: write x
+var wg sync.WaitGroup
+func init() { wg.Go(func() { x = 1 }); x = 2; wg.Wait() }
+
+//tla:model
+func model() { done = x == 1 }
+-- goroutine that never starts --
+//want invariant
+var never bool
+func init() { x = 1; if never { go func() { x = 2 }() }; x += 4 }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- goroutine that takes turns --
+//want invariant
+func init() {
+	c := make(chan int)
+	go func() { mu.Lock(); x++; mu.Unlock(); c <- 1 }()
+	mu.Lock(); x++; mu.Unlock()
+	<-c
+	x++
+}
+
+//tla:model
+func model() { done = x == 3 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- long table --
+//want invariant
+var table = []int{
+	0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6, 43, 80,
+	16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22, 59, 96,
+	32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38, 75, 11,
+	48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54, 91, 27,
+	64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6, 43,
+	80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22, 59,
+	96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38, 75,
+	11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54, 91,
+	27, 64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6,
+	43, 80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22,
+	59, 96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38,
+	75, 11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54,
+	91, 27, 64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70,
+	6, 43, 80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86,
+	22, 59, 96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1,
+	38, 75, 11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17,
+}
+
+//tla:model
+func model() { done = len(table) == 400 && table[0] == 0 && table[199] == 91 && table[399] == 17 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- panic after a long table --
+//want panic: index out of range
+var table = []int{
+	0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6, 43, 80,
+	16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22, 59, 96,
+	32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38, 75, 11,
+	48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54, 91, 27,
+	64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6, 43,
+	80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22, 59,
+	96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38, 75,
+	11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54, 91,
+	27, 64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70, 6,
+	43, 80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86, 22,
+	59, 96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1, 38,
+	75, 11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17, 54,
+	91, 27, 64, 0, 37, 74, 10, 47, 84, 20, 57, 94, 30, 67, 3, 40, 77, 13, 50, 87, 23, 60, 97, 33, 70,
+	6, 43, 80, 16, 53, 90, 26, 63, 100, 36, 73, 9, 46, 83, 19, 56, 93, 29, 66, 2, 39, 76, 12, 49, 86,
+	22, 59, 96, 32, 69, 5, 42, 79, 15, 52, 89, 25, 62, 99, 35, 72, 8, 45, 82, 18, 55, 92, 28, 65, 1,
+	38, 75, 11, 48, 85, 21, 58, 95, 31, 68, 4, 41, 78, 14, 51, 88, 24, 61, 98, 34, 71, 7, 44, 81, 17,
+}
+
+var last = table[len(table)+x]
+
+//tla:model
+func model() { done = last == 1 }
+-- branches --
+//want invariant
+func size(n int) int {
+	total := 1
+	if n > 1 { total += 1 } else { total += 100 }
+	if n > 2 { total += 10 } else if n > 7 { total += 1000 }
+	switch { case n > 5: total *= 3; case n > 4: total *= 5 }
+	for i := range n { if i == 3 { continue }; total += i }
+	return total
+}
+func init() { x = size(5) - size(1) }
+
+//tla:model
+func model() { done = x == 60+7-101 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- deferred calls --
+//want invariant
+func safe() (n int) {
+	defer func() { if recover() != nil { n = 40 } }()
+	defer func() { x++ }()
+	var m map[string]int
+	m["a"] = 1
+	return 1
+}
+func init() { n := safe(); x += n }
+
+//tla:model
+func model() { done = x == 41 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- lock that is taken --
+//want deadlock: lock mu
+func init() { mu.Lock(); x = 1; mu.Lock() }
+
+//tla:model
+func model() { mu.Lock(); done = x == 1 }
+-- lock that is free --
+//want unlock of unlocked mutex: unlock mu
+func init() { mu.Lock(); x = 1; mu.Unlock(); mu.Unlock() }
+
+//tla:model
+func model() { mu.Lock(); done = x == 1 }
+-- function used before and after --
+//want data race: write x
+func set(n int) { if n > 0 { x = n }; if n > 1 { x += n } }
+func init() { set(2) }
+
+//tla:model
+func model() { go set(1); set(1) }
+-- order of a map --
+//want invariant
+var sizes = map[string]int{"a": 1, "b": 2, "c": 3}
+var last string
+func init() { for name, n := range sizes { x += n; last = name } }
+
+//tla:model
+func model() { done = x == 6 && last == "b" }
+
+//tla:invariant
+func notDone() bool { return !done }
