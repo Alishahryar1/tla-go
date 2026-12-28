@@ -128,3 +128,41 @@ func (g *generator) lending(most int, depth string) string {
 
 	return text.String()
 }
+
+// TestTemporaryVariables checks that states count as the same if they only differ in what is left
+// in variables that nothing can use anymore, such as the last key that a loop got.
+func TestTemporaryVariables(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const text = `package p
+
+type pair struct{ key, val int }
+
+var x, sum int
+
+//tla:model
+func model() {
+	x++ // so that all else is not done before TLC starts
+	numbers := map[int]int{1: 1, 2: 2, 3: 3}
+	for key, val := range numbers {
+		%s
+	}
+	x++
+	x--
+	x++
+	if sum != 6 { panic("wrong") }
+}
+`
+
+	count := func(code string) int {
+		prog := program{name: "", text: fmt.Sprintf(text, code), others: nil}
+
+		return outcomeOf(t, prog.write(t), options(t)).states
+	}
+
+	without := count("_ = key; sum += val")
+	if got := count("pairs := [1]pair{{key, val}}; one := pairs[0]; sum += one.val"); got != without {
+		t.Errorf("got %d states with temporary variables, want %d as without them", got, without)
+	}
+}

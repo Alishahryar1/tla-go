@@ -65,6 +65,30 @@ func model() {
 	checkSize(t, pkg, 2_000_000)
 }
 
+// TestTables checks that code that fills a table takes little more than its values.
+func TestTables(t *testing.T) {
+	t.Parallel()
+
+	pkg := load(t, `package p
+
+type pair struct{ key, val int }
+
+var x int
+
+//tla:model
+func model() {
+	x++ // so that all else is not done before TLC starts
+	numbers := []int{`+strings.Repeat("7, ", 1000)+`}
+	pairs := [...]pair{`+strings.Repeat("{key: 7, val: 8}, ", 500)+`}
+	flags := [5000]bool{4: true, 4990: true}
+	x = numbers[x] + pairs[x].val
+	if flags[x] { x++ }
+}
+`, nil)
+
+	checkSize(t, pkg, 40_000)
+}
+
 // checkSize checks that the module of the first model of pkg has at most so many bytes.
 func checkSize(t *testing.T, pkg *translate.Package, atMost int) {
 	t.Helper()

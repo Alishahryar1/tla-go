@@ -206,6 +206,9 @@ type run struct {
 	branches int
 	defined  map[string]bool
 	fresh    map[string]bool     // addresses that only this step knows
+	slots    map[string]slot     // those of parts of the variables that it made
+	held     []held              // the ones among these that are not in memory yet
+	written  string              // memory without them, if there are any
 	parts    map[string][]string // of the tuples that it made, see known.go
 	atomic   int                 // if not 0, all frames from this one on run in this step
 	outer    int                 // how many frames there are around these, see apart
@@ -217,7 +220,8 @@ type run struct {
 func newRun(purpose mode, base, maker string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, parts: map[string][]string{},
+		defined: map[string]bool{}, fresh: map[string]bool{}, slots: map[string]slot{}, held: nil, written: "",
+		parts:  map[string][]string{},
 		atomic: 0, outer: 0, pairs: false, unnamed: false, setting: nil,
 	}
 }
@@ -234,6 +238,7 @@ func (r *run) push(function *ssa.Function) *frame {
 func (r *run) clone() *run {
 	copied := *r
 	copied.defined, copied.fresh, copied.parts = maps.Clone(r.defined), maps.Clone(r.fresh), maps.Clone(r.parts)
+	copied.slots, copied.held = maps.Clone(r.slots), nil // a run is not copied while it holds variables back
 	copied.frames = make([]*frame, len(r.frames))
 
 	for i, old := range r.frames {
@@ -368,12 +373,12 @@ func (c *compiler) walk(cur *run, here spot) string {
 		}
 
 		if c.splits(cur) && len(cur.defined) > maxDefined {
-			return out.String() + c.stop(cur, local, here)
+			return out.String() + cur.release(here.instr) + c.stop(cur, local, here)
 		}
 
 		if c.passesOver(cur, here.instr) {
 			if _, branches := here.instr.(*ssa.If); branches { // neither way does anything relevant
-				return out.String() + c.jump(cur, here.block, 0)
+				return out.String() + cur.release(here.instr) + c.jump(cur, here.block, 0)
 			}
 
 			continue
