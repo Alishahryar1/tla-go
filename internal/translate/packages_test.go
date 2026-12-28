@@ -1,6 +1,7 @@
 package translate_test
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -14,17 +15,9 @@ import (
 func TestFindsMissingPackagesAtOnce(t *testing.T) {
 	t.Parallel()
 
-	const function = "\n\nfunc F() int { return 1 }\n"
-
-	dir := t.TempDir()
-
-	for name, text := range map[string]string{
-		"go.mod": "module p\n\ngo 1.26\n",
-		"a/a.go": "package a" + function,
-		"b/b.go": "package b" + function,
-		"c/c.go": "package c\n\nvar V = 1\n",
-		"d/d.go": "package d" + function,
-		"p.go": `package p
+	const (
+		function = "\n\nfunc F() int { return 1 }\n"
+		program  = `package p
 
 import ("p/a"; "p/b"; "p/c"; "p/d")
 
@@ -35,8 +28,30 @@ func model() { if x > 1 { x = b.F() }; x += c.V }
 
 //tla:invariant
 func inv() bool { return d.F() == 1 }
-`,
-	} {
+`
+	)
+
+	pkg := load(t, program, map[string]string{
+		"a/a.go": "package a" + function,
+		"b/b.go": "package b" + function,
+		"c/c.go": "package c\n\nvar V = 1\n",
+		"d/d.go": "package d" + function,
+	})
+
+	if got, want := pkg.Missing(), []string{"p/a", "p/b", "p/c", "p/d"}; !slices.Equal(got, want) {
+		t.Errorf("one attempt finds %v, want %v", got, want)
+	}
+}
+
+// load loads the package p that has text, from a module that also has the files others.
+func load(t *testing.T, text string, others map[string]string) *translate.Package {
+	t.Helper()
+
+	dir := t.TempDir()
+	files := map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": text}
+	maps.Copy(files, others)
+
+	for name, text := range files {
 		file := filepath.Join(dir, filepath.FromSlash(name))
 
 		err := os.MkdirAll(filepath.Dir(file), 0o750)
@@ -55,7 +70,5 @@ func inv() bool { return d.F() == 1 }
 		t.Fatal(err)
 	}
 
-	if got, want := pkg.Missing(), []string{"p/a", "p/b", "p/c", "p/d"}; !slices.Equal(got, want) {
-		t.Errorf("one attempt finds %v, want %v", got, want)
-	}
+	return pkg
 }

@@ -19,7 +19,8 @@ import (
 // point) and then all the local code up to the next one. Local code cannot
 // affect other goroutines, so nothing is lost by not interleaving it.
 
-// Limits on the local code in one step. Reaching one only splits the step.
+// Limits on the local code in one step. Reaching one only splits the step. A step has at
+// most about 2^maxBranches ways through it, each with the code that follows.
 const (
 	maxBranches = 6
 	maxInlined  = 6

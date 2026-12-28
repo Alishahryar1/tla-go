@@ -2,12 +2,8 @@ package translate_test
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
 const loopVariables = `package p
@@ -45,21 +41,7 @@ func TestEndlessLoops(t *testing.T) {
 		fmt.Fprintf(&text, "\nfunc mayNot%d(limit int) { %s }\n", i, body)
 	}
 
-	dir := t.TempDir()
-
-	for name, data := range map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": text.String()} {
-		err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0o600)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-
-	pkg, err := translate.Load(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	found := pkg.MayNotEnd()
+	found := load(t, text.String(), nil).MayNotEnd()
 
 	for i, body := range ending() {
 		if found[fmt.Sprintf("ends%d", i)] {
