@@ -60,7 +60,18 @@ Mark(m, d) ==
 // zeroTime is the zero value of a time.Time.
 const zeroTime = "<<FALSE, <<0, 0>>>>"
 
-func isMoment(typ types.Type) bool { return isTime(typ, "Time") }
+// isMoment reports whether typ is time.Time or a type that is defined as that. They have
+// the same underlying type, a struct with private fields, that no other type has.
+func isMoment(typ types.Type) bool {
+	structure, ok := typ.Underlying().(*types.Struct)
+	if !ok || structure.NumFields() == 0 {
+		return false
+	}
+
+	first := structure.Field(0)
+
+	return first.Name() == "wall" && first.Pkg().Path() == pathTime
+}
 
 // clockUse is how a model uses the clock.
 type clockUse struct {

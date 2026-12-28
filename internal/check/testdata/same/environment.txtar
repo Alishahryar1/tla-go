@@ -1,4 +1,4 @@
-Functions: unset setAndGet found emptyValue setAgain unsetOne clears environ environIsACopy withEquals expands expandsEnv expandsBadly noDollar
+Functions: unset setAndGet found emptyValue setAgain unsetOne clears environ environIsACopy withEquals expands expandsEnv expandsBadly noDollar numbers swapped noFile emptyFile
 -- programs --
 func unset() int { os.Clearenv(); v, ok := os.LookupEnv("A"); if ok || v != "" || os.Getenv("A") != "" { return 1 }; return 2 }
 func setAndGet() int { os.Clearenv(); if os.Setenv("A", "xyz") != nil { return 1 }; return 10 + len(os.Getenv("A")) }
@@ -25,3 +25,7 @@ func expands() int { return same(os.Expand("$a-${bc}d $*x $$ é$a_1", double), "
 func expandsEnv() int { os.Clearenv(); os.Setenv("HOME", "/me"); return same(os.ExpandEnv("$HOME/x${NO}:${HOME}"), "/me/x:/me") }
 func expandsBadly() int { return same(os.Expand("${}a ${b $ ${*} $", double), "a b $ ** $") }
 func noDollar() int { return same(os.Expand("abc", double), "abc") }
+func numbers() int { a, b, c := os.Stdin.Fd(), os.Stdout.Fd(), os.Stderr.Fd(); if a != b && b != c && a != c { return 1 }; return 2 }
+func swapped() int { out := os.Stdout; defer func() { os.Stdout = out }(); n := os.Stderr.Fd(); os.Stdout = os.Stderr; if os.Stdout.Fd() == n && out.Fd() != n { return 1 }; return 2 }
+func noFile() int { var f *os.File; if f.Fd() == ^uintptr(0) { return 1 }; return 2 }
+func emptyFile() (n int) { defer func() { if recover() != nil { n = 3 } }(); new(os.File).Fd(); return 1 }

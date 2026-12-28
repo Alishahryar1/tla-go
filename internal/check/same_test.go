@@ -67,8 +67,8 @@ func read(t *testing.T, archive *txtar.Archive) functions {
 
 func (f *functions) findImports() {
 	packages := []string{
-		"bytes", "container/list", "container/ring", "context", "encoding/binary", "errors", "fmt", "io", "maps", "math",
-		"math/bits", "os", "runtime", "runtime/debug", "slices", "strconv", "strings", "sync", "sync/atomic", "time",
+		"bytes", "container/list", "container/ring", "context", "encoding/binary", "errors", "fmt", "io", "log/slog", "maps",
+		"math", "math/bits", "os", "runtime", "runtime/debug", "slices", "strconv", "strings", "sync", "sync/atomic", "time",
 		"unicode", "unicode/utf8", "unsafe",
 	}
 

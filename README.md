@@ -166,7 +166,8 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `errors`          | Everything                                                                                                                              |                         |
 | `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                 | Everything else         |
 | `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                        | `Fatal`, other writers  |
-| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, and `Stdin` if nothing reads it                                      | Everything else         |
+| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                 | Structs as values       |
+| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it                          | Everything else         |
 | `context`         | Everything                                                                                                                              |                         |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, comparing times | Dates, formatting, `==` |
 

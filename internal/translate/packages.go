@@ -1,9 +1,14 @@
 package translate
 
 import (
+	"bytes"
 	"fmt"
+	"go/ast"
+	"go/parser"
 	"go/token"
+	"io/fs"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -61,6 +66,7 @@ func (g graph) hasModel(path string) bool {
 func readable() []string {
 	return []string{
 		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
+		pathSlog,
 	}
 }
 
@@ -94,6 +100,85 @@ func (g graph) importers(path string) []string {
 	}
 
 	return out
+}
+
+// setters returns the packages in the standard library that set the variable called name of
+// the one at path, in order. Unlike others, they are trusted to do that by its name.
+func (g graph) setters(path, name string) []string {
+	if !ast.IsExported(name) {
+		return nil
+	}
+
+	sets := func(file string) bool { return setsIn(file, name) }
+
+	var out []string
+
+	for _, other := range slices.Sorted(maps.Keys(g)) {
+		if g[other].Imports[path] != nil && g.standard(other) && slices.ContainsFunc(g[other].GoFiles, sets) {
+			out = append(out, other)
+		}
+	}
+
+	return out
+}
+
+// setsIn reports whether the code in file sets a variable of another package called name.
+func setsIn(file, name string) bool {
+	src, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
+	if err != nil {
+		panic(loadError{err})
+	}
+
+	if !bytes.Contains(src, []byte("."+name)) {
+		return false
+	}
+
+	syntax, err := parser.ParseFile(token.NewFileSet(), file, src, parser.SkipObjectResolution)
+	if err != nil {
+		panic(loadError{err})
+	}
+
+	found := false
+
+	ast.Inspect(syntax, func(node ast.Node) bool {
+		found = found || slices.ContainsFunc(changed(node), func(expr ast.Expr) bool { return isPartOf(expr, name) })
+
+		return !found
+	})
+
+	return found
+}
+
+// changed returns the variables that node changes, or takes the address of.
+func changed(node ast.Node) []ast.Expr {
+	switch node := node.(type) {
+	case *ast.AssignStmt:
+		return node.Lhs
+	case *ast.IncDecStmt:
+		return []ast.Expr{node.X}
+	case *ast.UnaryExpr:
+		if node.Op == token.AND {
+			return []ast.Expr{node.X}
+		}
+	}
+
+	return nil
+}
+
+// isPartOf reports whether expr is a variable of another package called name, or in it.
+func isPartOf(expr ast.Expr, name string) bool {
+	switch expr := expr.(type) {
+	case *ast.SelectorExpr:
+		_, qualified := expr.X.(*ast.Ident)
+
+		return qualified && expr.Sel.Name == name || isPartOf(expr.X, name)
+	case *ast.IndexExpr:
+		return isPartOf(expr.X, name)
+	case *ast.ParenExpr:
+		return isPartOf(expr.X, name)
+	default:
+		return false
+	}
 }
 
 // initOrder returns the paths of all packages in the order in which Go

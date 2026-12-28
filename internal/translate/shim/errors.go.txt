@@ -122,6 +122,22 @@ func Print_All(args []any) {
 	}
 }
 
+// redirected holds the logger of package log that prints to a handler of log/slog, if one does.
+var redirected any
+
+func Redirect(l any) { redirected = l }
+
+// checkLogger stops the check if l, or the standard logger if it is nil, is that logger, as
+// nothing here gives the handler the text.
+func checkLogger(l any) {
+	if redirected != nil && (l == nil || l == redirected) && refuse() {
+		return
+	}
+}
+
+// refuse stops the check once the program looks at its result.
+func refuse() bool
+
 // look reads the elements of s. The translator does so in one step.
 func look[T any](s []T) {}
 

@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
+//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -24,7 +24,7 @@ const shimPath = "tla-go/"
 // addShims adds the replacements of the packages that p imports, and the
 // functions of gen.
 func (p *Package) addShims(imports map[string]*types.Package, gen *generator) error {
-	p.shims, p.calls = map[string]*ssa.Package{}, gen.calls
+	p.shims, p.calls, p.redirects = map[string]*ssa.Package{}, gen.calls, gen.redirects
 
 	for _, path := range shimmed() {
 		original := imports[path]
@@ -55,10 +55,71 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 			return fmt.Errorf("the model of package %s does not fit this version of Go: %w", path, err)
 		}
 
+		if p.followed[path] != nil { // otherwise private types can be missing
+			err = checkMirrors(files[0], pkg, original)
+			if err != nil {
+				return err
+			}
+		}
+
 		p.shims[path] = p.ssa.Prog.CreatePackage(pkg, files, info, false)
 	}
 
 	return nil
+}
+
+// mirror marks the types of a replacement that stand for one of the original with the same
+// name. They have the same fields at the same places, up to the last one that they need.
+const mirror = "//tla-go:mirror"
+
+var errMirror = errors.New("the model of a package does not fit this version of Go")
+
+// checkMirrors makes sure that these types of pkg are like those of original.
+func checkMirrors(file *ast.File, pkg, original *types.Package) error {
+	for _, decl := range file.Decls {
+		group, ok := decl.(*ast.GenDecl)
+		if !ok || group.Doc == nil || group.Doc.List[len(group.Doc.List)-1].Text != mirror {
+			continue
+		}
+
+		name := as[ast.TypeSpec](group.Specs[0]).Name.Name
+		ours, theirs := structIn(pkg, name), structIn(original, name)
+
+		if theirs == nil || !reflects(ours, theirs) {
+			return fmt.Errorf("%w: type %s.%s has other fields", errMirror, original.Path(), name)
+		}
+	}
+
+	return nil
+}
+
+// reflects reports whether the fields of ours are the first ones of theirs. Those that are
+// not used have no name.
+func reflects(ours, theirs *types.Struct) bool {
+	if ours.NumFields() > theirs.NumFields() {
+		return false
+	}
+
+	for i := range ours.NumFields() {
+		field, same := ours.Field(i), theirs.Field(i)
+		if size(field.Type()) != size(same.Type()) || field.Name() != "_" && field.Name() != same.Name() {
+			return false
+		}
+	}
+
+	return true
+}
+
+// structIn returns the struct type called name in pkg, or nil.
+func structIn(pkg *types.Package, name string) *types.Struct {
+	obj := pkg.Scope().Lookup(name)
+	if obj == nil {
+		return nil
+	}
+
+	structure, _ := obj.Type().Underlying().(*types.Struct)
+
+	return structure
 }
 
 // parseShim returns the files of the replacement of the package at path.
@@ -97,7 +158,7 @@ func isShared(path string, imports map[string]*types.Package) bool {
 // importer finds the packages that a replacement imports: the original, whose types it
 // uses, the types at generated calls, the replacements of strings and errors, and time.
 // The program may not import time itself, and then it is not loaded, so its types come
-// from the signatures of package context.
+// from the signatures of the original.
 type importer struct {
 	original, user *types.Package
 	shims          map[string]*ssa.Package
@@ -116,8 +177,13 @@ func (im importer) Import(path string) (*types.Package, error) {
 		return im.shims[path].Pkg, nil
 	case pathTime:
 		pkg := types.NewPackage(path, path)
-		im.addTime(pkg, "Duration", "WithTimeout")
-		im.addTime(pkg, "Time", "WithDeadline")
+		if im.original.Path() == pathSlog {
+			im.addTime(pkg, "Time", "TimeValue")
+		} else {
+			im.addTime(pkg, "Duration", "WithTimeout")
+			im.addTime(pkg, "Time", "WithDeadline")
+		}
+
 		pkg.MarkComplete()
 
 		return pkg, nil
@@ -126,11 +192,11 @@ func (im importer) Import(path string) (*types.Package, error) {
 	}
 }
 
-// addTime adds to pkg, as name, the type of the second parameter of a function.
+// addTime adds to pkg, as name, the type of the last parameter of a function.
 func (im importer) addTime(pkg *types.Package, name, function string) {
 	params := as[types.Func](im.original.Scope().Lookup(function)).Signature().Params()
 	obj := types.NewTypeName(token.NoPos, pkg, name, nil)
-	types.NewAlias(obj, params.At(1).Type())
+	types.NewAlias(obj, params.At(params.Len()-1).Type())
 	pkg.Scope().Insert(obj)
 }
 
@@ -143,8 +209,8 @@ func isShim(function *ssa.Function) bool {
 }
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
-// replacement uses, so that it takes care of races itself. What packages bytes and binary
-// work on belongs to their callers, and so do what is printed, what a builtin changes in
+// replacement uses, so that it takes care of races itself. What packages bytes, binary
+// and slog work on belongs to their callers, and so do what is printed, what a builtin changes in
 // a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
 	if !isShim(function) || isPrinter(function) || runsBuiltin(function) {
@@ -161,7 +227,7 @@ func usesOwnMemory(function *ssa.Function) bool {
 
 	path := function.Pkg.Pkg.Path()
 
-	return path != shimPath+pathBytes && path != shimPath+pathBinary
+	return path != shimPath+pathBytes && path != shimPath+pathBinary && path != shimPath+pathSlog
 }
 
 // isAtomic reports whether function runs in one step.
@@ -288,12 +354,13 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
-	return append(selfContained(), pathErrors, pathOS, pathLog, "context", pathSync, pathTime, "runtime", "runtime/debug")
+	return append(selfContained(),
+		pathErrors, pathOS, pathLog, pathSlog, "context", pathSync, pathTime, "runtime", "runtime/debug")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string { return append(selfContained(), pathLog) }
+func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog) }
 
 // selfContained returns those of them whose replacements need no other than that of strings.
 func selfContained() []string {

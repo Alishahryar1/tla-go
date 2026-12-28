@@ -741,3 +741,17 @@ func model() {
 
 //tla:invariant
 func zero() bool { return x == 0 }
+-- types that are defined as a time --
+//want ok
+import "time"
+type stamp time.Time
+type event struct { at stamp; n int }
+//tla:model
+func model() {
+	start := time.Now(); e := event{at: stamp(start), n: 1}
+	time.Sleep(time.Second)
+	var v any = e.at
+	s, ok := v.(stamp)
+	if _, plain := v.(time.Time); plain || !ok || time.Since(time.Time(s)) < time.Second { panic("wrong") }
+	if !time.Time(stamp{}).IsZero() { panic("not zero") }
+}

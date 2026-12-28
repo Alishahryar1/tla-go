@@ -477,6 +477,8 @@ func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (s
 		return c.bind(cur, inst, c.uses.textOf(arg(), name)), true
 	case "typeName":
 		return c.bind(cur, inst, c.uses.typeNameOf(arg())), true
+	case "boxAs":
+		return c.bind(cur, inst, c.boxAs(cur, inst)), true
 	default:
 		return c.timerCall(cur, here, inst, name)
 	}
