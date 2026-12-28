@@ -1,5 +1,5 @@
 The functions of package fmt that print, or return text without a format.
-Functions: sprint sprintln fprint fprintf fprintln counts terminal deferred ownWriter noWriter nils
+Functions: sprint sprintln fprint fprintf fprintln counts terminal deferred ownWriter noWriter nils scans scansLines
 -- programs --
 type level int
 func (l level) String() string { calls++; return "level" }
@@ -56,3 +56,19 @@ func deferred() int {
 func ownWriter() int { n, err := fmt.Fprint(&upper{fails: true}, "abc"); return n*10 + same(err == errFails) }
 func noWriter() (n int) { defer func() { recover(); n = 7 }(); var u io.Writer; fmt.Fprint(u, "a"); return 1 }
 func nils() int { return same(fmt.Sprint(nil) == "<nil>", fmt.Sprintln(nil, error(nil)) == "<nil> <nil>\n", fmt.Sprintf("%v", nil) == "<nil>") }
+func scans() int {
+	var a, b int; var s string; var ok bool
+	n, err := fmt.Sscan(" 5 ab\n-0x1f true rest", &a, &s, &b, &ok)
+	if err != nil || !ok || s != "ab" { return -1 }
+	m, bad := fmt.Sscan("7 x", &a, &b)
+	if bad == nil { return -2 }
+	return n*10000 + m*1000 + a*100 + b
+}
+func scansLines() int {
+	var a, b int
+	n, err := fmt.Sscanln("1 2\n3", &a, &b)
+	if err != nil { return -1 }
+	m, bad := fmt.Sscanln("4", &a, &b)
+	if bad == nil { return -2 }
+	return n*1000 + m*100 + a*10 + b
+}

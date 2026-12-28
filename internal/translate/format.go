@@ -177,6 +177,8 @@ func (u *usage) formatSlice(mem Memory, slice []tlc.Value, typ types.Type, depth
 // formatTarget shows what the address of a channel, map or pointer refers to.
 func (u *usage) formatTarget(mem Memory, addr int, typ types.Type, depth int) string {
 	switch {
+	case isPointer(typ) && isNamed(elem(typ), pathReflect, "rtype"):
+		return typeName(u.types[addr-1])
 	case isChan(typ):
 		return formatChan(mem[addr], chanType(typ).Elem())
 	case isMap(typ):

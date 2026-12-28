@@ -155,6 +155,7 @@ func (p *Package) load(paths []string) error {
 	}
 
 	prog.Build()
+	dropRuntime(p.followed[pathReflect])
 
 	return p.findDirectives(pkgs[0])
 }

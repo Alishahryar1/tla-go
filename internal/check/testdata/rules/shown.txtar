@@ -110,3 +110,13 @@ func model() { list[1] = 7; p.next = &node{a: 4} }
 
 //tla:invariant
 func small() bool { return list[1] < 5 }
+-- types --
+//want panic
+//last t = *p.named
+import "reflect"
+
+type named struct{}
+var t reflect.Type
+
+//tla:model
+func model() { t = reflect.TypeOf(&named{}); panic("stop") }

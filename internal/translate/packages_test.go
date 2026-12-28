@@ -43,6 +43,34 @@ func inv() bool { return d.F() == 1 }
 	}
 }
 
+// TestReadsStandardPackages checks which packages of the standard library are read.
+// Those that work with the runtime are not.
+func TestReadsStandardPackages(t *testing.T) {
+	t.Parallel()
+
+	const program = `package p
+
+import ("net/url"; "text/template"; "unique")
+
+var choice int
+var x any
+
+//tla:model
+func model() {
+	go func() { choice = 1 }()
+	switch choice {
+	case 0: x = url.QueryEscape("a")
+	case 1: x = template.New("a")
+	case 2: x = unique.Make(1)
+	}
+}
+`
+
+	if got, want := load(t, program, nil).Missing(), []string{"net/url", "text/template"}; !slices.Equal(got, want) {
+		t.Errorf("reads %v, want %v", got, want)
+	}
+}
+
 // load loads the package p that has text, from a module that also has the files others.
 func load(t *testing.T, text string, others map[string]string) *translate.Package {
 	t.Helper()

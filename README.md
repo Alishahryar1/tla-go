@@ -165,7 +165,8 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | Hashes            | `crypto/md5`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512`, `crypto/hmac`, `hash/crc32` and `hash/fnv`                                                                                                       | Everything else                                 |
 | `encoding/binary` | Numbers and varints                                                                                                                                                                                             | Structs                                         |
 | `errors`          | Everything                                                                                                                                                                                                      |                                                 |
-| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`, also if the format or the arguments are in variables                                   | Everything else                                 |
+| `reflect`         | Types: `TypeOf`, `TypeFor`, `PointerTo`, `SliceOf`, and all of `Type` but `Method` and `MethodByName`                                                                                                           | Values, making other types                      |
+| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`, also if the format or the arguments are in variables, and `Sscan`                      | Everything else                                 |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
 | `os`              | `Exit`, environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux, if they are terminals  | Everything else                                 |
@@ -174,9 +175,8 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
-`container/list`, `slices`, `strconv` and `io`. Packages of the standard library that use
-`unsafe` or `reflect`, such as `os`, are not supported, except for what the table
-lists.
+`container/list`, `flag`, `net/url` and `io`. Packages of the standard library that use
+`unsafe`, such as `os`, are not supported, except for what the table lists.
 
 Unsupported code matters only if the program can get to it. Then the check fails
 with an error that names the line, so a model never passes because something was

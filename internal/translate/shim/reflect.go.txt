@@ -1,0 +1,280 @@
+// Package reflect stands in for parts of the standard package in models: for types. The
+// translator knows all types that a program can get to, so a type is only its number.
+package reflect
+
+import "reflect"
+
+// Type is a reflect.rtype. Its address is the number of the type, so nothing may use what it
+// points to.
+type Type struct{ _ int }
+
+// The translator knows these. asType is nil for nil, and typeIn returns nil for nil.
+func asType(t *Type) reflect.Type
+func numberOf(t reflect.Type) *Type
+func typeIn(v any) *Type
+
+// These return what a type has, or its field, parameter or result number i. The translator
+// has a table for each.
+func typeInt(t *Type, what string) int
+func typeBool(t *Type, what string) bool
+func typeText(t *Type, what string) string
+func typeOther(t *Type, what string) *Type
+func partInt(t *Type, what string, i int) int
+func partBool(t *Type, what string, i int) bool
+func partText(t *Type, what string, i int) string
+func partOther(t *Type, what string, i int) *Type
+
+// typeFits reports whether u is one of the types that the table has for t.
+func typeFits(t *Type, what string, u *Type) bool
+
+func TypeOf(i any) reflect.Type { return asType(typeIn(i)) }
+
+func kindOf(t *Type) reflect.Kind { return reflect.Kind(typeInt(t, "Kind")) }
+
+func itoa(i int) string
+
+var kindNames = [...]string{
+	"invalid", "bool", "int", "int8", "int16", "int32", "int64", "uint", "uint8", "uint16", "uint32", "uint64",
+	"uintptr", "float32", "float64", "complex64", "complex128", "array", "chan", "func", "interface", "map", "ptr",
+	"slice", "string", "struct", "unsafe.Pointer",
+}
+
+func Kind_String(k reflect.Kind) string {
+	if uint(k) < uint(len(kindNames)) {
+		return kindNames[k]
+	}
+	return "kind" + itoa(int(k))
+}
+
+func rtype_Kind(t *Type) reflect.Kind { return kindOf(t) }
+func rtype_String(t *Type) string     { return typeText(t, "String") }
+func rtype_Name(t *Type) string       { return typeText(t, "Name") }
+func rtype_PkgPath(t *Type) string    { return typeText(t, "PkgPath") }
+func rtype_Size(t *Type) uintptr      { return uintptr(typeInt(t, "Size")) }
+func rtype_Align(t *Type) int         { return typeInt(t, "Align") }
+func rtype_FieldAlign(t *Type) int    { return typeInt(t, "Align") }
+func rtype_Comparable(t *Type) bool   { return typeBool(t, "Comparable") }
+func rtype_NumMethod(t *Type) int     { return typeInt(t, "NumMethod") }
+
+// needs panics if t has another kind.
+func needs(t *Type, kind reflect.Kind, what string) {
+	if kindOf(t) != kind {
+		panic("reflect: " + what + " type " + typeText(t, "String"))
+	}
+}
+
+func rtype_Bits(t *Type) int {
+	if k := kindOf(t); k < reflect.Int || k > reflect.Complex128 {
+		panic("reflect: Bits of non-arithmetic Type " + typeText(t, "String"))
+	}
+	return typeInt(t, "Size") * 8
+}
+
+func rtype_ChanDir(t *Type) reflect.ChanDir {
+	needs(t, reflect.Chan, "ChanDir of non-chan")
+	return reflect.ChanDir(typeInt(t, "ChanDir"))
+}
+
+func rtype_Len(t *Type) int {
+	needs(t, reflect.Array, "Len of non-array")
+	return typeInt(t, "Len")
+}
+
+func rtype_Elem(t *Type) reflect.Type {
+	switch kindOf(t) {
+	case reflect.Array, reflect.Chan, reflect.Map, reflect.Pointer, reflect.Slice:
+		return asType(typeOther(t, "Elem"))
+	}
+	panic("reflect: Elem of invalid type " + typeText(t, "String"))
+}
+
+func rtype_Key(t *Type) reflect.Type {
+	needs(t, reflect.Map, "Key of non-map")
+	return asType(typeOther(t, "Key"))
+}
+
+func rtype_IsVariadic(t *Type) bool {
+	needs(t, reflect.Func, "IsVariadic of non-func")
+	return typeBool(t, "IsVariadic")
+}
+
+func rtype_NumIn(t *Type) int {
+	needs(t, reflect.Func, "NumIn of non-func")
+	return typeInt(t, "NumIn")
+}
+
+func rtype_NumOut(t *Type) int {
+	needs(t, reflect.Func, "NumOut of non-func")
+	return typeInt(t, "NumOut")
+}
+
+// inRange panics like an index into a slice.
+func inRange(i, count int) {
+	_ = make([]struct{}, count)[i]
+}
+
+func rtype_In(t *Type, i int) reflect.Type {
+	needs(t, reflect.Func, "In of non-func")
+	inRange(i, typeInt(t, "NumIn"))
+	return asType(partOther(t, "In", i))
+}
+
+func rtype_Out(t *Type, i int) reflect.Type {
+	needs(t, reflect.Func, "Out of non-func")
+	inRange(i, typeInt(t, "NumOut"))
+	return asType(partOther(t, "Out", i))
+}
+
+func rtype_NumField(t *Type) int {
+	needs(t, reflect.Struct, "NumField of non-struct")
+	return typeInt(t, "NumField")
+}
+
+func rtype_Field(t *Type, i int) reflect.StructField {
+	needs(t, reflect.Struct, "Field of non-struct")
+	if i < 0 || i >= typeInt(t, "NumField") {
+		panic("reflect: Field index out of bounds")
+	}
+	return reflect.StructField{
+		Name:      partText(t, "FieldName", i),
+		PkgPath:   partText(t, "FieldPkgPath", i),
+		Type:      asType(partOther(t, "Field", i)),
+		Tag:       reflect.StructTag(partText(t, "FieldTag", i)),
+		Offset:    uintptr(partInt(t, "FieldOffset", i)),
+		Index:     []int{i},
+		Anonymous: partBool(t, "FieldEmbedded", i),
+	}
+}
+
+func rtype_FieldByIndex(t *Type, index []int) reflect.StructField {
+	needs(t, reflect.Struct, "FieldByIndex of non-struct")
+	f := reflect.StructField{Type: asType(t)}
+	for i, x := range index {
+		in := numberOf(f.Type)
+		if i > 0 {
+			in = structIn(in)
+		}
+		f = rtype_Field(in, x)
+	}
+	return f
+}
+
+// structIn returns the struct that t points to if it does, and else t.
+func structIn(t *Type) *Type {
+	if kindOf(t) == reflect.Pointer {
+		if elem := typeOther(t, "Elem"); kindOf(elem) == reflect.Struct {
+			return elem
+		}
+	}
+	return t
+}
+
+func rtype_FieldByName(t *Type, name string) (reflect.StructField, bool) {
+	needs(t, reflect.Struct, "FieldByName of non-struct")
+	return findField(t, func(other string) bool { return other == name })
+}
+
+func rtype_FieldByNameFunc(t *Type, match func(string) bool) (reflect.StructField, bool) {
+	needs(t, reflect.Struct, "FieldByNameFunc of non-struct")
+	return findField(t, match)
+}
+
+// embedded is a struct that others embed, and the way to it. If there is more than one at the
+// same depth, their fields cancel each other out.
+type embedded struct {
+	t     *Type
+	index []int
+	twice bool
+}
+
+// findField looks at one depth after the other. It returns the field that matches at the
+// first one where any does, if that is the only one there.
+func findField(t *Type, match func(string) bool) (found reflect.StructField, ok bool) {
+	var seen []*Type
+	next := []embedded{{t: t}}
+	for len(next) > 0 {
+		level := next
+		next = nil
+		for _, at := range level {
+			seen = append(seen, at.t)
+		}
+		many := false
+		for _, at := range level {
+			for i := range typeInt(at.t, "NumField") {
+				if match(partText(at.t, "FieldName", i)) {
+					many = many || ok || at.twice
+					found, ok = rtype_Field(at.t, i), true
+					found.Index = wayTo(at.index, i)
+					continue
+				}
+				if ok || !partBool(at.t, "FieldEmbedded", i) {
+					continue
+				}
+				inner := structIn(partOther(at.t, "Field", i))
+				if kindOf(inner) != reflect.Struct || has(seen, inner) {
+					continue
+				}
+				known := false
+				for k := range next {
+					if next[k].t == inner {
+						next[k].twice, known = true, true
+					}
+				}
+				if !known {
+					next = append(next, embedded{inner, wayTo(at.index, i), at.twice})
+				}
+			}
+		}
+		if many {
+			return reflect.StructField{}, false
+		}
+		if ok {
+			return found, true
+		}
+	}
+	return found, false
+}
+
+func has(types []*Type, t *Type) bool {
+	for _, other := range types {
+		if other == t {
+			return true
+		}
+	}
+	return false
+}
+
+func wayTo(index []int, i int) []int {
+	way := make([]int, len(index)+1)
+	copy(way, index)
+	way[len(index)] = i
+	return way
+}
+
+func rtype_Implements(t *Type, u reflect.Type) bool {
+	if u == nil {
+		panic("reflect: nil type passed to Type.Implements")
+	}
+	if u.Kind() != reflect.Interface {
+		panic("reflect: non-interface type passed to Type.Implements")
+	}
+	return typeFits(t, "Implements", numberOf(u))
+}
+
+func rtype_AssignableTo(t *Type, u reflect.Type) bool {
+	if u == nil {
+		panic("reflect: nil type passed to Type.AssignableTo")
+	}
+	return typeFits(t, "AssignableTo", numberOf(u))
+}
+
+func rtype_ConvertibleTo(t *Type, u reflect.Type) bool {
+	if u == nil {
+		panic("reflect: nil type passed to Type.ConvertibleTo")
+	}
+	return typeFits(t, "ConvertibleTo", numberOf(u))
+}
+
+func PointerTo(t reflect.Type) reflect.Type { return asType(typeOther(numberOf(t), "PointerTo")) }
+func PtrTo(t reflect.Type) reflect.Type     { return PointerTo(t) }
+func SliceOf(t reflect.Type) reflect.Type   { return asType(typeOther(numberOf(t), "SliceOf")) }

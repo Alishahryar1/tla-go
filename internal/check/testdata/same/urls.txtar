@@ -1,0 +1,20 @@
+Functions: parses parts escapes unescapes queries encodes resolves joins failures failureTypes users setsParts inGoroutine
+-- programs --
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func parsed(s string) *url.URL { u, err := url.Parse(s); if err != nil { panic(err) }; return u }
+func parses() int { return hash(parsed("https://a.b:80/c/d?e=f&g=h%20i#j").String()) }
+func parts() int {
+	u := parsed("https://a.b:80/c%2Fd/x?e=f#j")
+	return hash(u.Scheme) + hash(u.Host)*3 + hash(u.Path)*5 + hash(u.RawQuery)*7 + hash(u.Fragment)*11 + hash(u.Port())*13 + hash(u.Hostname())*17 + hash(u.RawPath)*19
+}
+func escapes() int { return hash(url.QueryEscape("a b&c=d/é")) + 2*hash(url.PathEscape("a b&c=d/é")) }
+func unescapes() int { s, err := url.QueryUnescape("a+b%26"); t, bad := url.PathUnescape("a%2"); n := hash(s) + hash(t); if err == nil { n++ }; if bad != nil { n += hash(bad.Error()) }; return n }
+func queries() int { v := parsed("/?a=1&b=2&a=3").Query(); return len(v)*100 + len(v["a"])*10 + hash(v.Get("a")+v.Get("b")+v.Get("c")) }
+func encodes() int { v := url.Values{}; v.Set("b", "x y"); v.Add("a", "1"); v.Add("a", "2"); return hash(v.Encode()) }
+func resolves() int { return hash(parsed("http://a/b/c/d").ResolveReference(parsed("../g?x=1")).String()) }
+func joins() int { return hash(parsed("http://a/b").JoinPath("../c", "d").String()) }
+func failures() int { n := 0; for _, s := range []string{":", "http://a b/", "/fine", "%zz", "http://[::1"} { _, err := url.Parse(s); n *= 2; if err != nil { n++ } }; return n }
+func failureTypes() int { _, err := url.Parse("%zz"); var e *url.Error; if errors.As(err, &e) { return hash(e.Op) + hash(e.URL) }; return -1 }
+func users() int { u := parsed("ftp://me:secret@h/"); p, ok := u.User.Password(); if !ok { return -1 }; return hash(u.User.Username()) + hash(p) + hash(u.Redacted()) }
+func setsParts() int { u := &url.URL{Scheme: "http", Host: "h", Path: "/a b"}; u.RawQuery = "q"; return hash(u.String()) }
+func inGoroutine() int { c := make(chan string); go func() { c <- parsed("http://h/x").Path }(); return hash(<-c) }
