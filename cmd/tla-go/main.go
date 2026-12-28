@@ -64,6 +64,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		logger.Print(err)
 
+		if opts != nil && opts.github {
+			_, _ = io.WriteString(stdout, annotateError(repository(), err))
+		}
+
 		return exitFailed
 	}
 
@@ -85,6 +89,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		err = errors.Join(failure, err)
 		if err != nil {
 			logger.Print(err)
+
+			if opts.github {
+				_, _ = io.WriteString(stdout, annotateError(repository(), err))
+			}
 
 			status = exitFailed
 		}
@@ -112,6 +120,10 @@ func checkPackage(ctx context.Context, dir string, opts *options, stdout io.Writ
 	for _, result := range results {
 		report(&out, result, dir)
 
+		if opts.github {
+			out.WriteString(annotateViolation(repository(), result))
+		}
+
 		if result.Violation != nil {
 			status = exitViolation
 		}
@@ -126,12 +138,17 @@ func checkPackage(ctx context.Context, dir string, opts *options, stdout io.Writ
 type options struct {
 	dirs    []string      // of the packages
 	timeout time.Duration // for each package
+	github  bool          // whether to write annotations for GitHub Actions
 	check   check.Options
 }
 
-// parse reads the arguments. If they are wrong, it writes why and returns errUsage.
+// parse reads the arguments. If they are wrong, it writes why and returns errUsage. If they
+// do not name packages to check, it returns the options with an error.
 func parse(args []string, stderr io.Writer) (*options, error) {
-	opts := &options{dirs: nil, timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false}}
+	opts := &options{
+		dirs: nil, timeout: 0, github: false,
+		check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false},
+	}
 
 	flags := flag.NewFlagSet("tla-go "+checkCommand, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -143,6 +160,7 @@ func parse(args []string, stderr io.Writer) (*options, error) {
 		"path to tla2tools.jar (default $TLA2TOOLS_JAR)")
 	flags.StringVar(&opts.check.SpecDir, "spec", "", "keep the generated TLA+ in this directory")
 	flags.IntVar(&opts.check.Workers, "workers", 1, "TLC threads; with more than 1 the trace may not be the shortest")
+	flags.BoolVar(&opts.github, "github", false, "also write what is wrong as annotations for GitHub Actions")
 	flags.DurationVar(&opts.timeout, "timeout", defaultTimeout, "give up on a package after this long")
 
 	if len(args) == 0 || args[0] != checkCommand {
@@ -167,7 +185,7 @@ func parse(args []string, stderr io.Writer) (*options, error) {
 
 	opts.dirs, err = check.Find(args)
 	if err != nil {
-		return nil, fmt.Errorf("%w", err)
+		return opts, fmt.Errorf("%w", err)
 	}
 
 	if len(opts.dirs) > 1 && opts.check.SpecDir != "" {
@@ -186,12 +204,7 @@ func report(out *strings.Builder, result check.Result, dir string) {
 		return
 	}
 
-	what := string(violation.Kind)
-	if violation.Rule != "" {
-		what = fmt.Sprintf("%s %s is broken", violation.Kind, violation.Rule)
-	}
-
-	fmt.Fprintf(out, "FAIL  %s: %s\n\n", result.Model, what)
+	fmt.Fprintf(out, "FAIL  %s: %s\n\n", result.Model, summary(violation))
 
 	for i, step := range violation.Steps {
 		fmt.Fprintf(out, "  %2d. %s   %s\n", i+1, line(step, dir), values(step.Vars))
@@ -206,6 +219,15 @@ func report(out *strings.Builder, result check.Result, dir string) {
 	}
 
 	out.WriteString("\n")
+}
+
+// summary says which rule was broken.
+func summary(violation *check.Violation) string {
+	if violation.Rule == "" {
+		return string(violation.Kind)
+	}
+
+	return fmt.Sprintf("%s %s is broken", violation.Kind, violation.Rule)
 }
 
 func writeSteps(out *strings.Builder, title string, steps []check.Step, dir string) {

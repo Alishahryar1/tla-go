@@ -1,0 +1,68 @@
+name: tla-go
+description: Finds data races, deadlocks and other concurrency bugs in Go code
+branding:
+  icon: git-merge
+  color: blue
+
+inputs:
+  packages:
+    description: The packages to check, as directories or patterns with spaces between them
+    default: ./...
+  working-directory:
+    description: Where to run the check, which is in the module that has the packages
+    default: .
+  timeout:
+    description: Give up on a package after this long
+    default: 10m
+  go-version:
+    description: >-
+      The version of Go, whose standard library is a part of what is checked. The default is
+      the one that this version of tla-go is tested with. If it is empty, the job has to set up
+      Go itself.
+    default: "1.27.5" # as in ci.yml
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.go-version != ''
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        cache-dependency-path: ${{ inputs.working-directory }}/go.mod # which all modules have
+    - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      with:
+        distribution: temurin
+        java-version: "21"
+    # The project of TLC replaces its file with every change. A release of tla-go has the one
+    # that it was tested with, so that the results stay the same.
+    - name: Download TLC
+      if: env.TLA2TOOLS_JAR == ''
+      shell: bash
+      env:
+        RELEASE: v0.13.0
+        CHECKSUM: 660e7b331afbf57249801377f8352d12d953c838bf94e1dedd6b4c42bc6766c8
+      run: |
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o tla2tools.jar \
+          "https://github.com/Alishahryar1/tla-go/releases/download/$RELEASE/tla2tools.jar"
+        echo "$CHECKSUM  tla2tools.jar" | sha256sum -c -
+        echo "TLA2TOOLS_JAR=$RUNNER_TEMP/tla2tools.jar" >> "$GITHUB_ENV"
+    - name: Install tla-go
+      shell: bash
+      env:
+        SOURCE: ${{ github.action_path }}
+        # What the job sets for its own code is not for this.
+        GOARCH: ""
+        GOFLAGS: ""
+        GOOS: ""
+        GOWORK: "off"
+      run: GOBIN="$RUNNER_TEMP/tla-go" go install -C "$SOURCE" ./cmd/tla-go
+    - name: Check
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        TIMEOUT: ${{ inputs.timeout }}
+      run: |
+        read -ra packages <<< "$PACKAGES"
+        "$RUNNER_TEMP/tla-go/tla-go" check -github -timeout "$TIMEOUT" "${packages[@]}"

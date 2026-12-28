@@ -112,10 +112,39 @@ Models have to be outside of `_test.go` files.
 | `-tlc`     | Path to `tla2tools.jar`                                                | `$TLA2TOOLS_JAR` |
 | `-timeout` | Give up on a package after this long                                   | `10m`            |
 | `-workers` | TLC threads. With more than one, the steps shown may not be the fewest | `1`              |
+| `-github`  | Also write what is wrong as annotations for GitHub Actions             |                  |
 | `-spec`    | Keep the generated TLA+ of one package in this directory               |                  |
 
 The exit status is 0 if there are no violations, 1 if there is one, and 2 if
 something could not be checked.
+
+## In CI
+
+This workflow for GitHub Actions checks all packages that have models, and shows what is
+wrong next to the code of a pull request:
+
+```yaml
+name: tla-go
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Alishahryar1/tla-go@v0.13.0
+```
+
+It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the
+same code gives the same result. It is tested on Linux. These inputs are optional:
+
+| Input               | Meaning                                                             | Default |
+| ------------------- | ------------------------------------------------------------------- | ------- |
+| `packages`          | Directories or patterns, with spaces between them                   | `./...` |
+| `working-directory` | Where to run the check, which is in the module of the packages      | `.`     |
+| `timeout`           | Give up on a package after this long                                | `10m`   |
+| `go-version`        | The version of Go. If it is empty, the job has to set up Go itself  | tested  |
 
 ## What it supports
 
