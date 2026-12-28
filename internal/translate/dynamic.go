@@ -42,6 +42,7 @@ type usage struct {
 	early    bool            // whether initialization can start a goroutine
 	random   bool            // whether the program may calculate with random numbers of any size
 	runes    map[string]bool // the functions of package unicode that it needs
+	missing  map[string]bool // the packages that have to be loaded first, by path
 }
 
 func (u *usage) size() int {
@@ -53,7 +54,7 @@ func (u *usage) size() int {
 		}
 	}
 
-	return num + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + u.clock.size()
+	return num + len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + len(u.missing) + u.clock.size()
 }
 
 func (u *usage) typeNumber(typ types.Type) int {
@@ -407,7 +408,7 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 
 func newUsage(wide bool) *usage {
 	uses := new(usage)
-	uses.boxed, uses.runes = map[int]bool{}, map[string]bool{}
+	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
 	uses.wide = wide
 
 	return uses

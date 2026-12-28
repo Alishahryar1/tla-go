@@ -2,6 +2,7 @@ package translate
 
 import (
 	"maps"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -11,21 +12,34 @@ type valueSet map[ssa.Value]bool
 // liveness says which local values are still needed at a point of a function.
 // Goroutine states hold only those: states that differ in a value nobody will
 // read again are the same state, and exploring both would be wasted work.
-type liveness map[*ssa.BasicBlock]valueSet // live at the end of each block
+type liveness map[*ssa.BasicBlock]*blockValues
+
+// blockValues are the values that matter in a block.
+type blockValues struct {
+	end     valueSet          // those live at its end
+	defined map[ssa.Value]int // the indices of the instructions that define values
+	used    []usedValue
+}
+
+// usedValue is a value that a block uses.
+type usedValue struct {
+	val     ssa.Value
+	defined int // the index of the instruction that defines it, or -1 if that is not in the block
+	last    int // the index of the last instruction that uses it
+}
 
 // newLiveness finds them for fn. The values in always are needed everywhere.
 func newLiveness(function *ssa.Function, always valueSet) liveness {
 	live := liveness{}
 	for _, block := range function.Blocks {
-		live[block] = valueSet{}
-		maps.Copy(live[block], always)
+		live[block] = newBlockValues(block, always)
 	}
 
 	for changed := true; changed; {
 		changed = false
 
 		for _, block := range function.Blocks {
-			out := live[block]
+			out := live[block].end
 			before := len(out)
 
 			for index, succ := range block.Succs {
@@ -50,22 +64,63 @@ func newLiveness(function *ssa.Function, always valueSet) liveness {
 	return live
 }
 
-// at returns the values live just before instruction i of b, which must not be
-// a phi.
-func (l liveness) at(block *ssa.BasicBlock, i int) valueSet {
-	live := maps.Clone(l[block])
-	for k := len(block.Instrs) - 1; k >= i; k-- {
-		instr := block.Instrs[k]
-		if _, ok := instr.(*ssa.DebugRef); ok {
+// newBlockValues goes through block, whose end needs at least the values in always.
+func newBlockValues(block *ssa.BasicBlock, always valueSet) *blockValues {
+	vals := &blockValues{end: valueSet{}, defined: map[ssa.Value]int{}, used: nil}
+	maps.Copy(vals.end, always)
+
+	for index, instr := range block.Instrs {
+		if val, ok := instr.(ssa.Value); ok {
+			vals.defined[val] = index
+		}
+	}
+
+	found := valueSet{}
+
+	for last, instr := range slices.Backward(block.Instrs[firstNonPhi(block):]) {
+		if isDebug(instr) {
 			continue
 		}
 
-		if v, ok := instr.(ssa.Value); ok {
-			delete(live, v)
+		before := len(found)
+
+		for _, val := range operands(instr) {
+			if addLocal(found, val); len(found) == before {
+				continue
+			}
+
+			before = len(found)
+
+			defined, ok := vals.defined[val]
+			if !ok {
+				defined = -1
+			}
+
+			vals.used = append(vals.used, usedValue{val, defined, last + firstNonPhi(block)})
+		}
+	}
+
+	return vals
+}
+
+// at returns the values live just before the instruction of block at index, which must
+// not be a phi: those that are defined by then and used from there on.
+func (l liveness) at(block *ssa.BasicBlock, index int) valueSet {
+	live, vals := valueSet{}, l[block]
+
+	for val := range vals.end {
+		if defined, ok := vals.defined[val]; !ok || defined < index {
+			live[val] = true
+		}
+	}
+
+	for _, use := range vals.used {
+		if use.last < index { // so are all others, as the last ones come first
+			break
 		}
 
-		for _, v := range operands(instr) {
-			addLocal(live, v)
+		if use.defined < index {
+			live[use.val] = true
 		}
 	}
 
