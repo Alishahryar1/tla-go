@@ -29,6 +29,12 @@ func isPointer(typ types.Type) bool {
 	return ok
 }
 
+func isUnsafePointer(typ types.Type) bool {
+	basic, ok := typ.Underlying().(*types.Basic)
+
+	return ok && basic.Kind() == types.UnsafePointer
+}
+
 func isChan(typ types.Type) bool {
 	_, ok := typ.Underlying().(*types.Chan)
 

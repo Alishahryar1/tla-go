@@ -243,6 +243,10 @@ func (c *compiler) execConversion(cur *run, here spot) string {
 		return c.bind(cur, result, c.convert(c.operand(cur, val, pos), val.Type(), target))
 	}
 
+	if addr, ok := c.convertUnsafe(cur, as[ssa.Convert](here.instr)); ok {
+		return c.bind(cur, result, addr)
+	}
+
 	text, ok := c.convertText(cur, as[ssa.Convert](here.instr))
 	if !ok {
 		c.unsupportedf(pos, conversionText, val.Type(), target)

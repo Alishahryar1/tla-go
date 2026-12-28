@@ -1,0 +1,72 @@
+Random bytes can be any, but many of them are never the same twice.
+-- header --
+package p
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"io"
+	"sync"
+)
+
+var mu sync.Mutex
+var seen = map[string]bool{}
+var _, _, _, _ = rand.Read, io.ReadFull, hex.EncodeToString, errors.New
+func once(id string) { mu.Lock(); defer mu.Unlock(); if seen[id] { panic("twice") }; seen[id] = true }
+-- names --
+//want ok
+func id() string { b := make([]byte, 16); rand.Read(b); return hex.EncodeToString(b) }
+//tla:model
+func model() { go func() { once(id()) }(); once(id()) }
+-- arrays from the reader --
+//want ok
+func id() (id [16]byte) { if n, err := io.ReadFull(rand.Reader, id[:]); n != 16 || err != nil { panic("short") }; id[6] = id[6]&0x0f | 0x40; return id }
+//tla:model
+func model() { a, b := id(), id(); if a == b { panic("twice") } }
+-- letters --
+//want ok
+func id(letters string) string { b := make([]byte, 10); rand.Read(b); for i := range b { b[i] = letters[int(b[i])%len(letters)] }; return string(b) }
+//tla:model
+func model() { for range 2 { once(id("0123456789")) }; once(id("abcdefghijklmnopqrstuvwxyz")) }
+-- text --
+//want ok
+//tla:model
+func model() { for range 3 { t := rand.Text(); if len(t) != 26 || t[0] < '2' || t[0] > 'Z' { panic("letters") }; once(t) } }
+-- one that is odd --
+//want panic: odd
+//tla:model
+func model() { var b [1]byte; rand.Read(b[:]); if b[0]%2 == 1 { panic("odd") } }
+-- one of seven --
+//want panic: six
+//tla:model
+func model() { var b [16]byte; rand.Read(b[:]); if b[0]%7 == 6 { panic("six") } }
+-- a large one --
+//want panic: large
+//tla:model
+func model() { var b [16]byte; rand.Read(b[:]); if b[15] >= 200 { panic("large") } }
+-- nothing --
+//want ok
+//tla:model
+func model() { if n, err := rand.Read(nil); n != 0 || err != nil { panic("read") } }
+-- bytes that others read --
+//want data race
+var shared = make([]byte, 16)
+//tla:model
+func model() { go rand.Read(shared); _ = shared[3] }
+-- at the same time --
+//want ok
+//tla:model
+func model() { a, b := make([]byte, 8), make([]byte, 8); go rand.Read(a); rand.Read(b) }
+-- another reader --
+//want ok
+type ones struct{}
+func (ones) Read(p []byte) (int, error) { p[0] = 1; return 1, nil }
+//tla:model
+func model() { rand.Reader = ones{}; b := make([]byte, 3); rand.Read(b); if b[0] != 1 || b[1] != 1 || b[2] != 1 { panic("others") } }
+-- another reader that fails --
+//want unsupported
+type fails struct{}
+func (fails) Read(p []byte) (int, error) { return 0, errors.New("no") }
+//tla:model
+func model() { rand.Reader = fails{}; defer func() { recover() }(); rand.Read(make([]byte, 3)) }

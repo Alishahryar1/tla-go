@@ -18,10 +18,10 @@ const drawStep = "atomicDraw"
 // pickText is what reports call the others.
 const pickText = "pick a random number"
 
-// isRandom reports whether function is in the replacement of a package math/rand.
+// isRandom reports whether function is in the replacement of a package of random numbers.
 func isRandom(function *ssa.Function) bool {
 	return function.Pkg != nil &&
-		slices.Contains([]string{shimPath + pathRand, shimPath + pathRandV2}, function.Pkg.Pkg.Path())
+		slices.Contains([]string{shimPath + pathRand, shimPath + pathRandV2, shimPath + pathCrypto}, function.Pkg.Pkg.Path())
 }
 
 // randomCall translates a call of one of the functions that these replacements leave to

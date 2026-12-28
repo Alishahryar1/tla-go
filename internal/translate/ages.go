@@ -2,6 +2,7 @@ package translate
 
 import (
 	"fmt"
+	"go/constant"
 	"go/token"
 	"go/types"
 	"slices"
@@ -62,7 +63,7 @@ RECURSIVE TimesIn(_, _)
 TimesIn(kind, v) ==
   IF kind = 0 THEN {}
   ELSE LET k == KindTable[kind] IN
-    CASE k[1] = "time" -> IF v[1] THEN {v[2]} ELSE {}
+    CASE k[1] = "time" -> IF v[1] = 0 THEN {v[2]} ELSE {}
       [] k[1] = "due" -> {v}
       [] k[1] = "pool" -> UNION {TimesIn(k[2], e[1]) : e \in v}
       [] k[1] = "integer" -> Stamped(v)
@@ -80,7 +81,7 @@ RECURSIVE Aged(_, _, _)
 Aged(kind, v, ages) ==
   IF kind = 0 THEN v
   ELSE LET k == KindTable[kind] IN
-    CASE k[1] = "time" -> <<v[1], IF v[1] THEN AgeOf(v[2], ages) ELSE v[2]>>
+    CASE k[1] = "time" -> <<v[1], IF v[1] = 0 THEN AgeOf(v[2], ages) ELSE v[2]>>
       [] k[1] = "due" -> AgeOf(v, ages)
       [] k[1] = "pool" -> {<<Aged(k[2], e[1], ages), e[2]>> : e \in v}
       [] k[1] = "integer" -> IF Stamped(v) = {} THEN <<v, <<0, -1>>>>
@@ -436,6 +437,27 @@ func (c *compiler) checkCall(call *ssa.Call) {
 	c.uses.clock.fromInts = true
 	if !slices.ContainsFunc(call.Call.Args, func(arg ssa.Value) bool { return !isConst(arg) }) {
 		c.uses.clock.mixed = true
+
+		if era, rest := inEra(unixTime(call)); era == 0 {
+			c.uses.clock.comes(rest)
+		}
+	}
+}
+
+// unixTime returns the result of a call whose arguments are known.
+func unixTime(call *ssa.Call) time.Time {
+	nums := make([]int64, len(call.Call.Args))
+	for i, arg := range call.Call.Args {
+		nums[i], _ = constant.Int64Val(as[ssa.Const](arg).Value)
+	}
+
+	switch call.Call.StaticCallee().Name() {
+	case "Unix":
+		return time.Unix(nums[0], nums[1])
+	case "UnixMilli":
+		return time.UnixMilli(nums[0])
+	default:
+		return time.UnixMicro(nums[0])
 	}
 }
 

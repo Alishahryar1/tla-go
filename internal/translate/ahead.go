@@ -106,6 +106,10 @@ func (a *ahead) next(here spot) (spot, bool) {
 	case *ssa.Return:
 		return a.leave(inst), true
 	case *ssa.Call:
+		if worksOut(inst) {
+			return here.next(), a.exec(here)
+		}
+
 		return a.enter(here, inst)
 	default:
 		return here.next(), a.exec(here)
@@ -242,9 +246,18 @@ func (a *ahead) apply(instr ssa.Instruction) bool {
 		return ok
 	case *ssa.DebugRef:
 		return true
+	default:
+		return a.compute(val)
+	}
+}
+
+// compute does it for an instruction that at most has a result, val.
+func (a *ahead) compute(val ssa.Value) bool {
+	if call, ok := val.(*ssa.Call); ok && call.Call.Signature().Results().Len() == 0 {
+		return a.cur.changes == 0
 	}
 
-	if load, ok := instr.(*ssa.UnOp); ok && load.Op == token.MUL {
+	if load, ok := val.(*ssa.UnOp); ok && load.Op == token.MUL {
 		return a.load(load)
 	}
 
@@ -253,9 +266,20 @@ func (a *ahead) apply(instr ssa.Instruction) bool {
 	return isSimple(expr) || knownValue.MatchString(expr)
 }
 
+// worksOut reports whether call is of a function without a body, in the replacement of
+// package time, that only calculates with a time.
+func worksOut(call *ssa.Call) bool {
+	function := call.Call.StaticCallee()
+
+	return function != nil && isShim(function) && len(function.Blocks) == 0 &&
+		slices.Contains([]string{dateCall, eraCall, "offset", "timeAt", "mark"}, function.Name())
+}
+
 // runsAhead reports whether instr is one of those that exec knows.
 func runsAhead(instr ssa.Instruction) bool {
-	switch instr.(type) {
+	switch inst := instr.(type) {
+	case *ssa.Call:
+		return worksOut(inst)
 	case *ssa.Alloc, *ssa.MakeMap, *ssa.FieldAddr, *ssa.IndexAddr, *ssa.Slice, *ssa.Store, *ssa.MapUpdate, *ssa.UnOp,
 		*ssa.MakeInterface, *ssa.MakeClosure, *ssa.ChangeInterface, *ssa.ChangeType, *ssa.BinOp, *ssa.Extract,
 		*ssa.Field, *ssa.TypeAssert, *ssa.Convert, *ssa.DebugRef:

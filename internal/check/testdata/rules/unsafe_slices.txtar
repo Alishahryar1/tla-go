@@ -2,10 +2,11 @@ Memory that is reached through package unsafe is the same memory: races on it ar
 -- header --
 package p
 
-import ("sync"; "time"; "unsafe")
+import ("fmt"; "sync"; "time"; "unsafe")
 
 var mu sync.Mutex
 var _ time.Duration
+var _ = fmt.Sprint
 var xs = []int{1, 2, 3}
 var bs = []byte("abc")
 var n int
@@ -45,9 +46,31 @@ func model() { xs[2] = 9 }
 //tla:invariant
 func small() bool { for _, x := range unsafe.Slice(unsafe.SliceData(xs), 3) { if x > 5 { return false } }; return true }
 -- pointer arithmetic --
-//want unsupported: unsafe.Pointer
+//want unsupported: the builtin Add
 //tla:model
 func model() { n = *(*int)(unsafe.Add(unsafe.Pointer(&xs[0]), 8)) }
+-- the same pointer again --
+//want unsupported: converting unsafe.Pointer to *int
+//tla:model
+func model() { p := unsafe.Pointer(&n); *(*int)(p) = 1 }
+-- addresses that are kept --
+//want ok
+var kept unsafe.Pointer
+//tla:model
+func model() { a, b := new(int), new(int); if kept != nil { panic("set") }; kept = unsafe.Pointer(a); if kept == nil || kept == unsafe.Pointer(b) || kept != unsafe.Pointer(a) { panic("other") } }
+-- addresses for several goroutines --
+//want data race
+var kept unsafe.Pointer
+//tla:model
+func model() { go func() { kept = unsafe.Pointer(new(int)) }(); _ = kept == nil }
+-- an address as a number --
+//want unsupported: converting unsafe.Pointer to uintptr
+//tla:model
+func model() { n = int(uintptr(unsafe.Pointer(&n)) % 8) }
+-- an address as text --
+//want unsupported
+//tla:model
+func model() { text = fmt.Sprint(unsafe.Pointer(&n)) }
 -- another type at the same place --
 //want unsupported: unsafe.Pointer
 //tla:model

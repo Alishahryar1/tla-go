@@ -148,28 +148,28 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 
 ## What it supports
 
-| Area              | Supported                                                                                                                               | Not yet                 |
-| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
-| Concurrency       | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                                |                         |
-| Types             | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                         | Complex numbers         |
-| Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                            |                         |
-| Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                            |                         |
-| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                     | Everything else         |
-| `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`. A change of bytes that a string shares is an error                   | `Pointer` and the rest  |
-| Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                          |                         |
-| `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                            | `Builder.Cap`           |
-| `unicode`         | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                      | `CaseRanges`            |
-| `math`            | Everything, as in `math/bits`                                                                                                           |                         |
-| `math/rand`       | Everything, as in `math/rand/v2`                                                                                                        |                         |
-| `bytes`           | Everything, including `Buffer` and `Reader`                                                                                             |                         |
-| `encoding/binary` | Numbers and varints                                                                                                                     | Structs                 |
-| `errors`          | Everything                                                                                                                              |                         |
-| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                 | Everything else         |
-| `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                        | `Fatal`, other writers  |
-| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                 | Structs as values       |
-| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it                          | Everything else         |
-| `context`         | Everything                                                                                                                              |                         |
-| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, comparing times | Dates, formatting, `==` |
+| Area              | Supported                                                                                                                                                                                              | Not yet                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
+| Concurrency       | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                                                                                               |                                                 |
+| Types             | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                                                                        | Complex numbers                                 |
+| Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                                                                                           |                                                 |
+| Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                                                                                           |                                                 |
+| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                                                                    | Everything else                                 |
+| `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`, and `Pointer` as an address that is compared with `nil` or passed to the system. A change of bytes that a string shares is an error | Everything else                                 |
+| Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                                                                                         |                                                 |
+| `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                                                                                           | `Builder.Cap`                                   |
+| `unicode`         | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                                                                                     | `CaseRanges`                                    |
+| `math`            | Everything, as in `math/bits`                                                                                                                                                                          |                                                 |
+| `math/rand`       | Everything, as in `math/rand/v2`. Also `Read`, `Reader` and `Text` of `crypto/rand`                                                                                                                    |                                                 |
+| `bytes`           | Everything, including `Buffer` and `Reader`                                                                                                                                                            |                                                 |
+| `encoding/binary` | Numbers and varints                                                                                                                                                                                    | Structs                                         |
+| `errors`          | Everything                                                                                                                                                                                             |                                                 |
+| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                                                                                | Everything else                                 |
+| `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | `Fatal`, other writers                          |
+| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                | Structs as values                               |
+| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux also whether they are terminals                                               | Everything else                                 |
+| `context`         | Everything                                                                                                                                                                                             |                                                 |
+| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Date`, comparing times                                                        | Formatting, parts of dates such as `Year`, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -204,7 +204,10 @@ left out. In invariants, unsupported code is always an error.
   after each deadline: a time made with `Add`, or now plus a duration in your code.
   A limit that is worked out in another way than by multiplying or dividing, such as
   `limit - 5`, may not be tried, so a bug that depends on it can be missed.
-  Programs always start at the same moment in 2023.
+  Programs always start at the same moment: 2023-11-14 22:13:20 UTC.
+- **Dates** made with `time.Date` or `time.Unix` are moments that the clock can get to as
+  well, if they are at most a few hundred years away. A date that is worked out from
+  values that the program only knows after it has read the clock may not be tried.
 - **Deadlines of contexts** make a check much slower if several contexts with
   timeouts are nested, so they are kept only if the program calls `Deadline` or
   `WithDeadline`.
@@ -242,7 +245,12 @@ left out. In invariants, unsupported code is always an error.
   tries every number below a limit of up to 8, and the lowest, the middle and the
   highest one below a larger limit. Two numbers without a limit, such as those of
   `rand.Int`, are never the same, and an endless loop that draws them never comes back
-  to an earlier state. A bug that needs one certain other number can be missed.
+  to an earlier state. A bug that needs one certain other number can be missed. Random
+  bytes, such as those of `crypto/rand`, are multiples of 17, and the first eight of them
+  are never the same twice.
+- **Terminals:** programs run without one, as in CI. On Linux, asking the system whether
+  `os.Stdin`, `os.Stdout` or `os.Stderr` is a terminal fails. Other calls of the system
+  are not supported. To check such code on Windows or macOS, set `GOOS=linux`.
 - **Finalizers** never run. Go does not promise to run them, but a bug that needs
   one to run is missed.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only

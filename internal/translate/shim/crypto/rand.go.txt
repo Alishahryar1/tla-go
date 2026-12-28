@@ -1,0 +1,81 @@
+// Package rand stands in for parts of the standard package in models. Random bytes can be
+// any, but the first eight are never the same twice.
+package rand
+
+import "crypto/rand"
+
+var _ = rand.Read
+
+// source is what Reader is, unless the program changes that.
+type source struct{}
+
+func (source) Read(p []byte) (n int, err error) {
+	fill(p)
+	return len(p), nil
+}
+
+var Reader interface {
+	Read(p []byte) (n int, err error)
+} = source{}
+
+// pickedWay returns the number of a draw.
+func pickedWay() int
+
+var drawn int
+
+// atomicDraw returns another number each time, in one of so many ways.
+func atomicDraw(ways int) int {
+	drawn++
+	return drawn*ways + pickedWay()
+}
+
+// fill gives p random bytes. Programs often make a digit or letter from each byte, with its
+// remainder or some of its bits. So each byte has only one of eight digits of the number, in
+// such a way that these are different then too. The other bytes are far from those.
+func fill(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	const ways = 9
+	number := atomicDraw(ways)
+	bytes := make([]byte, len(p))
+	for i := range bytes {
+		digit := number >> (i % 8 * 3) % 8
+		if number%ways == ways-1 {
+			digit = 15 - digit
+		}
+		bytes[i] = byte(digit * 17)
+	}
+	copy(p, bytes)
+}
+
+// fatal ends the program.
+func fatal()
+
+func Read(b []byte) (n int, err error) {
+	if _, ok := Reader.(source); ok {
+		fill(b)
+		return len(b), nil
+	}
+	bytes := make([]byte, len(b))
+	for n < len(b) && err == nil {
+		var more int
+		more, err = Reader.Read(bytes[n:])
+		n += more
+	}
+	if n < len(b) {
+		fatal()
+	}
+	copy(b, bytes)
+	return len(b), nil
+}
+
+func Text() string {
+	const letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	text := make([]byte, 26)
+	Read(text)
+	for i := range text {
+		text[i] = letters[text[i]%32]
+	}
+	return string(text)
+}

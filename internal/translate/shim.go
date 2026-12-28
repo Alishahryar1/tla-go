@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt
+//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -28,7 +28,7 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 
 	for _, path := range shimmed() {
 		original := imports[path]
-		if original == nil && !isShared(path, imports) {
+		if original == nil && !isShared(path, imports) || path == pathSyscall && original.Scope().Lookup("TCGETS") == nil {
 			continue
 		}
 
@@ -302,7 +302,7 @@ func (p *Package) function(function *ssa.Function) *ssa.Function {
 		}
 	}
 
-	return withoutAssembly(function)
+	return p.behind(withoutAssembly(function))
 }
 
 // withoutAssembly returns the function of package math in Go that does the same as
@@ -355,7 +355,8 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 // shimmed returns the paths of the packages that are replaced.
 func shimmed() []string {
 	return append(selfContained(),
-		pathErrors, pathOS, pathLog, pathSlog, "context", pathSync, pathTime, "runtime", "runtime/debug")
+		pathErrors, pathOS, pathLog, pathSlog, pathCrypto, pathSyscall, pathSync, pathTime,
+		"context", "runtime", "runtime/debug")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others

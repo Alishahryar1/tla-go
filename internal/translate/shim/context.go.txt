@@ -16,9 +16,9 @@ import (
 // The translator knows these functions, as described in package time.
 func timed() bool
 func readClock(lasting bool) time.Duration
-func isRunning(t time.Time) bool
+func era(t time.Time) int16
 func offset(t time.Time) time.Duration
-func timeAt(running bool, d time.Duration) time.Time
+func timeAt(era int16, d time.Duration) time.Time
 func farthest(forward bool) time.Duration
 func mark(d time.Duration)
 func deadline(d time.Duration) time.Duration
@@ -300,7 +300,7 @@ func WithTimeoutCause(parent context.Context, timeout time.Duration, cause error
 		if due != farthest(true) {
 			mark(due)
 		}
-		return WithDeadlineCause(parent, timeAt(true, due), cause)
+		return WithDeadlineCause(parent, timeAt(0, due), cause)
 	}
 	c := newNode(parent)
 	if timeout <= 0 {
@@ -329,7 +329,9 @@ func WithDeadlineCause(parent context.Context, d time.Time, cause error) (contex
 	}
 	c := &node{parent: parent, done: make(chan struct{}), limited: true, at: d}
 	c.attach()
-	if isRunning(d) && offset(d) > deadline(0) {
+	if era(d) > 0 {
+		go expire(c, farthest(true), cause)
+	} else if era(d) == 0 && offset(d) > deadline(0) {
 		go expire(c, offset(d), cause) // which can be at once
 	} else {
 		c.cancel(DeadlineExceeded, cause)
@@ -338,10 +340,10 @@ func WithDeadlineCause(parent context.Context, d time.Time, cause error) (contex
 }
 
 func before(t, u time.Time) bool {
-	if isRunning(t) == isRunning(u) {
+	if era(t) == era(u) {
 		return offset(t) < offset(u)
 	}
-	return isRunning(u)
+	return era(t) < era(u)
 }
 
 func atomicReadClock(lasting bool) time.Duration { return readClock(lasting) }
