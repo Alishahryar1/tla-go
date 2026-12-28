@@ -118,8 +118,10 @@ type point struct {
 
 	number   int
 	pc       string
-	recorded bool // whether a frame can stop here
-	defers   bool // whether that frame has deferred calls
+	done     bool     // whether its step is translated, or it has none
+	leads    []*point // the points that its step mentions
+	recorded bool     // whether a frame can stop here
+	defers   bool     // whether that frame has deferred calls
 }
 
 // allPoints returns the points in the order in which they were reached.
@@ -127,13 +129,12 @@ func (c *compiler) allPoints() []*point {
 	return slices.SortedFunc(maps.Values(c.points), func(a, b *point) int { return cmp.Compare(a.number, b.number) })
 }
 
-// point returns the point for a place in the code, queueing its step the first
-// time it is reached.
+// point returns the point for a place in the code.
 func (c *compiler) point(key pointKey) *point {
 	key.alone = c.alone
 
 	if known := c.points[key]; known != nil {
-		c.approach(known)
+		c.lead(known)
 
 		return known
 	}
@@ -164,9 +165,16 @@ func (c *compiler) point(key pointKey) *point {
 	}
 
 	c.points[key] = place
-	c.queue = append(c.queue, place)
+	c.lead(place)
 
 	return place
+}
+
+// lead notes that the step being translated can lead to place.
+func (c *compiler) lead(place *point) {
+	if c.from != nil {
+		c.from.leads = append(c.from.leads, place)
+	}
 }
 
 // describePoint sets what the goroutine does at place.

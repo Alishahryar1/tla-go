@@ -112,7 +112,7 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 // checkModel checks a model with small integers and few steps if that is possible, since
 // TLC is faster with those.
 func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function, opts Options) (Result, error) {
-	const steps = 1000 // most models have less than half of that
+	const steps = 500 // most models have less than half of that
 
 	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: map[string]translate.UnsupportedError{}}
 
@@ -129,7 +129,7 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 
 		switch {
 		case isFar:
-			how.Around = append(how.Around, far.Functions...)
+			how.Around = append(how.Around, far.Places)
 		case isUnset:
 			for _, name := range unset.Vars {
 				how.Unset[name] = unset.Why
