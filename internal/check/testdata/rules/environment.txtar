@@ -1,0 +1,63 @@
+The environment of a program is a part of its scenario: it is empty until the program sets
+variables. All its functions synchronize, as they use a lock in Go.
+-- header --
+package p
+
+import "os"
+
+var host = os.Getenv("HOST")
+var x, seen int
+var input = os.Stdin
+var never bool
+-- empty at the start --
+//want ok
+//tla:model
+func model() { if host != "" || os.Getenv("PATH") != "" || len(os.Environ()) != 0 { panic("not empty") } }
+-- set by another goroutine --
+//want invariant: read an environment variable
+//tla:model
+func model() { go os.Setenv("A", "x"); if os.Getenv("A") != "" { seen = 1 } }
+//tla:invariant
+func notSeen() bool { return seen == 0 }
+-- not set by another goroutine --
+//want invariant: read an environment variable
+//tla:model
+func model() { go os.Setenv("A", "x"); if os.Getenv("A") == "" { seen = 1 } }
+//tla:invariant
+func notSeen() bool { return seen == 0 }
+-- no race --
+//want ok
+//tla:model
+func model() { go os.Setenv("A", "x"); go os.Setenv("B", "y"); go os.Unsetenv("A"); go os.Environ(); os.Clearenv() }
+-- orders other accesses --
+//want ok
+//tla:model
+func model() {
+	go func() { x = 1; os.Setenv("READY", "yes") }()
+	if os.Getenv("READY") == "yes" { x = 2 }
+}
+-- does not order accesses after it --
+//want data race: x
+//tla:model
+func model() {
+	go func() { os.Setenv("READY", "yes"); x = 1 }()
+	if os.Getenv("READY") == "yes" { x = 2 }
+}
+-- set with a bad name --
+//want unsupported: calling os.setenvWithBadText, which has no model
+//tla:model
+func model() { _ = os.Setenv("A=B", "x") }
+-- set without a name --
+//want unsupported: calling os.setenvWithBadText, which has no model
+//tla:model
+func model() { _ = os.Setenv("", "x") }
+-- input that is not read --
+//want ok
+type reader interface { Read(p []byte) (int, error) }
+var from reader = input
+//tla:model
+func model() { if input != os.Stdin || from != reader(os.Stdin) || input == os.Stdout { panic("another file") } }
+-- input that is read --
+//want unsupported: calling (*os.File).Read, which has no model
+//tla:model
+func model() { _, _ = input.Read(make([]byte, 1)) }

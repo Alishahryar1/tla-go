@@ -165,6 +165,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `errors`          | Everything                                                                                                                              |                         |
 | `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                 | Everything else         |
 | `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                        | `Fatal`, other writers  |
+| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, and `Stdin` if nothing reads it                                      | Everything else         |
 | `context`         | Everything                                                                                                                              |                         |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, comparing times | Dates, formatting, `==` |
 
@@ -190,6 +191,8 @@ left out. In invariants, unsupported code is always an error.
 - **Invariants** may call functions and use loops, for example to check every
   element of a slice. They cannot change anything except what they made themselves,
   such as their own variables, slices and maps.
+- **Environment variables** are a part of the scenario. There are none at the start, so set
+  what the code needs with `os.Setenv` in the model.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.

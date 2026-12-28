@@ -1,0 +1,27 @@
+Functions: unset setAndGet found emptyValue setAgain unsetOne clears environ environIsACopy withEquals expands expandsEnv expandsBadly noDollar
+-- programs --
+func unset() int { os.Clearenv(); v, ok := os.LookupEnv("A"); if ok || v != "" || os.Getenv("A") != "" { return 1 }; return 2 }
+func setAndGet() int { os.Clearenv(); if os.Setenv("A", "xyz") != nil { return 1 }; return 10 + len(os.Getenv("A")) }
+func found() int { os.Clearenv(); os.Setenv("AB", "x"); _, a := os.LookupEnv("A"); _, ab := os.LookupEnv("AB"); if !a && ab { return 1 }; return 2 }
+func emptyValue() int { os.Clearenv(); os.Setenv("A", ""); v, ok := os.LookupEnv("A"); if ok && v == "" { return 1 }; return 2 }
+func setAgain() int { os.Clearenv(); os.Setenv("A", "x"); os.Setenv("A", "four"); return len(os.Environ())*10 + len(os.Getenv("A")) }
+func unsetOne() int {
+	os.Clearenv()
+	os.Setenv("A", "x")
+	os.Setenv("B", "yy")
+	os.Unsetenv("A")
+	os.Unsetenv("C")
+	_, ok := os.LookupEnv("A")
+	if ok { return 1 }
+	return len(os.Environ())*10 + len(os.Getenv("B"))
+}
+func clears() int { os.Setenv("A", "x"); os.Clearenv(); return len(os.Environ()) }
+func environ() int { os.Clearenv(); os.Setenv("A", "x"); os.Setenv("B", "=y"); if strings.Join(os.Environ(), ",") == "A=x,B==y" { return 1 }; return 2 }
+func environIsACopy() int { os.Clearenv(); os.Setenv("A", "x"); os.Environ()[0] = "A=no"; return len(os.Getenv("A")) }
+func withEquals() int { os.Clearenv(); os.Setenv("A", "b=c"); if os.Getenv("A") == "b=c" { return 1 }; return 2 }
+func double(name string) string { return name + name }
+func same(got, want string) int { if got == want { return 1 }; return 2 }
+func expands() int { return same(os.Expand("$a-${bc}d $*x $$ é$a_1", double), "aa-bcbcd **x $$ éa_1a_1") }
+func expandsEnv() int { os.Clearenv(); os.Setenv("HOME", "/me"); return same(os.ExpandEnv("$HOME/x${NO}:${HOME}"), "/me/x:/me") }
+func expandsBadly() int { return same(os.Expand("${}a ${b $ ${*} $", double), "a b $ ** $") }
+func noDollar() int { return same(os.Expand("abc", double), "abc") }
