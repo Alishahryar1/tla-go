@@ -63,6 +63,7 @@ type compiler struct {
 	refused []refusal // the steps that are not translated
 	far     []*point  // whose steps are not translated, at least not yet
 	stops   []stop    // where steps end, see refuse
+	ahead   *ahead    // the setup that is done before TLC starts
 }
 
 func newCompiler(pkg *Package, uses *usage) *compiler {
@@ -90,6 +91,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		refused: nil,
 		far:     nil,
 		stops:   nil,
+		ahead:   nil,
 	}
 }
 
@@ -195,6 +197,7 @@ type run struct {
 	atomic   int                 // if not 0, all frames from this one on run in this step
 	outer    int                 // how many frames there are around these, see apart
 	pairs    bool                // whether the result is <<value, memory>>
+	unnamed  bool                // whether values get no names, see ahead
 	setting  ssa.Instruction     // of a package initializer, that this code is or runs for, if known
 }
 
@@ -202,7 +205,7 @@ func newRun(purpose mode, base, maker string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
 		defined: map[string]bool{}, fresh: map[string]bool{}, parts: map[string][]string{},
-		atomic: 0, outer: 0, pairs: false, setting: nil,
+		atomic: 0, outer: 0, pairs: false, unnamed: false, setting: nil,
 	}
 }
 
@@ -289,7 +292,7 @@ func (r *run) state(stack string) string {
 
 // bind gives val the value expr in the top frame. It returns the text for that, if any.
 func (c *compiler) bind(cur *run, val ssa.Value, expr string) string {
-	if isSimple(expr) {
+	if cur.unnamed || isSimple(expr) {
 		cur.top().env[val] = expr
 
 		return ""

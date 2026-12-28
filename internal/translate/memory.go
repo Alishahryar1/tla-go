@@ -73,7 +73,7 @@ func zeroCell(typ types.Type) string {
 	case isCondWaiters(typ):
 		return emptyTuple
 	case isSyncMap(typ):
-		return "NewMap"
+		return newMap
 	case isMutex(typ):
 		return tlaFalse
 	case isMoment(typ):

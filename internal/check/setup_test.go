@@ -43,7 +43,7 @@ func TestStepsOfSetupAreShort(t *testing.T) {
 		most  = 250
 	)
 
-	module := withSetup(t, "table = []int{"+strings.Repeat("1, ", elems)+"}\n")
+	module := withSetup(t, "for range 2 { x++ }\ntable = []int{"+strings.Repeat("1, ", elems)+"}\n")
 
 	for step := range strings.SplitSeq(module, "\nAt_") {
 		if defs := strings.Count(step, "LET "); defs > most {
@@ -73,5 +73,34 @@ func TestSetupIsNotCopied(t *testing.T) {
 
 	if copies := strings.Count(withSetup(t, setup.String()), "(12345 + "); copies > 1 {
 		t.Errorf("the code after %d branches is there %d times, want once", branches, copies)
+	}
+}
+
+// TestTablesNeedNoSteps checks that TLC starts with the values that are known, and does not
+// have to work them out.
+func TestTablesNeedNoSteps(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	module := withSetup(t, `
+	type pair struct { name string; next *pair; all []int }
+	first := &pair{name: "first"}
+	pairs := map[string]*pair{"first": first, "next": {next: first, all: []int{1, 2}}}
+	pairs["other"] = &pair{all: table}
+	var held any = pairs
+	kept = held
+	table = []int{1, 2, 3}
+}
+
+var kept any
+
+func init() {
+	if kept == nil { x = 2 }
+`)
+
+	for _, step := range strings.Split(module, "\nAt_")[1:] {
+		if name, _, _ := strings.Cut(step, "("); strings.HasPrefix(name, "init_") && !strings.HasPrefix(name, "init_2") {
+			t.Errorf("At_%s is a step of the setup", name)
+		}
 	}
 }

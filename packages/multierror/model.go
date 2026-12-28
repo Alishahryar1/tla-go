@@ -11,7 +11,7 @@ var errFailed = errors.New("failed")
 
 // Model collects the errors of two functions.
 //
-// want 516 states
+// want 515 states
 //
 //tla:model
 func Model() {

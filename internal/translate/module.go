@@ -131,15 +131,15 @@ Store(m, addr, val) ==
 Cells(m, addr, n) == IF n = 0 THEN <<>> ELSE SubSeq(m[Part(addr)], Cell(addr), Cell(addr) + n - 1)
 Exists(m, addr) == addr > 0 /\ Part(addr) <= Len(m) /\ Cell(addr) <= Len(m[Part(addr)])
 \* Whether n more cells have room in the part of goroutine g.
-HasRoom(m, g, n) == g <= 1000 /\ (IF g < Len(m) THEN Len(m[g + 1]) ELSE 0) + n <= PartSize
+HasRoom(m, g, n) == g <= 1000 /\ (IF g + 2 <= Len(m) THEN Len(m[g + 2]) ELSE 0) + n <= PartSize
 \* The address of the next variable that g makes, if it has n cells.
 Free(m, g, n) ==
   IF ~HasRoom(m, g, n) THEN Len(m[1]) + 1
-  ELSE Address(g + 1, IF g < Len(m) THEN Len(m[g + 1]) + 1 ELSE 1)
+  ELSE Address(g + 2, IF g + 2 <= Len(m) THEN Len(m[g + 2]) + 1 ELSE 1)
 Extend(m, g, cells) ==
   IF ~HasRoom(m, g, Len(cells)) THEN [m EXCEPT ![1] = @ \o cells]
-  ELSE IF g < Len(m) THEN [m EXCEPT ![g + 1] = @ \o cells]
-  ELSE m \o [i \in 1..(g - Len(m)) |-> <<>>] \o <<cells>>
+  ELSE IF g + 2 <= Len(m) THEN [m EXCEPT ![g + 2] = @ \o cells]
+  ELSE m \o [i \in 1..(g + 1 - Len(m)) |-> <<>>] \o <<cells>>
 
 `
 
@@ -250,9 +250,10 @@ const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 
 \* stacks[g] is the call stack of goroutine g, empty once it has finished.
 \* mem holds all variables; a pointer is the address of one, and nil is 0. Each goroutine
-\* makes its variables in a part of memory of its own, mem[g + 1], so that their addresses
+\* makes its variables in a part of memory of its own, mem[g + 2], so that their addresses
 \* do not tell which goroutine came first. The first part has the package variables, and
-\* whatever has no room in the others.
+\* whatever has no room in the others. The second has the variables that were made before
+\* TLC started. They can be many, and a step that changes another part does not copy them.
 \* action is what the last step did: its goroutine, pc and which way it went, and the
 \* goroutine it handed a value to, if any. It only explains traces, so View
 \* leaves it out of what makes two states different.
@@ -272,13 +273,15 @@ At(m, addr) == m[Part(addr)][Cell(addr)]
 \* the addresses of old cells and of all new ones, with the values from there on.
 Shown ==
   [stacks |-> stacks, action |-> action,
-   mem |-> IF TLCGet("level") = 1 THEN mem[1] ELSE <<>>,
+   mem |-> IF TLCGet("level") = 1 THEN {<<Address(p, 1), mem[p]>> : p \in DOMAIN mem} ELSE {},
    changes |->
      LET old(p) == IF p <= Len(mem) THEN Len(mem[p]) ELSE 0
          changed(p) == {c \in 1..old(p) : mem[p][c] # mem'[p][c]}
          added(p) == IF Len(mem'[p]) = old(p) THEN {}
                      ELSE {<<Address(p, old(p) + 1), SubSeq(mem'[p], old(p) + 1, Len(mem'[p]))>>}
-     IN UNION {{<<Address(p, c), <<mem'[p][c]>>>> : c \in changed(p)} \cup added(p) : p \in DOMAIN mem'}]
+         same(p) == p <= Len(mem) /\ mem[p] = mem'[p] \* which TLC finds out much faster than what changed
+     IN UNION {IF same(p) THEN {} ELSE {<<Address(p, c), <<mem'[p][c]>>>> : c \in changed(p)} \cup added(p)
+               : p \in DOMAIN mem'}]
 `
 
 // text returns the whole module.
@@ -314,7 +317,7 @@ Init ==
 
 Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 
-`, m.c.zeroMemory(), tuple(m.start), m.first.pc)
+`, m.c.ahead.memory(), tuple(m.start), m.first.pc)
 	writeChannelRules(&out, m.c.receivers)
 
 	for _, step := range m.steps {

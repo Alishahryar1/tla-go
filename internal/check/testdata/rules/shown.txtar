@@ -96,3 +96,17 @@ var s string
 
 //tla:model
 func model() { s = "h\u00e9llo\xff\n\"\\"; panic("stop") }
+-- tables --
+//want invariant
+//first list = [1 2]
+//first p = &{a:3 next:nil}
+//last list = [1 7]
+type node struct { a int; next *node }
+var list = []int{1, 2}
+var p = &node{a: 3}
+
+//tla:model
+func model() { list[1] = 7; p.next = &node{a: 4} }
+
+//tla:invariant
+func small() bool { return list[1] < 5 }

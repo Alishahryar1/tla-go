@@ -153,7 +153,7 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	left, right := c.operand(cur, inst.X, pos), c.operand(cur, inst.Y, pos)
 	c.noTime(inst.X.Type(), pos)
 
-	if result, ok := cur.compareKnown(inst, left, right); ok {
+	if result, ok := cur.operateKnown(inst, left, right); ok {
 		return c.bind(cur, inst, result)
 	}
 
@@ -286,7 +286,7 @@ func (c *compiler) alloc(cur *run, inst *ssa.Alloc) string {
 // makeMap allocates a map, whatever the size it is given, even if negative.
 func (c *compiler) makeMap(cur *run, inst *ssa.MakeMap) string {
 	typ, clock := mapType(inst.Type()), &c.uses.clock
-	text := c.allocate(cur, inst, 1) + cur.extend("<<NewMap>>")
+	text := c.allocate(cur, inst, 1) + cur.extend(tuple([]string{newMap}))
 
 	key, val := clock.valueKind(typ.Key()), clock.valueKind(typ.Elem())
 	if key != 0 || val != 0 {
