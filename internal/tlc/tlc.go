@@ -90,9 +90,9 @@ type command struct {
 // arguments returns the arguments for java. TLC keeps its own files in meta.
 func (c command) arguments(meta string) []string {
 	return []string{
-		// Loops in invariants are recursive. This stack is enough for about 1000
-		// iterations, and an endless loop still fails within seconds.
-		"-Xss8m", "-XX:+UseParallelGC", "-Djava.io.tmpdir=" + meta,
+		// Loops in invariants are recursive. This stack is enough for the 1000 iterations that
+		// they may have, however large the frames are that Java makes for them.
+		"-Xss128m", "-XX:+UseParallelGC", "-Djava.io.tmpdir=" + meta,
 		// The second one is for Java 18 and later. Before that, the first sets both.
 		"-Dfile.encoding=UTF-8", "-Dstdout.encoding=UTF-8",
 		// TLC prints each state of a trace, even though the trace is read from a file.

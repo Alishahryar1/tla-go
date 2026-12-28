@@ -350,7 +350,7 @@ func (u *usage) extremeOfFloats(name, left, right string) string {
 
 // equal returns whether two values of type typ are equal in Go.
 func (u *usage) equal(typ types.Type, left, right string) string {
-	if !u.hasFloats(typ) {
+	if !u.hasFloats(typ) || size(typ) == 0 {
 		return "(" + left + " = " + right + ")"
 	}
 

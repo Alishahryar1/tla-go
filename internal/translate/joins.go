@@ -14,6 +14,16 @@ import (
 // after a few branches in a row if what follows were a part of each branch. So a block
 // where branches meet again is an operator, and a call is an expression of its own.
 // The start of a loop is an operator too, which calls itself for the next iteration.
+//
+// What comes after a loop is a part of its last iteration, and TLC needs more of its stack for
+// each. How much depends on when Java compiles which of its functions. So an invariant counts the
+// iterations, and there is enough stack for as many as it may have, see package tlc.
+
+// maxRounds is how many iterations of loops an invariant can go through in a row.
+const maxRounds = 1000
+
+// LoopError is in TLC's output when there are more.
+const LoopError = "tla-go: too many iterations"
 
 // arrive goes on at target, where the phis have the values vals.
 func (c *compiler) arrive(cur *run, target *ssa.BasicBlock, vals []string) string {
@@ -34,6 +44,10 @@ func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string 
 
 	name := frame.loops[target]
 	if name != "" { // the next iteration
+		if cur.mode == invariant {
+			args[len(args)-1] += " + 1"
+		}
+
 		return apply(name, args)
 	}
 
@@ -41,11 +55,16 @@ func (c *compiler) loop(cur *run, target *ssa.BasicBlock, vals []string) string 
 	frame.loops[target], frame.visited[target] = name, true
 	params := c.parameters(cur, target)
 
+	body := c.walk(cur, spotAt(target, len(vals)))
+	if cur.mode == invariant {
+		body = fmt.Sprintf("IF %s > %d THEN Assert(FALSE, %q) ELSE\n%s", params[len(params)-1], maxRounds, LoopError, body)
+	}
+
 	const margin = 6
 
 	return fmt.Sprintf("LET RECURSIVE %s(%s)\n    %s ==\n      %s\nIN %s",
 		name, strings.Repeat("_, ", len(params)-1)+"_", apply(name, params),
-		indentBy(margin, c.walk(cur, spotAt(target, len(vals)))), apply(name, args))
+		indentBy(margin, body), apply(name, args))
 }
 
 // join is the operator of a block where branches meet again.
@@ -161,14 +180,20 @@ func meetings(block *ssa.BasicBlock) []*ssa.BasicBlock {
 }
 
 // stateAt returns all that can differ when the code gets to target: the phis, with
-// values vals, the positions of the loops over strings, and memory.
+// values vals, the positions of the loops over strings, memory, and in an invariant how many
+// rounds of loops came before.
 func stateAt(cur *run, target *ssa.BasicBlock, vals []string) []string {
 	args := slices.Clone(vals)
 	for _, loop := range textLoops(cur.top(), target) {
 		args = append(args, cur.top().env[loop])
 	}
 
-	return append(args, cur.mem)
+	args = append(args, cur.mem)
+	if cur.mode == invariant {
+		args = append(args, cur.rounds)
+	}
+
+	return args
 }
 
 // parameters gives all that stateAt returns new names, for an operator that starts at
@@ -191,8 +216,14 @@ func (c *compiler) parameters(cur *run, target *ssa.BasicBlock) []string {
 	}
 
 	cur.mem = cur.newName("mem1")
+	names = append(names, cur.mem)
 
-	return append(names, cur.mem)
+	if cur.mode == invariant {
+		cur.rounds = cur.newName("rounds")
+		names = append(names, cur.rounds)
+	}
+
+	return names
 }
 
 // apply returns the use of an operator.
@@ -231,7 +262,7 @@ func (c *compiler) separate(cur *run, key any, signature *types.Signature, body 
 func (c *compiler) apart(cur *run, purpose mode, pairs bool, body func(*run) string) (string, string) {
 	inner := newRun(purpose, "", cur.maker)
 	inner.mem, inner.defined, inner.fresh = cur.mem, cur.defined, maps.Clone(cur.fresh)
-	inner.parts = maps.Clone(cur.parts)
+	inner.parts, inner.rounds = maps.Clone(cur.parts), cur.rounds
 	inner.outer, inner.pairs = cur.outer+len(cur.frames), pairs
 
 	return cur.let("result", body(inner))
