@@ -1,0 +1,46 @@
+name: Action
+
+# Tests the action of this repository, which others use in their workflows.
+on:
+  pull_request:
+  release: # with the TLC of the release, which does not exist before
+    types: [published]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: action-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  action:
+    name: action, ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      TLA2TOOLS_JAR: ${{ github.event_name == 'pull_request' && format('{0}/.tools/tla2tools.jar', github.workspace) || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/tlc
+        if: github.event_name == 'pull_request'
+      - name: Check correct code
+        uses: ./
+        with:
+          packages: ./internal/check/testdata/withdraw_fixed
+      - name: Check broken code
+        id: broken
+        continue-on-error: true
+        uses: ./
+        with:
+          packages: ./withdraw_fixed ./withdraw_broken
+          working-directory: internal/check/testdata
+      - name: Expect that only the broken code failed
+        shell: bash
+        run: test "$OUTCOME" = failure
+        env:
+          OUTCOME: ${{ steps.broken.outcome }}
