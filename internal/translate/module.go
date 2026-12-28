@@ -76,9 +76,19 @@ func (p *Package) attempt(model *ssa.Function, opts Options) *attempt {
 	result := new(attempt)
 
 	func() {
-		defer func() { result.stopped(recover()) }()
+		uses := newUsage(opts.Wide)
 
-		result.spec = p.translate(model, opts)
+		defer func() {
+			result.stopped(recover())
+
+			// What is not supported may only be missing.
+			_, unsupported := errors.AsType[*UnsupportedError](result.err)
+			if len(uses.missing) > 0 && (unsupported || result.err == nil) {
+				result.err, result.more = nil, slices.Sorted(maps.Keys(uses.missing))
+			}
+		}()
+
+		result.spec = p.translate(model, uses, opts)
 	}()
 
 	return result
@@ -92,8 +102,6 @@ func (a *attempt) stopped(reason any) {
 		a.err = reason
 	case loadError:
 		a.err = reason.error
-	case *needed:
-		a.more = reason.paths
 	case error:
 		if !errors.Is(reason, errTooLarge) {
 			panic(reason)
@@ -131,11 +139,27 @@ Extend(m, g, cells) ==
 
 `
 
-func (p *Package) translate(model *ssa.Function, opts Options) *Spec {
-	uses := newUsage(opts.Wide)
+// translate translates model, again and again until that finds nothing new that it uses. It
+// returns nil if packages are missing.
+func (p *Package) translate(model *ssa.Function, uses *usage, opts Options) *Spec {
 	for {
 		before := uses.size()
-		if spec := p.translateWith(model, uses, opts); uses.size() == before {
+
+		mod := p.newModule(model, uses, opts)
+		if uses.size() > before {
+			continue
+		}
+
+		if len(uses.missing) > 0 {
+			return nil
+		}
+
+		if mod.unsupported != nil {
+			panic(mod.unsupported)
+		}
+
+		spec := mod.spec()
+		if uses.size() == before {
 			return spec
 		}
 	}
@@ -150,10 +174,13 @@ type module struct {
 	steps      []*step
 	crashes    []string // the pcs at which the program has crashed
 	invariants strings.Builder
+	names      map[string]string // the Go names of the invariants by their names in the model
 	config     strings.Builder
+
+	unsupported *UnsupportedError // code of an invariant
 }
 
-func (p *Package) translateWith(model *ssa.Function, uses *usage, opts Options) *Spec {
+func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *module {
 	comp := newCompiler(p, uses)
 
 	mod := new(module)
@@ -163,49 +190,55 @@ func (p *Package) translateWith(model *ssa.Function, uses *usage, opts Options) 
 
 	mod.addSteps(opts)
 
-	names := mod.addInvariants(p.Invariants)
+	mod.addInvariants(p.Invariants)
 
 	slices.SortFunc(uses.globals, p.compareGlobals)
 
-	points := make(map[string]Point, len(comp.points))
-	for _, point := range comp.points {
+	return mod
+}
+
+func (m *module) spec() *Spec {
+	points := make(map[string]Point, len(m.c.points))
+	for _, point := range m.c.points {
 		points[point.pc] = point.Point
 	}
 
-	vars := comp.showVars()
+	vars := m.c.showVars()
 
 	return &Spec{
-		TLA:        mod.text(),
-		Config:     mod.config.String(),
+		TLA:        m.text(),
+		Config:     m.config.String(),
 		Points:     points,
-		Invariants: names,
+		Invariants: m.names,
 		Vars:       vars,
-		Wide:       uses.wide,
-		Begin:      mod.first.pc,
+		Wide:       m.c.uses.wide,
+		Begin:      m.first.pc,
 
-		stops:     comp.stops,
-		functions: comp.functions(),
+		stops:     m.c.stops,
+		functions: m.c.functions(),
 	}
 }
 
-// addInvariants translates the invariants and returns their Go names by their names
-// in the model.
-func (m *module) addInvariants(invariants []*ssa.Function) map[string]string {
-	names := make(map[string]string, len(invariants))
+// addInvariants translates the invariants.
+func (m *module) addInvariants(invariants []*ssa.Function) {
+	m.names = make(map[string]string, len(invariants))
 
 	fmt.Fprintf(&m.config, "INIT Init\nNEXT Next\nVIEW View\nALIAS Shown\nINVARIANTS\n  %s\n  %s\n  %s\n",
 		NoPanic, NoBadUnlock, NoDataRace)
 
 	for i, function := range invariants {
 		name := fmt.Sprintf("Inv%d_%s", i+1, clean(function.Name()))
-		names[name] = function.Name()
+		m.names[name] = function.Name()
 
-		text := m.c.enter(newRun(invariant, "", nextGoroutine), function, "", nil)
+		var text string
+
+		m.unsupported = cmp.Or(m.unsupported, catchUnsupported(func() {
+			text = m.c.enter(newRun(invariant, "", nextGoroutine), function, "", nil)
+		}))
+
 		fmt.Fprintf(&m.invariants, "%s == Started =>\n  %s\n\n", name, indent(text))
 		m.config.WriteString("  " + name + "\n")
 	}
-
-	return names
 }
 
 const header = `EXTENDS Integers, Sequences, FiniteSets, TLC

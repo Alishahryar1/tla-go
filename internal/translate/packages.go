@@ -16,9 +16,6 @@ import (
 // like the checked one, only once a model turns out to need them. Most models
 // need few of the packages that their program is made of.
 
-// needed is what translation panics with when it needs more packages.
-type needed struct{ paths []string }
-
 // graph is all packages of the program, by path. It has no syntax or types.
 type graph map[string]*packages.Package
 
@@ -121,14 +118,14 @@ func (g graph) initOrder() []string {
 	return order
 }
 
-// require makes the translation start again with the packages at paths, unless
-// they are all followed already or have no model.
+// require notes that the packages at paths are missing, except for those that are followed
+// already or have no model. Translation goes on as if their code were not supported, to find
+// what else is missing, and then starts again with all of them.
 func (c *compiler) require(paths ...string) {
-	paths = slices.DeleteFunc(slices.Clone(paths), func(path string) bool {
-		return path == c.pkg.ssa.Pkg.Path() || c.pkg.followed[path] != nil || !c.pkg.imports().hasModel(path)
-	})
-	if len(paths) > 0 {
-		panic(&needed{paths})
+	for _, path := range paths {
+		if path != c.pkg.ssa.Pkg.Path() && c.pkg.followed[path] == nil && c.pkg.imports().hasModel(path) {
+			c.uses.missing[path] = true
+		}
 	}
 }
 
