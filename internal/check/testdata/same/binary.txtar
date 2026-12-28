@@ -1,4 +1,4 @@
-Functions: puts appends varints overflows orders natives names readers fast
+Functions: puts appends varints overflows orders natives names readers fast structSizes appended encoded decoded writtenStruct badStruct
 -- programs --
 var numbers = []uint64{0, 1, 127, 128, 255, 256, 300, 65535, 65536, 1<<31 - 1, 1 << 31, 1<<32 - 1, 1 << 32, 1<<63 - 1, 1 << 63, 1<<64 - 1, 0x0123456789abcdef}
 
@@ -37,3 +37,29 @@ func natives() int { p := make([]byte, 4); binary.NativeEndian.PutUint32(p, 0x01
 func names() int { return hash([]byte(binary.LittleEndian.String() + binary.BigEndian.GoString())) }
 func readers() int { r := bytes.NewReader([]byte{0xac, 2, 0x80}); v, err := binary.ReadUvarint(r); _, end := binary.ReadUvarint(r); return int(v)*4 + bit(err == nil) + 2*bit(end == io.ErrUnexpectedEOF) }
 func fast() int { var b bytes.Buffer; err := binary.Write(&b, binary.BigEndian, uint32(258)); var v uint32; again := binary.Read(&b, binary.BigEndian, &v); return int(v)*4 + bit(err == nil) + 2*bit(again == nil) }
+
+type header struct { Kind uint8; Size int32; Pair [2]uint16; Nested struct{ On bool; F float32 } }
+func structSizes() int { return binary.Size(header{}) + 100*binary.Size([]header{{}, {}}) + 10000*(binary.Size("a")+1) }
+func sum(b []byte) int { n := len(b); for _, x := range b { n = (n*31 + int(x)) % 100003 }; return n }
+var sent = header{Kind: 3, Size: -5, Pair: [2]uint16{258, 7}, Nested: struct{ On bool; F float32 }{true, 0.5}}
+func appended() int { b, err := binary.Append([]byte{9}, binary.LittleEndian, sent); if err != nil { return -1 }; return sum(b) }
+func encoded() int { b := make([]byte, 20); n, err := binary.Encode(b, binary.BigEndian, &sent); if err != nil { return -1 }; return sum(b)*100 + n }
+func decoded() int {
+	b, _ := binary.Append(nil, binary.BigEndian, sent)
+	var h header
+	n, err := binary.Decode(b, binary.BigEndian, &h)
+	if err != nil || h != sent { return -1 }
+	return n
+}
+type sink struct{ b []byte }
+func (s *sink) Write(p []byte) (int, error) { s.b = append(s.b, p...); return len(p), nil }
+func (s *sink) Read(p []byte) (int, error) { n := copy(p, s.b); s.b = s.b[n:]; return n, nil }
+func writtenStruct() int {
+	s := &sink{}
+	if binary.Write(s, binary.LittleEndian, sent) != nil { return -1 }
+	n := sum(s.b)
+	var h header
+	if binary.Read(s, binary.LittleEndian, &h) != nil || h != sent { return -2 }
+	return n
+}
+func badStruct() int { _, err := binary.Append(nil, binary.LittleEndian, struct{ S string }{"a"}); if err == nil { return 0 }; return 1 }
