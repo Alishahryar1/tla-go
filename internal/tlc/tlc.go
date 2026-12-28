@@ -99,6 +99,8 @@ func (c command) arguments(meta string) []string {
 		"-Dtlc2.value.Values.width=" + strconv.Itoa(math.MaxInt32),
 		"-cp", c.jar, "tlc2.TLC",
 		"-workers", strconv.Itoa(c.workers), "-metadir", meta, "-noGenerateSpecTE",
+		// Which function TLC calculates fingerprints with. By default, that is a random one.
+		"-fp", "0",
 		"-dumpTrace", "json", filepath.Join(meta, traceFile),
 		"-config", c.module + ".cfg", c.module + ".tla",
 	}

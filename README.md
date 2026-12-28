@@ -148,6 +148,9 @@ left out. In invariants, unsupported code is always an error.
 
 ## Good to know
 
+- **Results** are the same each time. TLC tells states apart by 64-bit fingerprints, so
+  it can take two for one and miss what follows. For a million states, the chance of
+  that is less than one in ten million.
 - **Invariants** may call functions and use loops, for example to check every
   element of a slice. They cannot change anything except what they made themselves,
   such as their own variables, slices and maps.
