@@ -56,7 +56,7 @@ func TestForgetsWhatDoesNotRun(t *testing.T) {
 
 	const runs = parts * (steps/2 + 2)
 
-	if last := strings.Count(all[len(all)-1].TLA, "\nAt_"); last > runs+2*steps {
+	if last := strings.Count(all[len(all)-1].TLA, "\nAt_"); last > 2*runs {
 		t.Errorf("there are %d steps in the end, but only about %d run", last, runs)
 	}
 }
@@ -85,6 +85,33 @@ func TestDoesNotInitializeOnAGuess(t *testing.T) {
 
 	if len(all) == 1 || strings.Contains(all[len(all)-1].TLA, "build") {
 		t.Errorf("after %d rounds, the variable is initialized", len(all))
+	}
+}
+
+// TestGoesOnAfterCalls checks that it does not take a round for each function that goes on after
+// a call, even if there is much code around that never runs.
+func TestGoesOnAfterCalls(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const functions, steps, most = 12, 100, 4
+
+	var text strings.Builder
+
+	text.WriteString("package p\n\nimport \"sync\"\n\nvar mu sync.Mutex\nvar never bool\n\n")
+
+	some := strings.Repeat("\tmu.Lock()\n\tmu.Unlock()\n", 2)
+
+	for i := range functions {
+		fmt.Fprintf(&text, "func call%d() {\n\tcall%d()\n\tif never { other%d() }\n%s}\n", i, i+1, i, some)
+		fmt.Fprintf(&text, "func other%d() {\n%s}\n", i, strings.Repeat(some, steps))
+	}
+
+	fmt.Fprintf(&text, "func call%d() {}\n\n//tla:model\nfunc model() { call0() }\n", functions)
+
+	prog := program{name: "", text: text.String(), others: nil}
+	if rounds := len(translations(t, prog, steps)); rounds > most {
+		t.Errorf("it took %d rounds, want at most %d", rounds, most)
 	}
 }
 
