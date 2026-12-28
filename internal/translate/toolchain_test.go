@@ -75,7 +75,9 @@ func model() { _ = slices.Collect(slices.Values([]int{1})) }
 
 	const steps = 1000
 
-	opts := translate.Options{Wide: false, Steps: steps, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
+	opts := translate.Options{
+		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+	}
 
 	_, err = pkg.Translate(pkg.Models[0], opts)
 	if err != nil {

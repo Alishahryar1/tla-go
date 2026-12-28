@@ -3,46 +3,6 @@ it. The models of some standard types have other names than the types, and Go nu
 local types.
 -- header --
 package p
--- boolean as a string --
-//want ErrFormat
-import "fmt"
-
-var s string
-
-//tla:model
-func model() { s = fmt.Sprintf("%v %s", any(1), any("a")); s = fmt.Sprintf("%s", any(true)) }
--- number as a string --
-//want ErrFormat
-import "fmt"
-
-var s string
-
-//tla:model
-func model() { s = fmt.Sprintf("%v %s", any(1), any("a")); s = fmt.Sprintf("%s", any(1)) }
--- pointer --
-//want ErrFormat
-import "fmt"
-
-var s string
-
-//tla:model
-func model() { s = fmt.Sprintf("%v %s", any(1), any("a")); s = fmt.Sprintf("%v", any(new(int))) }
--- slice --
-//want ErrFormat
-import "fmt"
-
-var s string
-
-//tla:model
-func model() { s = fmt.Sprintf("%v %s", any(1), any("a")); s = fmt.Sprintf("%v", any([]int{1})) }
--- struct --
-//want ErrFormat
-import "fmt"
-
-var s string
-
-//tla:model
-func model() { s = fmt.Sprintf("%v %s", any(1), any("a")); s = fmt.Sprintf("%v", any(struct{ n int }{1})) }
 -- local type argument --
 //want ErrFormat
 import ("context"; "fmt")

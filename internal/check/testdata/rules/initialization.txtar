@@ -144,7 +144,7 @@ func model() { done = x == 5 }
 //tla:invariant
 func notDone() bool { return !done }
 -- by a method called elsewhere --
-//want unsupported
+//want invariant
 type str struct{}
 func (str) String() string { x = 5; return "" }
 var text = fmt.Append(nil, str{})

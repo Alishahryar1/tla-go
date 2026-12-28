@@ -29,8 +29,11 @@ func isReflectCall(function *ssa.Function, name string) bool {
 	return function.Pkg != nil && function.Pkg.Pkg.Path() == shimPath+pathReflect && function.Name() == name
 }
 
-// inReflect reports whether function, of a replacement, is in that of reflect.
-func inReflect(function *ssa.Function) bool {
+// inReflect reports whether function is in the replacement of package reflect.
+func inReflect(function *ssa.Function) bool { return inPackage(function, shimPath+pathReflect) }
+
+// inPackage reports whether function is in the package at path.
+func inPackage(function *ssa.Function, path string) bool {
 	if function.Origin() != nil {
 		function = function.Origin()
 	}
@@ -39,7 +42,7 @@ func inReflect(function *ssa.Function) bool {
 		function = function.Parent()
 	}
 
-	return function.Pkg != nil && function.Pkg.Pkg.Path() == shimPath+pathReflect
+	return function.Pkg != nil && function.Pkg.Pkg.Path() == path
 }
 
 // reflectText returns what a step in the replacement of reflect does.
@@ -74,9 +77,15 @@ func isCast(call *ssa.CallCommon) bool {
 	return function != nil && function.Origin() != nil && isReflectCall(function.Origin(), "cast")
 }
 
-// cast translates such a call. A time can then be where the types of variables do not tell.
+// cast translates such a call. A time can then be where the types of variables do not tell. That can
+// make a program that runs forever have endless states, so code that may never run does not do so.
 func (c *compiler) cast(cur *run, call *ssa.Call) string {
-	c.uses.clock.mixed, c.uses.anyKind = true, true
+	if c.mayWait() && c.uses.clock.used && !c.uses.clock.mixed {
+		panic(tooSoon{})
+	}
+
+	c.uses.clock.mixed = c.uses.clock.mixed || !c.mayWait()
+	c.uses.anyKind = true
 
 	return c.bind(cur, call, c.operand(cur, call.Call.Args[0], c.pos(call)))
 }

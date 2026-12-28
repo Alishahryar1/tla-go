@@ -149,7 +149,7 @@ func (p *Package) load(paths []string) error {
 		}
 	}
 
-	err = p.addShims(imports, newGenerator(pkgs))
+	err = p.addShims(imports, newGenerator(pkgs, p.graph.standard))
 	if err != nil {
 		return err
 	}

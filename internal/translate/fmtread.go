@@ -14,43 +14,32 @@ type reader struct {
 	names   int  // how many variables the code has
 }
 
-// readArg adds code that reads an argument, or returns why it cannot.
-func (f *formatter) readArg(verb string, typ types.Type, param, val string) string {
+// readArg adds code that reads an argument.
+func (f *formatter) readArg(verb string, typ types.Type, param, val string) {
 	letter := verb[len(verb)-1]
 	goSyntax := letter == 'v' && strings.Contains(verb, "#")
-
-	if _, basic := typ.Underlying().(*types.Basic); !basic && f.hasFormatter() {
-		return fmt.Sprintf("%%%s for a value that may format itself", verb)
-	}
-
 	read := &reader{f, strings.IndexByte("vsqxX", letter) >= 0 && !goSyntax, 0}
 
-	if holdsAny(typ) {
-		f.body.WriteString("\t" + read.dynamic(param) + "\n")
-
-		return ""
+	code, known := "", false
+	if f.req.knows(typ) && !types.IsInterface(typ) && !formatsAlone(typ) {
+		code, known = read.value(typ, val, true, 0)
 	}
 
-	code, ok := read.value(typ, val, true, 0)
-	if !ok || goSyntax && hasMethod(typ, "GoString", types.Typ[types.String]) {
-		return fmt.Sprintf("%%%s for a value of type %s", verb, shortName(typ))
-	}
-
-	if code != "" {
+	switch {
+	case !known || goSyntax && hasMethod(typ, "GoString", types.Typ[types.String]):
+		fmt.Fprintf(&f.body, "\tprint_Arg(%q, %s)\n", "%"+verb, param)
+	case code != "":
 		fmt.Fprintf(&f.body, "\t%s, _ := %s.(%s)\n\t%s\n", val, param, f.alias(typ), code)
 	}
-
-	return ""
 }
 
-// dynamic reads the value in an interface. The check fails if it is one that would
-// need code of its own.
+// dynamic reads the value in an interface.
 func (r *reader) dynamic(val string) string {
 	if r.methods {
 		return printer + "V(" + val + ")"
 	}
 
-	return "if " + val + " != nil { basicText(" + val + ") }"
+	return printer + `Arg("%d", ` + val + ")"
 }
 
 // value returns code that reads what fmt shows of val, a variable or a part of one.
@@ -138,7 +127,7 @@ func (r *reader) method(typ types.Type, val string) (string, bool) {
 		code = fmt.Sprintf("if %s != nil { %s }", val, code)
 	}
 
-	return code, r.known(typ, name)
+	return code, true
 }
 
 // elements reads the elements of a slice or an array.

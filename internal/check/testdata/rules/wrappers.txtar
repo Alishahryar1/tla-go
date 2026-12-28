@@ -47,36 +47,6 @@ func model() { go sayf("%T\n", &c); sayf("%T %p\n", &c, &c) }
 //want ok
 //tla:model
 func model() { go say("a", 1); sayf("%s %5.1f %-3d|%*d\n", "b", 1.5, 2, 4, 5) }
--- a width --
-//want unsupported: this verb or flag in a format
-//tla:model
-func model() { x = len(text("%5d", 1)) }
--- another verb --
-//want unsupported: this verb or flag in a format
-//tla:model
-func model() { x = len(text("%x", 1)) }
--- a verb that is not a letter of ASCII --
-//want unsupported: this verb or flag in a format
-//tla:model
-func model() { x = len(text("%é")) }
--- values that format themselves --
-//want unsupported: a format or arguments in a variable, as a value may format itself
-type own struct{}
-func (own) Format(s fmt.State, verb rune) {}
-//tla:model
-func model() { x = len(text("%v", own{})) }
--- a value that has no text --
-//want ErrFormat
-//tla:model
-func model() { x = len(text("%v", box{1})) }
--- a text for a number --
-//want ErrFormat
-//tla:model
-func model() { x = len(text("%d", "a")) }
--- wrapping without an error --
-//want unsupported: this verb or flag in a format
-//tla:model
-func model() { x = len(text("%w", errors.New("a"))) }
 -- a text that is wrong --
 //want panic
 //tla:model

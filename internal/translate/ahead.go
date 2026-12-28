@@ -271,7 +271,7 @@ func (a *ahead) compute(val ssa.Value) bool {
 func worksOut(call *ssa.Call) bool {
 	function := call.Call.StaticCallee()
 
-	return typeArgument(&call.Call) != nil || isCast(&call.Call) ||
+	return typeArgument(&call.Call) != nil || isCast(&call.Call) || isField(&call.Call) ||
 		function != nil && isShim(function) && len(function.Blocks) == 0 &&
 			slices.Contains([]string{
 				dateCall, eraCall, "offset", "timeAt", "mark", typeInCall, numberOfCall, asTypeCall,

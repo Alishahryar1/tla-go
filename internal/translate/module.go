@@ -42,11 +42,14 @@ type Options struct {
 	// for it, unless the model needs such integers in any case.
 	Wide bool
 	// Steps is how many steps to translate from the start, the nearest first. If TLC gets to
-	// another one, it fails with a FarError. After that, they are at least as many near its
-	// places, in Around, besides the ones in Ran, which has the places where goroutines have
-	// been in any check so far.
+	// another one, it fails with a FarError. After that, they are more near its places, in
+	// Around, and then near the Others, where goroutines were or are about to go on. That is
+	// besides the ones in Ran, which has the places where goroutines have been in any check so
+	// far. The more Rounds there have been, the more they are.
 	Steps  int
+	Rounds int
 	Around []string
+	Others [][]string
 	Ran    map[string]bool
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
@@ -131,6 +134,7 @@ Running(g) == Len(stacks[g]) > 0
 Last(s) == s[Len(s)]
 Front(s) == SubSeq(s, 1, Len(s) - 1)
 Pcs(stack) == [i \in DOMAIN stack |-> stack[i].pc]
+Stacks == [g \in Goroutines |-> Pcs(stacks[g])]
 Return(below, val) ==
   IF Len(below) = 0 THEN below ELSE [below EXCEPT ![Len(below)].ret = val]
 Store(m, addr, val) ==
@@ -369,6 +373,7 @@ Started == Len(stacks) > 0 /\ (Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q)
 	writeChannelRules(&out, m.c.receivers)
 
 	m.c.writeStops(&out)
+	m.c.writeUnseen(&out)
 
 	if m.c.chains {
 		m.writeChains(&out)

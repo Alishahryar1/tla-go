@@ -74,6 +74,17 @@ func Pool_Put(p *sync.Pool, x any) {
 	}
 }
 
+// fresh and drop stand for Get and Put in the standard library, which does not care which item it
+// gets: it always gets a new one.
+func fresh(p *sync.Pool) any {
+	if p.New == nil {
+		return nil
+	}
+	return p.New()
+}
+
+func drop(p *sync.Pool, x any) {}
+
 // join adds the goroutine to those that wait for c, and wait waits until it is
 // none of them. The translator knows them, and signal and wakeAll, which remove
 // the first or all.
