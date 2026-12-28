@@ -7,7 +7,7 @@ import (
 
 // Model cancels a function that runs in the background.
 //
-// want 3621 states
+// want 440 states
 //
 //tla:model
 func Model() {

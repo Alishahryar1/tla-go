@@ -33,6 +33,8 @@ type Options struct {
 	Jar     string // path to tla2tools.jar
 	Workers int    // TLC worker threads; 0 means 1, which gives the shortest trace
 	SpecDir string // if set, the generated TLA+ is kept here
+	// EveryOrder tries every order of the steps, see translate.Options.
+	EveryOrder bool
 }
 
 // Result is the outcome of checking one model. A nil Violation means that every
@@ -50,6 +52,8 @@ type Violation struct {
 	Steps []Step
 	// Pending is what each unfinished goroutine was about to do at the end.
 	Pending []Step
+	// Race has the two accesses of a data race. If one came first, it is the first.
+	Race []Step
 }
 
 // Step is one step of one goroutine. Goroutine 1 runs the model function.
@@ -114,7 +118,10 @@ func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function, opts Options) (Result, error) {
 	const steps = 500 // most models have less than half of that
 
-	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: map[string]translate.UnsupportedError{}}
+	how := translate.Options{
+		Wide: false, Steps: steps, Around: nil, Unset: map[string]translate.UnsupportedError{},
+		EveryOrder: opts.EveryOrder,
+	}
 
 	for {
 		spec, err := pkg.Translate(model, how)

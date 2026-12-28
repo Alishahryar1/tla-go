@@ -52,7 +52,7 @@ func model() { x = size(true) }`,
 
 			const steps = 1000
 
-			opts := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil}
+			opts := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil, EveryOrder: false}
 
 			spec, err := pkg.Translate(pkg.Models[0], opts)
 			if err != nil {

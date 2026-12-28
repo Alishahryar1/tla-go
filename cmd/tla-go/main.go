@@ -108,7 +108,7 @@ type options struct {
 
 // parse reads the arguments. If they are wrong, it writes why and returns errUsage.
 func parse(args []string, stderr io.Writer) (*options, error) {
-	opts := &options{dir: ".", timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: ""}}
+	opts := &options{dir: ".", timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false}}
 
 	flags := flag.NewFlagSet("tla-go "+checkCommand, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -170,15 +170,27 @@ func report(out *strings.Builder, result check.Result, dir string) {
 		fmt.Fprintf(out, "  %2d. %s   %s\n", i+1, line(step, dir), values(step.Vars))
 	}
 
-	if violation.Kind != check.Invariant && len(violation.Pending) > 0 {
-		out.WriteString("\n  now stuck or about to run:\n")
-
-		for _, step := range violation.Pending {
-			fmt.Fprintf(out, "      %s\n", line(step, dir))
-		}
+	switch violation.Kind {
+	case check.Invariant: // the steps say it all
+	case check.DataRace:
+		writeSteps(out, "nothing orders these two", violation.Race, dir)
+	case check.Deadlock, check.BadUnlock, check.Panic:
+		writeSteps(out, "now stuck or about to run", violation.Pending, dir)
 	}
 
 	out.WriteString("\n")
+}
+
+func writeSteps(out *strings.Builder, title string, steps []check.Step, dir string) {
+	if len(steps) == 0 {
+		return
+	}
+
+	fmt.Fprintf(out, "\n  %s:\n", title)
+
+	for _, step := range steps {
+		fmt.Fprintf(out, "      %s\n", line(step, dir))
+	}
 }
 
 func line(step check.Step, dir string) string {

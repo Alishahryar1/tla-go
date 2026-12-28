@@ -16,6 +16,7 @@ type step struct {
 	addr  string // what an operation on memory uses
 
 	accesses []string // to memory, see access
+	forgets  bool     // whether touched leaves out the accesses, see Options.EveryOrder
 	born     string   // first state of the started goroutine, if any
 	next     string   // new state of the goroutine and of memory
 
@@ -171,7 +172,7 @@ func (t *transition) runWhole() bool {
 
 		text, t.accesses = t.c.bulk(t.cur, t.instr)
 		t.next = text + t.c.walk(t.cur, t.spot.next())
-	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext):
+	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext, SyncMapNext):
 		if next, ok := t.instr.(*ssa.Next); ok {
 			t.picks = t.c.picks(t.cur, next)
 		}

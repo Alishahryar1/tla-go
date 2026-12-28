@@ -169,7 +169,7 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 	case "readClock", "nanosecond":
 		return c.readTime(cur, call, name, arg(0)), true
 	case "mark", "elapse":
-		return changeClock(cur, name, arg(0)), true
+		return c.changeClock(cur, name, arg(0)), true
 	}
 
 	if name == "isRunning" {
@@ -199,12 +199,17 @@ func (c *compiler) readTime(cur *run, call *ssa.Call, name, arg string) string {
 }
 
 // changeClock marks a deadline, or moves the clock to one.
-func changeClock(cur *run, name, to string) string {
+func (c *compiler) changeClock(cur *run, name, moment string) string {
 	switch {
 	case name == "elapse":
-		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, to))
+		// Others notice that, so it has to be a step of its own, see plainOps.
+		if cur.mode == stepping && cur.atomic == 0 {
+			c.unsupportedf(cur.top().fn.Pos(), "moving the clock (internal error: outside an atomic function)")
+		}
+
+		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, moment))
 	case cur.mode == stepping:
-		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, to))
+		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, moment))
 	default:
 		return ""
 	}

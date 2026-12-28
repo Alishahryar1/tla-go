@@ -251,3 +251,26 @@ func work(id int) {
 
 //tla:model
 func model() { for id := range 3 { go work(id) } }
+-- race with an earlier access --
+package p
+
+import "sync"
+
+var mu sync.Mutex
+var x, y int
+
+func work() {
+	x = 5
+	x = 6 // this is the last one before the lock
+	mu.Lock()
+	y++
+	mu.Unlock()
+}
+
+//tla:model
+func model() {
+	go work()
+	mu.Lock()
+	y += x
+	mu.Unlock()
+}

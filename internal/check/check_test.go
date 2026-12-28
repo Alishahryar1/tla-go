@@ -36,7 +36,7 @@ func tlcJar(t *testing.T) string {
 func options(t *testing.T) check.Options {
 	t.Helper()
 
-	return check.Options{Jar: tlcJar(t), Workers: 1, SpecDir: ""}
+	return check.Options{Jar: tlcJar(t), Workers: 1, SpecDir: "", EveryOrder: false}
 }
 
 // checkOne checks a package that has exactly one model.

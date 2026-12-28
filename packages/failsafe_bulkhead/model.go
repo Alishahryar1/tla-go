@@ -9,7 +9,7 @@ import (
 
 // Model has two goroutines share a bulkhead that lets in one at a time.
 //
-// want 194 states
+// want 65 states
 //
 //tla:model
 func Model() {

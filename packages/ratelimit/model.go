@@ -5,7 +5,7 @@ import "go.uber.org/ratelimit"
 
 // Model takes twice at once.
 //
-// want 7542 states
+// want 4897 states
 //
 //tla:model
 func Model() {

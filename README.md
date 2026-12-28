@@ -4,7 +4,7 @@
 
 Finds concurrency bugs in Go code. It translates your code to
 [TLA+](https://github.com/tlaplus/tlaplus) and has the TLC model checker try
-every interleaving of its goroutines.
+every interleaving of its goroutines that can matter.
 
 > **Early stage.** Only [part of Go](#what-it-supports) is supported so far. Code
 > that is not supported is an error, never silently ignored.
@@ -73,7 +73,7 @@ FAIL  twoWithdrawals: invariant nonNegative is broken
 With the check and the withdrawal under the same lock, it passes:
 
 ```text
-ok    twoWithdrawals: no violations in any of its 34 states
+ok    twoWithdrawals: no violations in any of its 27 states
 ```
 
 "ok" covers only the scenario you wrote.
@@ -151,6 +151,10 @@ left out. In invariants, unsupported code is always an error.
 - **Results** are the same each time. TLC tells states apart by 64-bit fingerprints, so
   it can take two for one and miss what follows. For a million states, the chance of
   that is less than one in ten million.
+- **Interleavings** differ only in the order of locks, channel operations and whatever
+  else synchronizes goroutines. The order of other steps cannot matter unless there is
+  a data race, which is an error in itself. So of these orders, only one is tried, except
+  for what an invariant can notice and in loops that may never end.
 - **Invariants** may call functions and use loops, for example to check every
   element of a slice. They cannot change anything except what they made themselves,
   such as their own variables, slices and maps.
@@ -227,6 +231,14 @@ left out. In invariants, unsupported code is always an error.
   the model does read what Go reads to print it, so it finds data races there.
 
 ## Contributing
+
+`tla-go` aims to be, with the most important first if two of these conflict:
+
+1. **Correct**: it should miss no bug, report no false one, and say so if it cannot check something.
+2. **Generic**: it should support what Go has, without special cases for any library.
+3. **Deterministic**: the same code should give the same result every time.
+4. **Fast**: checks should be quick enough to run for each change.
+5. **Easy to use**: it should take little to set up, on your machine and in CI.
 
 To run the tests, put `tla2tools.jar` in `.tools/` and run:
 

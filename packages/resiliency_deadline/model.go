@@ -9,7 +9,7 @@ import (
 
 // Model runs work that ends in time or does not.
 //
-// want 97 states
+// want 37 states
 //
 //tla:model
 func Model() {

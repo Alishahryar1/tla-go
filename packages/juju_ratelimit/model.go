@@ -9,7 +9,7 @@ import (
 
 // Model takes the only token twice at once.
 //
-// want 5567 states
+// want 2348 states
 //
 //tla:model
 func Model() {

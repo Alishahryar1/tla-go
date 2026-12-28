@@ -263,6 +263,22 @@ func (w wish) expectViolation(t *testing.T, prog program, violation *check.Viola
 	}
 }
 
+// relevant returns the steps of a report that have to mention what is wrong.
+func relevant(t *testing.T, violation *check.Violation) []check.Step {
+	t.Helper()
+
+	if violation.Kind != check.DataRace {
+		return slices.Concat(violation.Steps, violation.Pending)
+	}
+
+	race := violation.Race
+	if len(race) != 2 || race[0].Goroutine == race[1].Goroutine {
+		t.Fatalf("the data race is between %+v, want two goroutines", race)
+	}
+
+	return race
+}
+
 func (w wish) expectReport(t *testing.T, prog program, violation *check.Violation) {
 	t.Helper()
 
@@ -271,7 +287,7 @@ func (w wish) expectReport(t *testing.T, prog program, violation *check.Violatio
 		files[path.Base(name)] = true
 	}
 
-	shown := slices.Concat(violation.Steps, violation.Pending)
+	shown := relevant(t, violation)
 	actions := make([]string, 0, len(shown))
 
 	for _, step := range shown {

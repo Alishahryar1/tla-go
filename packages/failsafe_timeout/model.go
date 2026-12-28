@@ -11,7 +11,7 @@ import (
 
 // Model runs a function that ends just when its time is up.
 //
-// want 3270 states
+// want 533 states
 //
 //tla:model
 func Model() {

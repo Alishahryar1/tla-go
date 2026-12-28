@@ -74,7 +74,9 @@ func outcome(t *testing.T, dir string) string {
 
 	jar, threads := tlc()
 
-	results, err := check.Check(t.Context(), dir, check.Options{Jar: jar, Workers: threads, SpecDir: ""})
+	opts := check.Options{Jar: jar, Workers: threads, SpecDir: "", EveryOrder: false}
+
+	results, err := check.Check(t.Context(), dir, opts)
 
 	if unsupported, ok := errors.AsType[*translate.UnsupportedError](err); ok {
 		return "unsupported: " + unsupported.What
