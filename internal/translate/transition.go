@@ -37,19 +37,32 @@ type transition struct {
 	cur *run
 }
 
-// step translates the step that starts at place. It returns nil if that is not supported.
+// step translates the step that starts at place. It returns nil if that is not supported, or
+// if it is too soon to tell whether the program gets there.
 func (c *compiler) step(place *point) *step {
-	var result *step
+	var (
+		result *step
+		why    *UnsupportedError
+	)
 
 	receivers := len(c.receivers)
 
-	why := catchUnsupported(func() { result = c.supportedStep(place) })
-	if why != nil {
-		c.receivers = c.receivers[:receivers]
-		c.refused = append(c.refused, refusal{place.pc, c.refuseAt(place, why)})
+	soon := catchTooSoon(func() {
+		why = catchUnsupported(func() { result = c.supportedStep(place) })
+	})
+	if !soon && why == nil {
+		return result
 	}
 
-	return result
+	stop := ""
+	if why != nil {
+		stop = c.refuseAt(place, why)
+	}
+
+	c.receivers = c.receivers[:receivers]
+	c.refused = append(c.refused, refusal{place.pc, stop})
+
+	return nil
 }
 
 func (c *compiler) supportedStep(place *point) *step {

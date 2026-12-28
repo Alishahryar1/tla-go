@@ -33,22 +33,85 @@ func TestGoesOnInTheInnermostFunction(t *testing.T) {
 
 	prog := program{name: "", text: text.String(), others: nil}
 
+	if rounds := len(translations(t, prog, steps)); rounds > most {
+		t.Errorf("the program took %d rounds, want at most %d", rounds, most)
+	}
+}
+
+// TestForgetsWhatDoesNotRun checks that a program with much code that does not run does not
+// get larger with every round.
+func TestForgetsWhatDoesNotRun(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const (
+		parts, steps = 10, 20
+		pair         = "\t\tmu.Lock()\n\t\tmu.Unlock()\n"
+	)
+
+	text := "package p\n\nimport \"sync\"\n\nvar mu sync.Mutex\nvar never bool\n\n//tla:model\nfunc model() {\n" +
+		strings.Repeat("\tif never {\n"+strings.Repeat(pair, steps)+"\t}\n"+strings.Repeat(pair, steps/4), parts) + "}\n"
+
+	all := translations(t, program{name: "", text: text, others: nil}, steps)
+
+	const runs = parts * (steps/2 + 2)
+
+	if last := strings.Count(all[len(all)-1].TLA, "\nAt_"); last > runs+2*steps {
+		t.Errorf("there are %d steps in the end, but only about %d run", last, runs)
+	}
+}
+
+// TestDoesNotInitializeOnAGuess checks that a variable whose initialization runs much code is
+// left out if only code that never runs uses it.
+func TestDoesNotInitializeOnAGuess(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const functions, steps = 20, 20
+
+	var text strings.Builder
+
+	text.WriteString("package p\n\nimport \"sync\"\n\nvar mu, own sync.Mutex\n")
+	text.WriteString("var never bool\nvar large = build0()\n\n")
+
+	for i := range functions {
+		fmt.Fprintf(&text, "func build%d() int { own.Lock(); own.Unlock(); return build%d() }\n", i, i+1)
+	}
+
+	fmt.Fprintf(&text, "func build%d() int { return 1 }\n\n//tla:model\nfunc model() {\n", functions)
+	text.WriteString(strings.Repeat("\tmu.Lock()\n\tmu.Unlock()\n", 2*steps) + "\tif never && large > 0 { panic(1) }\n}\n")
+
+	all := translations(t, program{name: "", text: text.String(), others: nil}, steps)
+
+	if len(all) == 1 || strings.Contains(all[len(all)-1].TLA, "build") {
+		t.Errorf("after %d rounds, the variable is initialized", len(all))
+	}
+}
+
+// translations returns those that it takes to check prog, which has no violations.
+func translations(t *testing.T, prog program, steps int) []*translate.Spec {
+	t.Helper()
+
 	pkg, err := translate.Load(t.Context(), prog.write(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil, EveryOrder: false}
+	how := translate.Options{Wide: false, Steps: steps, Around: nil, Ran: nil, Unset: nil, EveryOrder: false}
 
-	for range most {
+	var all []*translate.Spec
+
+	for {
 		spec, err := pkg.Translate(pkg.Models[0], how)
 		if err != nil {
 			t.Fatal(err)
 		}
 
+		all = append(all, spec)
+
 		_, err = tlc.Run(t.Context(), tlcJar(t), writeModule(t, spec.TLA, spec.Config), translate.ModuleName, 1)
 		if err == nil {
-			return
+			return all
 		}
 
 		failed, hasFailed := errors.AsType[*tlc.Error](err)
@@ -61,10 +124,8 @@ func TestGoesOnInTheInnermostFunction(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		how.Around = append(how.Around, far.Places)
+		how.GoOn(far)
 	}
-
-	t.Errorf("the program is not done after %d rounds", most)
 }
 
 // TestEndsBeforeTheTrace checks that nobody waits for a trace that is not used.

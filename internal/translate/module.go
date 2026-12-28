@@ -41,10 +41,13 @@ type Options struct {
 	// Wide is whether integers can have 64 bits. Otherwise TLC fails if one gets too large
 	// for it, unless the model needs such integers in any case.
 	Wide bool
-	// Steps is how many steps to translate from the start, the nearest first, and near the
-	// places of each FarError in Around. TLC fails if it gets to another one.
+	// Steps is how many steps to translate from the start, the nearest first. If TLC gets to
+	// another one, it fails with a FarError. After that, they are at least as many near its
+	// places, in Around, besides the ones in Ran, which has the places where goroutines have
+	// been in any check so far.
 	Steps  int
-	Around [][]string
+	Around []string
+	Ran    map[string]bool
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
@@ -317,7 +320,7 @@ func (m *module) text() string {
 	}
 
 	for _, part := range [...]string{
-		intOperators, durationOperators, bitOperators, ints, m.c.uses.floatRules(), clockOperators, operators,
+		ranOperator, intOperators, durationOperators, bitOperators, ints, m.c.uses.floatRules(), clockOperators, operators,
 		sliceOperators, m.c.uses.textRules(), m.c.uses.runeOperators(), trackOperators,
 		channelOperators, mapOperators, poolOperators, m.c.uses.unhashableOperator(), m.c.uses.timeOperator(),
 		m.c.numberRules(), recovers, ages,
@@ -331,6 +334,7 @@ Init ==
   /\ stacks = <<%s>>
   /\ touched = <<{}>>
   /\ action = <<0, "", 0, 0>>
+  /\ TLCSet(1, {})
 
 Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 

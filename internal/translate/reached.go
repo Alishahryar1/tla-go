@@ -19,15 +19,28 @@ import (
 //
 // In the same way, a large library has far more code than a program gets to. So only the
 // steps near the start are translated at first. If TLC gets to another one, the next
-// translation also has the steps near the places where the running functions go on. It does the
-// same as the one before up to then, so it gets further each time.
+// translation has the steps that ran before that, which the module notes in a register of TLC,
+// and those near the places where the running functions go on. So it does the same as the one
+// before up to then, and gets further each time.
+//
+// What is near is only a guess. So it does not start to use variables whose initialization runs
+// much code, as that could take longer than all the rest. If the program gets to such a step, it
+// has run for the next translation.
 
 // stopped is what TLC fails with, followed by an index of Spec.stops.
 const stopped = "tla-go: stopped at "
 
 // tooFar is what TLC fails with at a step that is not translated, followed by the pcs of
-// the goroutine's stack.
+// the goroutine's stack and those that goroutines have been at.
 const tooFar = "tla-go: too far"
+
+// stopTooFar stops TLC with that because of goroutine g.
+const stopTooFar = "Assert(FALSE, <<\"" + tooFar + "\", [i \\in DOMAIN stacks[g] |-> stacks[g][i].pc], Ran>>)"
+
+// ranOperator has the pcs where goroutines have been. Each thread of TLC notes them for itself.
+const ranOperator = `Ran == UNION {TLCGet("all")[1][i] : i \in DOMAIN TLCGet("all")[1]}
+
+`
 
 var (
 	stopIndex = regexp.MustCompile(stopped + `(\d+)`)
@@ -59,23 +72,32 @@ func (e *UnsetError) Error() string {
 // FarError reports that TLC got to a step that is not translated.
 type FarError struct {
 	Places []string // where the functions that are running then go on, for Options.Around
+	Ran    []string // where goroutines have been, for Options.Ran
 }
 
 func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Places, ", ") }
+
+// GoOn changes o so that the next translation gets further than the one that ended with far.
+func (o *Options) GoOn(far *FarError) {
+	if o.Ran == nil {
+		o.Ran = map[string]bool{}
+	}
+
+	for _, name := range slices.Concat(far.Ran, far.Places) {
+		o.Ran[name] = true
+	}
+
+	o.Around = far.Places
+}
 
 // Reached returns why TLC failed with the given output if it got to code that is not
 // translated: an *UnsupportedError, *UnsetError or *FarError. It is nil if TLC failed for
 // another reason.
 func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
-		pcs := stackOf(stack)
+		stack, ran, _ := strings.Cut(stack, ">>")
 
-		places := make([]string, len(pcs))
-		for i, pc := range pcs {
-			places[i] = s.places[pc]
-		}
-
-		return &FarError{places}
+		return &FarError{Places: s.namesOf(stack), Ran: s.namesOf(ran)}
 	}
 
 	match := stopIndex.FindStringSubmatchIndex(output)
@@ -104,6 +126,18 @@ func (s *Spec) Reached(output string) error {
 	return nil
 }
 
+// namesOf returns the names of the points whose pcs are in text.
+func (s *Spec) namesOf(text string) []string {
+	matches := stackPcs.FindAllStringSubmatch(text, -1)
+
+	names := make([]string, len(matches))
+	for i, match := range matches {
+		names[i] = s.places[match[1]]
+	}
+
+	return names
+}
+
 // stackOf returns the pcs of the stack that text starts with.
 func stackOf(text string) []string {
 	stack, _, _ := strings.Cut(text, ">>")
@@ -126,9 +160,9 @@ type refusal struct {
 
 // writeStops writes NoStop, which stops TLC in a state in which a goroutine is at a step
 // that is not translated. That comes before the steps of all goroutines, as these could
-// depend on it.
+// depend on it. NoStop also notes where the goroutines are, unless all steps are translated.
 func (c *compiler) writeStops(out *strings.Builder) {
-	if len(c.refused) == 0 {
+	if len(c.refused) == 0 && !c.guessed {
 		out.WriteString("NoStop == TRUE\n\n")
 
 		return
@@ -142,28 +176,37 @@ func (c *compiler) writeStops(out *strings.Builder) {
 		pcs[i] = strconv.Quote(step.pc)
 
 		if step.stop != "" {
-			fmt.Fprintf(&why, "IF Last(stacks[g]).pc = %q THEN %s\n    ELSE ", step.pc, step.stop)
+			fmt.Fprintf(&why, "IF pc = %q THEN %s\n      ELSE ", step.pc, step.stop)
 		}
 	}
 
-	fmt.Fprintf(&why, "Assert(FALSE, <<%q, [i \\in DOMAIN stacks[g] |-> stacks[g][i].pc]>>)", tooFar)
+	why.WriteString(stopTooFar)
 	fmt.Fprintf(out, `NotTranslated == {%s}
 NoStop ==
-  \A g \in Goroutines : Running(g) /\ Last(stacks[g]).pc \in NotTranslated =>
-    %s
+  \A g \in Goroutines : Running(g) =>
+    LET pc == Last(stacks[g]).pc IN
+    IF pc \in NotTranslated THEN
+      %s
+    ELSE IF pc \in TLCGet(1) THEN TRUE ELSE TLCSet(1, TLCGet(1) \cup {pc})
 
 `, strings.Join(pcs, ", "), why.String())
 }
 
-// addSteps translates opts.Steps steps from where the program starts, and then more near
-// each of opts.Around. It makes TLC stop at the others.
+// addSteps translates the steps of opts.Ran and then more, near opts.Around or where the program
+// starts. The more have run, the more these are, so that a program that runs for long does not
+// take many rounds. It makes TLC stop at the others.
 func (m *module) addSteps(opts Options) {
-	first := newNearest()
-	first.add(0, m.c.allPoints()...)
-	m.addNearest(first, opts.Steps)
+	if len(opts.Around) == 0 {
+		first := newNearest()
+		first.add(0, m.c.allPoints()...)
+		m.addNearest(first, opts.Steps)
+	} else {
+		m.addRan(opts.Ran)
 
-	for _, places := range opts.Around {
-		m.addNearest(m.stack(places), opts.Steps)
+		m.c.guesses = true
+		defer func() { m.c.guesses = false }()
+
+		m.addNearest(m.stack(opts.Around), growth*max(opts.Steps, len(opts.Ran)))
 	}
 
 	for _, place := range m.c.allPoints() {
@@ -172,6 +215,25 @@ func (m *module) addSteps(opts Options) {
 		}
 	}
 }
+
+// addRan translates the steps that ran before, and those of package initializers, as these run
+// too. Which steps they have depends on the variables that the other steps use.
+func (m *module) addRan(ran map[string]bool) {
+	for again := true; again; { // as each step can lead to more of them
+		again = false
+
+		for _, place := range m.c.allPoints() {
+			if !place.done && (ran[place.name()] || place.alone && m.c.inits[place.block.Parent()] != nil) {
+				m.add(place)
+
+				again = true
+			}
+		}
+	}
+}
+
+// growth is how many steps to translate for each one that has run.
+const growth = 2
 
 // stack returns the points at places, which are those of a stack.
 func (m *module) stack(places []string) *nearest {
@@ -189,8 +251,9 @@ func (m *module) stack(places []string) *nearest {
 }
 
 // later is how much further away a point counts if a call has to return first. The program is
-// about to run the function that is called, and may stay there for long.
-const later = 8
+// about to run the function that is called, and may stay there for long. So this is more than
+// the steps in most functions.
+const later = 200
 
 // nearest holds points by how many steps they are away.
 type nearest struct {
@@ -287,14 +350,47 @@ func (c *compiler) unlessUnsupported(cur *run, translate func() string) string {
 		return translate()
 	}
 
-	var text string
+	var (
+		text string
+		why  *UnsupportedError
+	)
 
-	why := catchUnsupported(func() { text = translate() })
-	if why != nil {
+	soon := catchTooSoon(func() {
+		why = catchUnsupported(func() { text = translate() })
+	})
+
+	switch {
+	case soon:
+		c.guessed = true
+
+		return stopTooFar
+	case why != nil:
 		return c.refuse(cur, why)
+	default:
+		return text
 	}
+}
 
-	return text
+// tooSoon is the panic in code that is translated on a guess, if that would start to use a
+// variable whose initialization takes long.
+type tooSoon struct{}
+
+// catchTooSoon runs translate and reports whether that is too soon.
+func catchTooSoon(translate func()) bool {
+	soon := false
+
+	func() {
+		defer func() {
+			reason := recover()
+			if _, soon = reason.(tooSoon); !soon && reason != nil {
+				panic(reason)
+			}
+		}()
+
+		translate()
+	}()
+
+	return soon
 }
 
 // refuse returns an expression that stops TLC because the program got to unsupported code.
