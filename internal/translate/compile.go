@@ -25,6 +25,10 @@ const (
 	maxInlined  = 6
 )
 
+// maxDefined limits the definitions in a step of code that runs alone. TLC goes through
+// them one by one to look one up, so a step takes time quadratic in their number.
+const maxDefined = 200
+
 // firstCaptured is the index of the first captured variable in a function value. It
 // comes after the number of the function.
 const firstCaptured = 2
@@ -51,6 +55,11 @@ type compiler struct {
 	recovers  bool // whether a goroutine can unwind and the program goes on
 	exits     bool // whether it can do so because of runtime.Goexit
 
+	// Whether the code being translated runs while the packages are initialized, before
+	// there is another goroutine. No one can notice then what it reads and writes, nor
+	// where its steps end.
+	alone bool
+
 	refused []refusal          // the steps that are not translated
 	far     []*point           // whose steps are not translated, at least not yet
 	stops   []UnsupportedError // where steps end, see refuse
@@ -75,6 +84,8 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
 		exits:     uses.exits,
+
+		alone: false,
 
 		refused: nil,
 		far:     nil,
@@ -307,6 +318,15 @@ func (c *compiler) operand(cur *run, val ssa.Value, pos token.Pos) string {
 
 func isInt64(typ types.Type) bool { return types.Identical(typ.Underlying(), types.Typ[types.Int64]) }
 
+// splits reports whether the step can end anywhere, as nothing else can happen there.
+func (c *compiler) splits(cur *run) bool {
+	return c.alone && cur.mode == stepping && cur.atomic == 0
+}
+
+// startsGoroutine notes that the code does so. If it was taken to run alone, the next
+// translation does not do that.
+func (c *compiler) startsGoroutine() { c.uses.early = c.uses.early || c.alone }
+
 // walk translates the code from at to the end of the step. The result is an
 // expression for the new state of the goroutine and memory. For an invariant it
 // is the function's result.
@@ -314,16 +334,16 @@ func (c *compiler) walk(cur *run, here spot) string {
 	var out strings.Builder
 
 	for ; here.index < len(here.block.Instrs); here = here.next() {
-		switch instr := here.instr.(type) {
-		case *ssa.If:
-			if c.skips(cur, instr) { // neither way does anything relevant
+		if c.splits(cur) && len(cur.defined) > maxDefined {
+			return out.String() + c.stop(cur, local, here)
+		}
+
+		if c.passesOver(cur, here.instr) {
+			if _, branches := here.instr.(*ssa.If); branches { // neither way does anything relevant
 				return out.String() + c.jump(cur, here.block, 0)
 			}
-		case *ssa.Jump, *ssa.Return:
-		default:
-			if c.skips(cur, instr) || leftOut(instr) {
-				continue
-			}
+
+			continue
 		}
 
 		var done bool
@@ -344,6 +364,18 @@ func (c *compiler) walk(cur *run, here spot) string {
 	}
 
 	panic("translate: block without a terminator")
+}
+
+// passesOver reports whether the module has nothing for an instruction.
+func (c *compiler) passesOver(cur *run, instr ssa.Instruction) bool {
+	switch inst := instr.(type) {
+	case *ssa.If:
+		return c.skips(cur, inst)
+	case *ssa.Jump, *ssa.Return:
+		return false
+	default:
+		return c.skips(cur, inst) || leftOut(inst)
+	}
 }
 
 func (c *compiler) onlyInSteps(cur *run, pos token.Pos) {
@@ -406,7 +438,7 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 	switch {
 	case cur.mode != stepping && frame.visited[target]:
 		c.unsupportedf(c.pos(start.instr), "a goto into a loop in %s", cur.mode)
-	case cur.mode == stepping && (frame.visited[target] || cur.branches > maxBranches):
+	case cur.mode == stepping && c.endsBefore(cur, target):
 		first := start
 		for isDebug(first.instr) {
 			first = first.next()
@@ -422,6 +454,12 @@ func (c *compiler) follow(cur *run, target *ssa.BasicBlock, vals []string) strin
 	frame.visited[target] = true
 
 	return c.walk(cur, start)
+}
+
+// endsBefore reports whether a step ends before target. Code that runs alone does so where
+// branches meet, so that what follows is not in the module once for each of them.
+func (c *compiler) endsBefore(cur *run, target *ssa.BasicBlock) bool {
+	return cur.top().visited[target] || cur.branches > maxBranches || c.splits(cur) && len(target.Preds) > 1
 }
 
 // enter starts running function in a new frame.
@@ -453,7 +491,8 @@ func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, a
 		if cur.outer+len(cur.frames) > maxDepth {
 			c.unsupportedf(function.Pos(), "recursion in %s", cur.mode)
 		}
-	} else if cur.atomic == 0 && (len(cur.frames) > maxInlined || cur.branches > maxBranches) {
+	} else if cur.atomic == 0 && (len(cur.frames) > maxInlined || cur.branches > maxBranches) ||
+		c.splits(cur) && len(function.Blocks) > 1 {
 		return c.stop(cur, local, start)
 	}
 

@@ -55,6 +55,9 @@ func (c *compiler) supportedStep(place *point) *step {
 	result := new(step)
 	result.point = place
 
+	c.alone = place.alone
+	defer func() { c.alone = false }()
+
 	cur := newRun(stepping, "base", "g")
 	trans := &transition{step: result, c: c, cur: cur}
 
@@ -353,6 +356,8 @@ func (t *transition) try(free, locked string) string {
 }
 
 func (t *transition) spawn() string {
+	t.c.startsGoroutine()
+
 	inst := as[ssa.Go](t.instr)
 	callee, args := t.c.evaluate(t.cur, inst)
 	t.born = t.c.perform(newRun(stepping, noFrames, nextGoroutine), t.spot, &inst.Call, callee, args)
@@ -363,6 +368,8 @@ func (t *transition) spawn() string {
 
 // spawnDone is Add, then a goroutine that calls the function and then Done.
 func (t *transition) spawnDone() string {
+	t.c.startsGoroutine()
+
 	function, made := t.c.started(t.call().Call.Args[1], t.c.pos(t.instr))
 
 	var closure string

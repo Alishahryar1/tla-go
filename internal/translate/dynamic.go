@@ -39,6 +39,7 @@ type usage struct {
 	wide     bool            // whether integers are wide
 	texts    bool            // whether the module needs textOperators
 	floats   bool            // whether the module needs floatOperators
+	early    bool            // whether initialization can start a goroutine
 	random   bool            // whether the program may calculate with random numbers of any size
 	runes    map[string]bool // the functions of package unicode that it needs
 }
@@ -46,7 +47,7 @@ type usage struct {
 func (u *usage) size() int {
 	num := 0
 
-	for _, used := range []bool{u.recovers, u.exits, u.random} {
+	for _, used := range []bool{u.recovers, u.exits, u.early, u.random} {
 		if used {
 			num++
 		}
