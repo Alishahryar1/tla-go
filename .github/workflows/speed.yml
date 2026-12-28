@@ -1,0 +1,44 @@
+name: Speed
+
+# Compares how long checks take before and after a pull request, on the same machine. It is
+# not a required check, since some changes are worth the time.
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  speed:
+    name: speed
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2 # the merge of the pull request, and what it is merged into
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5 # as in ci.yml
+          cache-dependency-path: packages/go.sum
+      - uses: ./.github/actions/tlc
+      - name: Build both versions
+        run: |
+          git worktree add "$RUNNER_TEMP/before" HEAD^1
+          go build -C "$RUNNER_TEMP/before" -o "$RUNNER_TEMP/old" ./cmd/tla-go
+          go build -o "$RUNNER_TEMP/new" ./cmd/tla-go
+      - name: Compare them
+        shell: bash # fails if the script does, not only if tee does
+        run: packages/speed.sh "$RUNNER_TEMP/old" "$RUNNER_TEMP/new" | tee "$RUNNER_TEMP/speed.txt"
+      - name: Show the comparison
+        if: always()
+        run: |
+          {
+            echo '```'
+            cat "$RUNNER_TEMP/speed.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
