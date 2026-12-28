@@ -249,6 +249,13 @@ them, check them before and write down the new numbers:
 cd packages && go test -parallel 4 .
 ```
 
+Each pull request also shows how long checks take before and after it. To compare two
+builds of `tla-go` on your machine, run:
+
+```shell
+packages/speed.sh old/tla-go new/tla-go
+```
+
 Changes reach `main` only through pull requests, which are squashed.
 
 ## License
