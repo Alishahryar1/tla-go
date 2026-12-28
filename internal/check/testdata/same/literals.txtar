@@ -1,4 +1,4 @@
-Functions: globals elements local empty assigned throughPointer results inLoop ofArray
+Functions: globals elements local empty assigned throughPointer results inLoop ofArray changing failing overwritten pointing sparse
 -- programs --
 type inner struct { mu sync.Mutex; k int }
 type store struct {
@@ -38,3 +38,44 @@ func throughPointer() int { p := &store{n: 1}; q := p; *q = store{n: 2}; p.in = 
 func results() int { a := newStore(8); b, err := newStores(); if err != nil { return 0 }; return a.use()*10000 + b.use() + made.use() }
 func inLoop() int { n := 0; for i := range 3 { s := store{n: i}; n = n*7 + s.use() }; return n }
 func ofArray() int { a := [2]store{{n: 1}, {n: 2}}; return a[0].use()*10000 + a[1].use() }
+
+type cell struct { a, b int; next *cell; any any }
+var count int
+func next() int { count++; return count }
+func changing() int {
+	count = 0
+	c := &cell{a: next(), b: next()}
+	xs := []cell{{a: c.a + c.b}, *c, {b: next(), next: &cell{a: next()}, any: next()}}
+	c.a = 50
+	return xs[0].a + xs[1].a*10 + xs[1].b*100 + xs[2].b*1000 + xs[2].next.a*10000 + xs[2].any.(int)*100000
+}
+func failing() (n int) {
+	c := cell{a: 1}
+	zero := count - count
+	defer func() { if recover() != nil { n = c.a*10 + c.b } }()
+	c = cell{a: 2, b: 5 / zero}
+	c.a = 3
+	return 7
+}
+func overwritten() int {
+	var c cell
+	c.a = 1; c.b = c.a + 1; c.a = c.b + 1; p := &c.b; *p += 4
+	var xs [3]int
+	xs[1] = 5; ys := xs; xs[1] = 6; ys[2] = xs[1]
+	return c.a + c.b*10 + xs[1]*100 + ys[1]*1000 + ys[2]*10000
+}
+func pointing() int {
+	in := [2]cell{{a: 1}, {a: 2}}
+	in[0].next, in[1].next = &in[1], &in[0]
+	fill := func(c *cell, n int) { c.a = n; c.b = n + 1 }
+	var own cell
+	fill(&own, 4); fill(in[0].next, 6)
+	return in[0].next.a + in[1].next.a*10 + in[1].b*100 + own.a*1000 + own.b*10000
+}
+func sparse() (n int) {
+	flags := [300]bool{40: true, 41: true, 299: true}
+	pairs := [40][2]int{1: {1, 2}, 30: {3, 4}}
+	for i, f := range flags { if f { n += i } }
+	for i, p := range pairs { n = n*3%100003 + p[0]*i + p[1] }
+	return n
+}

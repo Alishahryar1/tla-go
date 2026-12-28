@@ -342,8 +342,13 @@ func (c *compiler) track(cur *run, addr string, typ types.Type, count string) st
 	return c.trackKinds(cur, addr, c.uses.clock.cellKinds(typ), count)
 }
 
+// tracks reports whether memory notes where cells of these kinds are.
+func (c *compiler) tracks(cur *run, kinds []int) bool {
+	return c.uses.clock.ages() && cur.mode == stepping && anyKind(kinds)
+}
+
 func (c *compiler) trackKinds(cur *run, addr string, kinds []int, count string) string {
-	if !c.uses.clock.ages() || cur.mode != stepping || !anyKind(kinds) {
+	if !c.tracks(cur, kinds) {
 		return ""
 	}
 

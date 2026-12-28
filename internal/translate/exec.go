@@ -37,6 +37,18 @@ const nilPointer = "nil pointer dereference"
 func (c *compiler) exec(cur *run, here spot) (string, bool) {
 	c.checkMixing(here.instr)
 
+	if text, ok := c.hold(cur, here.instr); ok {
+		return text, false
+	}
+
+	made := cur.release(here.instr)
+	text, done := c.execNow(cur, here)
+
+	return made + text, done
+}
+
+// execNow does it for an instruction that may need memory.
+func (c *compiler) execNow(cur *run, here spot) (string, bool) {
 	if op, args := sharedOp(here.instr); op != None {
 		return c.execShared(cur, here, op, args)
 	}
