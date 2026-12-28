@@ -26,6 +26,7 @@ const (
 	Deadlock  Kind = "deadlock"
 	BadUnlock Kind = "unlock of unlocked mutex"
 	Panic     Kind = "panic"
+	Exit      Kind = "exit with an error"
 )
 
 // Options configures Check.

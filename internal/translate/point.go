@@ -21,11 +21,12 @@ type Point struct {
 	Pos  token.Position // not valid for code without source of its own
 	Text string         // what the goroutine does next; empty for local code
 
-	Idle bool // a timer that has not fired: a goroutine that is not one in Go
+	Idle  bool // a timer that has not fired: a goroutine that is not one in Go
+	Fails bool // the program has ended with an error
 
 	cases []string // of a select
 	key   show     // shows a key of the map in a loop, or an item of a pool
-	val   show     // shows the value of a panic
+	val   show     // shows the value of a panic, or the status of a program that fails
 	clock bool     // whether it reads the clock
 
 	random bool // whether it picks a random number
@@ -46,7 +47,7 @@ func (p Point) Next(frame tlc.Value, mem Memory) string {
 // Panics returns what happens at p, given the value of the panic and memory.
 func (p Point) Panics(val tlc.Value, mem Memory) string {
 	if p.val != nil {
-		return p.Text + ": " + p.val(mem, val)
+		return p.Text + p.val(mem, val)
 	}
 
 	return p.Text
@@ -295,7 +296,7 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 	}
 
 	if place.Op.isOneOf(
-		Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive, CondJoin, CondWait, CondSignal, CondBroadcast,
+		Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive, CondJoin, CondWait, CondSignal, CondBroadcast, Exit,
 	) {
 		name := call.Common().StaticCallee().Name()
 		place.key = c.uses.formatItem // for PoolTake

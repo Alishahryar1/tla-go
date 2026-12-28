@@ -26,6 +26,7 @@ import (
 // formatCall is what a function of package fmt or log does.
 type formatCall struct {
 	logs    bool   // whether it is one of package log
+	exits   bool   // whether it ends the program
 	method  bool   // whether it is a method of a Logger
 	panics  bool   // whether it panics with the text
 	writer  bool   // whether its first argument is a writer
@@ -44,7 +45,7 @@ const (
 var printing = regexp.MustCompile(`^fmt\.(P|Fp|Sp)rint(f|ln|)$`)
 
 // logging has those of package log.
-var logging = regexp.MustCompile(`^(log|\(\*log\.Logger\))\.(Print|Panic)(f|ln|)$`)
+var logging = regexp.MustCompile(`^(log|\(\*log\.Logger\))\.(Print|Panic|Fatal)(f|ln|)$`)
 
 // formatOf returns what function does if that is to format text.
 func formatOf(function *types.Func) (formatCall, bool) {
@@ -59,6 +60,7 @@ func formatOf(function *types.Func) (formatCall, bool) {
 
 	if parts := logging.FindStringSubmatch(name); parts != nil {
 		form.logs, form.method, form.panics = true, parts[1] != "log", parts[2] == "Panic"
+		form.exits = parts[2] == "Fatal"
 		form.format, form.line = parts[3] == "f", parts[3] == "ln"
 
 		return form, true
@@ -465,6 +467,8 @@ func (f *formatter) addLogger() {
 // result returns the end of the function, given its writer.
 func (f *formatter) result(writer string) string {
 	switch {
+	case f.call.exits:
+		return "\tExit(1)\n"
 	case f.silent && f.call.logs:
 		return ""
 	case f.silent:

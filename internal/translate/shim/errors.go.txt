@@ -495,3 +495,17 @@ func asType[E error](err error) (e E, ok bool) {
 	}
 	return
 }
+
+// Exit ends the program.
+func Exit(code int) {
+	if code != 0 {
+		fail(code)
+	}
+	quit(code)
+}
+
+// fail ends the program with an error, which the check reports. The translator knows it.
+func fail(code int)
+
+// quit ends the program and all of its goroutines. The translator knows it.
+func quit(code int)

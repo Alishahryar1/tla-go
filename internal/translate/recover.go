@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
+
+	"github.com/Alishahryar1/tla-go/internal/tlc"
 )
 
 // When a function panics, its goroutine runs the pending deferred calls of
@@ -137,6 +139,9 @@ func (c *compiler) unwind(cur *run) string {
 		fmt.Sprintf("ELSE IF Len(f.defers) = 0\nTHEN %s\nELSE ", indent(c.walk(rest, start))) + c.runLast(cur, start)
 }
 
+// goexitCall is the function that Goexit calls in its replacement.
+const goexitCall = "exit"
+
 // exit returns the state after a call of runtime.Goexit at a spot.
 func (c *compiler) exit(cur *run, here spot) string {
 	c.onlyInSteps(cur, c.pos(here.instr))
@@ -147,13 +152,33 @@ func (c *compiler) exit(cur *run, here spot) string {
 		return cur.state(noFrames)
 	}
 
+	return c.throw(cur, c.point(c.callerOf(cur, here).key(exit)), nilInterface)
+}
+
+// fail returns the state after the program ends with a status other than 0 at a spot. Nothing
+// stops that.
+func (c *compiler) fail(cur *run, here spot, status string) string {
+	c.onlyInSteps(cur, c.pos(here.instr))
+
+	key := c.callerOf(cur, here).key(crash)
+	key.why = "exit status "
+
+	place := c.point(key)
+	place.Fails = true
+	place.val = func(mem Memory, val tlc.Value) string { return c.uses.formatValue(mem, val, types.Typ[types.Int], 0) }
+
+	return cur.state(fmt.Sprintf("<<[pc |-> %q, val |-> %s]>>", place.pc, status))
+}
+
+// callerOf returns the call that led from the code of the program to a spot in a replacement.
+func (c *compiler) callerOf(cur *run, here spot) spot {
 	for _, frame := range cur.frames[:len(cur.frames)-1] {
-		if !isShim(frame.fn) { // the caller, rather than the replacement of Goexit
+		if !isShim(frame.fn) {
 			here = frame.at
 		}
 	}
 
-	return c.throw(cur, c.point(here.key(exit)), nilInterface)
+	return here
 }
 
 // throw returns the state after a panic at place with a value, or nil for Goexit.
@@ -303,7 +328,7 @@ func (c *compiler) exitsIn(function *ssa.Function, seen map[*ssa.Function]bool) 
 	}
 
 	seen[function] = true
-	if isShim(function) && function.Name() == "exit" {
+	if isShim(function) && function.Name() == goexitCall {
 		return true
 	}
 

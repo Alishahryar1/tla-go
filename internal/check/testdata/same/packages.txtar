@@ -1,4 +1,4 @@
-Functions: methods interfaces variables errorTypes names generics nested values inGoroutine lists zeroList rings sliceFuncs mapFuncs endOfFile
+Functions: methods interfaces variables errorTypes names generics nested values inGoroutine lists zeroList rings sliceFuncs mapFuncs mapClones endOfFile
 -- programs --
 type count int
 func (c count) scale() int { return 100 } // not the method of shape.Shape
@@ -51,6 +51,37 @@ func sliceFuncs() int {
 	slices.Reverse(s)
 	if !slices.Contains(s, 2) || slices.Equal(s, []int{1}) { return 0 }
 	return s[0]*100 + slices.Index(s, 1)*10 + slices.IndexFunc(s, func(n int) bool { return n < 3 })
+}
+type counts map[string]int
+type inner struct { m map[string][]int; n int }
+func mapClones() (n int) {
+	bit := 1
+	check := func(ok bool) { if ok { n += bit }; bit *= 2 }
+	m := map[string]int{"a": 1, "b": 2}
+	c := maps.Clone(m)
+	c["a"] = 5
+	delete(c, "b")
+	m["c"] = 3
+	check(len(m) == 3 && m["a"] == 1 && len(c) == 1 && c["a"] == 5)
+	var none counts
+	check(maps.Clone(none) == nil)
+	empty := maps.Clone(counts{})
+	check(empty != nil && len(empty) == 0)
+	empty["x"]++
+	check(empty["x"] == 1)
+	shared := inner{map[string][]int{"s": {1, 2}}, 1}
+	other := maps.Clone(shared.m)
+	other["s"][0] = 7
+	other["t"] = nil
+	check(shared.m["s"][0] == 7 && len(shared.m) == 1)
+	for k := range m { copied := maps.Clone(m); delete(copied, k); if len(copied) != 2 { return -1 } }
+	check(maps.Equal(m, maps.Clone(maps.Clone(m))))
+	var v any = maps.Clone(counts{"q": 1})
+	_, isCounts := v.(counts)
+	check(isCounts)
+	keyed := maps.Clone(map[any]inner{1: {nil, 4}, "a": {nil, 5}})
+	check(keyed["a"].n*10+keyed[1].n == 54)
+	return n
 }
 func mapFuncs() int { m := map[string]int{"a": 1}; maps.Copy(m, map[string]int{"b": 2}); maps.DeleteFunc(m, func(k string, v int) bool { return v == 1 }); return m["b"]*10 + len(m) }
 func endOfFile() int { err := fmt.Errorf("read: %w", io.EOF); if errors.Is(err, io.EOF) && err.Error() == "read: EOF" { return 1 }; return 0 }

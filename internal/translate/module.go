@@ -339,7 +339,7 @@ Init ==
   /\ action = <<0, "", 0, 0>>
   /\ TLCSet(1, {})
 
-Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
+Started == Len(stacks) > 0 /\ (Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q)
 
 `, m.c.ahead.memory(), tuple(m.start), m.first.pc)
 	out.WriteString(touchOperators)
@@ -428,7 +428,10 @@ func (s *step) write(out *strings.Builder) {
 
 // writeSingle writes a step that can go only one way.
 func (s *step) writeSingle(out *strings.Builder) {
-	stacks := "[stacks EXCEPT ![g] = next.stack]"
+	stacks, touched := "[stacks EXCEPT ![g] = next.stack]", s.touch("")
+	if s.Op == Exit { // the program has no goroutines any more
+		stacks, touched = noFrames, emptyTuple
+	}
 
 	if s.born != "" {
 		fmt.Fprintf(out, "      born ==\n        %s\n", indentBy(stepMargin, s.born))
@@ -444,7 +447,7 @@ func (s *step) writeSingle(out *strings.Builder) {
 	}
 
 	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n",
-		stacks, s.touch(""), s.pc)
+		stacks, touched, s.pc)
 }
 
 // access returns an access to count cells of memory from addr on, as TLA+.

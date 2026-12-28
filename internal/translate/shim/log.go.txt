@@ -132,3 +132,33 @@ func Printf(format string, v ...any) {
 	notRedirected()
 	errors.Print_All(v)
 }
+
+func Logger_Fatal(l *log.Logger, v ...any) {
+	Logger_Print(l, v...)
+	errors.Exit(1)
+}
+
+func Logger_Fatalln(l *log.Logger, v ...any) {
+	Logger_Println(l, v...)
+	errors.Exit(1)
+}
+
+func Logger_Fatalf(l *log.Logger, format string, v ...any) {
+	Logger_Printf(l, format, v...)
+	errors.Exit(1)
+}
+
+func Fatal(v ...any) {
+	Print(v...)
+	errors.Exit(1)
+}
+
+func Fatalln(v ...any) {
+	Println(v...)
+	errors.Exit(1)
+}
+
+func Fatalf(format string, v ...any) {
+	Printf(format, v...)
+	errors.Exit(1)
+}
