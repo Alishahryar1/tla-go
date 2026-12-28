@@ -190,17 +190,19 @@ type run struct {
 	maker    string // the goroutine that new variables belong to
 	branches int
 	defined  map[string]bool
-	fresh    map[string]bool // addresses that only this step knows
-	atomic   int             // if not 0, all frames from this one on run in this step
-	outer    int             // how many frames there are around these, see apart
-	pairs    bool            // whether the result is <<value, memory>>
-	setting  ssa.Instruction // of a package initializer, that this code is or runs for, if known
+	fresh    map[string]bool     // addresses that only this step knows
+	parts    map[string][]string // of the tuples that it made, see known.go
+	atomic   int                 // if not 0, all frames from this one on run in this step
+	outer    int                 // how many frames there are around these, see apart
+	pairs    bool                // whether the result is <<value, memory>>
+	setting  ssa.Instruction     // of a package initializer, that this code is or runs for, if known
 }
 
 func newRun(purpose mode, base, maker string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, atomic: 0, outer: 0, pairs: false, setting: nil,
+		defined: map[string]bool{}, fresh: map[string]bool{}, parts: map[string][]string{},
+		atomic: 0, outer: 0, pairs: false, setting: nil,
 	}
 }
 
@@ -215,7 +217,7 @@ func (r *run) push(function *ssa.Function) *frame {
 
 func (r *run) clone() *run {
 	copied := *r
-	copied.defined, copied.fresh = maps.Clone(r.defined), maps.Clone(r.fresh)
+	copied.defined, copied.fresh, copied.parts = maps.Clone(r.defined), maps.Clone(r.fresh), maps.Clone(r.parts)
 	copied.frames = make([]*frame, len(r.frames))
 
 	for i, old := range r.frames {
@@ -285,10 +287,20 @@ func (r *run) state(stack string) string {
 	return fmt.Sprintf("[stack |-> %s, mem |-> %s]", stack, r.mem)
 }
 
-// bind gives val the value expr in the top frame.
+// bind gives val the value expr in the top frame. It returns the text for that, if any.
 func (c *compiler) bind(cur *run, val ssa.Value, expr string) string {
+	if isSimple(expr) {
+		cur.top().env[val] = expr
+
+		return ""
+	}
+
 	text, name := cur.let(c.name(val), expr)
 	cur.top().env[val] = name
+
+	if parts, ok := cur.parts[expr]; ok {
+		cur.parts[name] = parts
+	}
 
 	return text
 }
@@ -306,7 +318,7 @@ func (c *compiler) operand(cur *run, val ssa.Value, pos token.Pos) string {
 	case *ssa.Global:
 		return c.name(c.global(node, pos))
 	case *ssa.Function:
-		return c.funcValue(node, nil, pos)
+		return cur.assemble(c.funcValue(node, nil, pos))
 	}
 
 	expr, ok := cur.top().env[val]
@@ -489,7 +501,7 @@ func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, a
 	}
 
 	for i, captured := range function.FreeVars {
-		frame.env[captured] = fmt.Sprintf("%s[%d]", closure, firstCaptured+i)
+		frame.env[captured] = cur.part(closure, firstCaptured+i)
 	}
 
 	if cur.mode != stepping {
@@ -508,7 +520,7 @@ func (c *compiler) enterHere(cur *run, function *ssa.Function, closure string, a
 
 // ret returns from the top frame.
 func (c *compiler) ret(cur *run, vals []string) string {
-	val := tuple(vals)
+	val := cur.assemble(vals)
 	if len(vals) == 1 {
 		val = vals[0]
 	}

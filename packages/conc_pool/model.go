@@ -5,7 +5,7 @@ import "github.com/sourcegraph/conc/pool"
 
 // Model runs two tasks on one goroutine.
 //
-// want 95 states
+// want 91 states
 //
 //tla:model
 func Model() {

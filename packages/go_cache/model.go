@@ -5,7 +5,7 @@ import cache "github.com/patrickmn/go-cache"
 
 // Model sets a key while it is read and deleted.
 //
-// want 72 states
+// want 71 states
 //
 //tla:model
 func Model() {

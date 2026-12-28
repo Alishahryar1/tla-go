@@ -122,7 +122,7 @@ func (c *compiler) execValue(cur *run, here spot) (string, bool) {
 
 	switch inst := here.instr.(type) {
 	case *ssa.Extract:
-		return c.bind(cur, inst, fmt.Sprintf("%s[%d]", c.operand(cur, inst.Tuple, pos), inst.Index+1)), true
+		return c.bind(cur, inst, cur.part(c.operand(cur, inst.Tuple, pos), inst.Index+1)), true
 	case *ssa.Field:
 		c.checkType(inst.Type(), pos)
 
@@ -153,6 +153,20 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	left, right := c.operand(cur, inst.X, pos), c.operand(cur, inst.Y, pos)
 	c.noTime(inst.X.Type(), pos)
 
+	if result, ok := cur.compareKnown(inst, left, right); ok {
+		return c.bind(cur, inst, result)
+	}
+
+	check, right := c.checkOperands(cur, here, inst, left, right)
+	text := check + c.bind(cur, inst, c.operate(inst.Op, inst.X.Type(), inst.Type(), pos, left, right))
+
+	return text + c.learn(cur, inst, cur.top().env[inst])
+}
+
+// checkOperands returns text that crashes if inst does for the values left and right, and
+// right as the operator takes it.
+func (c *compiler) checkOperands(cur *run, here spot, inst *ssa.BinOp, left, right string) (string, string) {
+	pos := c.pos(inst)
 	check := c.sameTimes(cur, inst.X.Type(), pos, left, right)
 
 	switch divisor := inst.Y; {
@@ -169,9 +183,7 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 		}
 	}
 
-	text := check + c.bind(cur, inst, c.operate(inst.Op, inst.X.Type(), inst.Type(), pos, left, right))
-
-	return text + c.learn(cur, inst, cur.top().env[inst])
+	return check, right
 }
 
 // onlyNamesUnit reports whether inst is a product like time.Duration(n) * time.Nanosecond.
@@ -188,7 +200,7 @@ func (c *compiler) unOp(cur *run, inst *ssa.UnOp) string {
 
 	switch negates := inst.Op == token.SUB; {
 	case inst.Op == token.NOT:
-		return "~" + c.operand(cur, inst.X, pos)
+		return not(c.operand(cur, inst.X, pos))
 	case inst.Op == token.XOR:
 		return c.bitNot(inst.Type(), c.operand(cur, inst.X, pos))
 	case negates && isReal(typ):
@@ -720,7 +732,7 @@ func (c *compiler) makeClosure(cur *run, inst *ssa.MakeClosure) string {
 		captured[i] = c.operand(cur, val, pos)
 	}
 
-	return c.bind(cur, inst, c.funcValue(as[ssa.Function](inst.Fn), captured, pos))
+	return c.bind(cur, inst, cur.assemble(c.funcValue(as[ssa.Function](inst.Fn), captured, pos)))
 }
 
 // execBox puts a value in an interface, unless that is only for a panic that no

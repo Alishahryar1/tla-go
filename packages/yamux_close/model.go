@@ -32,7 +32,7 @@ func (c *conn) Close() error {
 
 // Model closes a session while the other side hangs up.
 //
-// want 6586 states
+// want 6585 states
 //
 //tla:model
 func Model() {
