@@ -47,6 +47,8 @@ const (
 	pathNumbers = "internal/strconv"
 	pathRand    = "math/rand"
 	pathRandV2  = "math/rand/v2"
+	pathCrypto  = "crypto/rand"
+	pathSyscall = "syscall"
 	pathTime    = "time"
 )
 

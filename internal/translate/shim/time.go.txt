@@ -44,10 +44,33 @@ func readClock(lasting bool) time.Duration
 
 // A time is some time after the program started or, if it is not running, after
 // the zero time.
-func isRunning(t time.Time) bool
+func era(t time.Time) int16
 func offset(t time.Time) time.Duration
 func nanosecond(t time.Time) int
-func timeAt(running bool, d time.Duration) time.Time
+func timeAt(era int16, d time.Duration) time.Time
+
+// moment returns the same if d may be longer than half an era.
+func moment(era int16, d time.Duration) time.Time
+
+// later returns the moment d after t.
+func later(t time.Time, d time.Duration) time.Time
+
+// gap returns how long u is before t, which is in another era.
+func gap(t, u time.Time) time.Duration
+
+// date returns a moment in UTC.
+func date(year, month, day, hour, min, sec, nsec int) time.Time
+
+// isRunning reports whether the clock is, or can get, about there.
+func isRunning(t time.Time) bool { return era(t) == 0 }
+
+// marked marks t if the clock can get there, and returns it.
+func marked(t time.Time) time.Time {
+	if isRunning(t) {
+		mark(offset(t))
+	}
+	return t
+}
 
 // farthest returns the longest duration, or the longest negative one.
 func farthest(forward bool) time.Duration
@@ -218,33 +241,33 @@ func atomicReadClock(lasting bool) time.Duration { return readClock(lasting) }
 
 func atomicReadClockForStart(lasting bool) time.Duration { return readClock(lasting) }
 
-func Now() time.Time { return timeAt(true, atomicReadClock(true)) }
+func Now() time.Time { return timeAt(0, atomicReadClock(true)) }
 
 func Since(t time.Time) time.Duration { return Time_Sub(Now(), t) }
 
 func Until(t time.Time) time.Duration { return Time_Sub(t, Now()) }
 
 // startNow is for a time that the program only measures from.
-func startNow() time.Time { return timeAt(true, atomicReadClockForStart(true)) }
+func startNow() time.Time { return timeAt(0, atomicReadClockForStart(true)) }
 
 // These are for calls whose result is used up at once.
-func briefNow() time.Time { return timeAt(true, atomicReadClock(false)) }
+func briefNow() time.Time { return timeAt(0, atomicReadClock(false)) }
 
 func briefSince(t time.Time) time.Duration { return Time_Sub(briefNow(), t) }
 
 func briefUntil(t time.Time) time.Duration { return Time_Sub(t, briefNow()) }
 
 func Time_After(t, u time.Time) bool {
-	if isRunning(t) == isRunning(u) {
+	if era(t) == era(u) {
 		return offset(t) > offset(u)
 	}
-	return isRunning(t)
+	return era(t) > era(u)
 }
 
 func Time_Before(t, u time.Time) bool { return Time_After(u, t) }
 
 func Time_Equal(t, u time.Time) bool {
-	return isRunning(t) == isRunning(u) && offset(t) == offset(u)
+	return era(t) == era(u) && offset(t) == offset(u)
 }
 
 func Time_Compare(t, u time.Time) int {
@@ -257,29 +280,24 @@ func Time_Compare(t, u time.Time) int {
 	return 0
 }
 
-func Time_IsZero(t time.Time) bool { return !isRunning(t) && offset(t) == 0 }
+func Time_IsZero(t time.Time) bool { return Time_Equal(t, time.Time{}) }
 
 func Time_Add(t time.Time, d time.Duration) time.Time {
-	sum := offset(t) + d
-	if isRunning(t) {
-		mark(sum)
-	}
-	return timeAt(isRunning(t), sum)
+	return marked(later(t, d))
 }
 
-// Time_Sub returns the longest duration if one of the two is the zero time,
-// since the other is centuries away from it.
 func Time_Sub(t, u time.Time) time.Duration {
-	if isRunning(t) == isRunning(u) {
+	if era(t) == era(u) {
 		return offset(t) - offset(u)
 	}
-	return farthest(isRunning(t))
+	return gap(t, u)
 }
 
-// These are seconds since 1970. Programs start at a fixed moment in 2023.
+// started is in seconds since 1970: programs start at a fixed moment in 2023. An era has
+// that many seconds.
 const (
 	started = 1_700_000_000
-	zero    = -62_135_596_800
+	period  = 3_989_724_800
 )
 
 const giga = 1_000_000_000
@@ -292,10 +310,7 @@ func unix(t time.Time) (sec, nsec int64) {
 		sec--
 		nsec += giga
 	}
-	if isRunning(t) {
-		return sec + started, nsec
-	}
-	return sec + zero, nsec
+	return sec + started + int64(era(t))*period, nsec
 }
 
 func Time_Unix(t time.Time) int64 {
@@ -327,17 +342,28 @@ func Time_UnixNano(t time.Time) int64 {
 func Unix(sec, nsec int64) time.Time {
 	sec += nsec / giga
 	nsec %= giga
-	const most = 1<<31 - 2
-	if d := sec - started; -most < d && d < most {
+	d := sec - started
+	if -period/2 < d && d < period/2-1 { // the most common ones, in few steps
 		at := time.Duration(d*giga + nsec)
 		mark(at)
-		return timeAt(true, at)
+		return timeAt(0, at)
 	}
-	d := sec - zero
-	if d <= -most || d >= most {
+	if d < -1<<46 || d > 1<<46 {
 		d = 1 << 32 // out of range, which ends the check
+		return timeAt(0, time.Duration(d*giga))
 	}
-	return timeAt(false, time.Duration(d*giga+nsec))
+	era := (d + period/2) / period
+	if d+period/2 < era*period {
+		era--
+	}
+	return marked(moment(int16(era), time.Duration((d-era*period)*giga+nsec)))
+}
+
+func Date(year int, month time.Month, day, hour, min, sec, nsec int, loc *time.Location) time.Time {
+	if loc == nil {
+		panic("time: missing Location in call to Date")
+	}
+	return marked(date(year, int(month), day, hour, min, sec, nsec))
 }
 
 func UnixMilli(msec int64) time.Time { return Unix(msec/1000, msec%1000*1_000_000) }

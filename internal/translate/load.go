@@ -33,6 +33,7 @@ type Package struct {
 
 	graph     graph
 	setBy     map[string][]string     // the packages that set a variable of a standard one, by its name
+	jumps     map[symbol]symbol       // the functions in assembly that only jump to others
 	followed  map[string]*ssa.Package // other packages that are translated, by path
 	library   map[string]bool         // the files of those that are in the standard library
 	set       map[types.Object]string // variables that no Go code sets, and the directive that does
@@ -83,6 +84,7 @@ func (p *Package) load(paths []string) error {
 		calls:      nil,
 		graph:      p.graph,
 		setBy:      p.setBy,
+		jumps:      map[symbol]symbol{},
 		followed:   map[string]*ssa.Package{},
 		library:    map[string]bool{},
 		set:        map[types.Object]string{},
@@ -99,6 +101,11 @@ func (p *Package) load(paths []string) error {
 
 		for _, file := range pkg.Syntax {
 			p.addSet(file, pkg)
+		}
+
+		err = p.addJumps(pkg)
+		if err != nil {
+			return err
 		}
 
 		if index > 0 {

@@ -5,15 +5,18 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"golang.org/x/tools/go/ssa"
 )
 
-// A time.Time is <<TRUE, d>>, the moment d after the program started, or
-// <<FALSE, d>>, which is d after the zero time. The latter is always earlier.
+// A time.Time is <<era, d>>. In era 0, it is the moment d after the program started. An era
+// is 126 years, so that the zero time is the middle of one, and a duration is enough for the
+// rest: d is less than half an era, or as much if it is negative.
 //
 // Only a model that uses such values has a clock, in the cell of memory after
 // the package variables. Reading the clock moves it: to the same moment, or to
@@ -30,7 +33,7 @@ import (
 //	lengths  durations that the program worked out
 //	kinds    which cells of memory have times in them, see ageOperators
 const clockOperators = `NewClock ==
-  [now |-> <<0, 0>>, seen |-> FALSE, marks |-> {}, lengths |-> {}, kinds |-> KnownKinds]
+  [now |-> <<0, 0>>, seen |-> FALSE, marks |-> Dates, lengths |-> {}, kinds |-> KnownKinds]
 \* The longest durations stand for all that are longer. Calculating with them fails.
 Farthest(forward) == IF forward THEN ` + longestDuration + ` ELSE ` + leastDuration + `
 SetClock(m, to, seen) ==
@@ -53,12 +56,50 @@ Elapse(m, to) ==
 NextTick(m, due, every) ==
   LET late == RemDuration(AddDuration(m[1][Clock].now, NegDuration(due)), every)
   IN Deadline(m, AddDuration(every, NegDuration(late)))
+\* Half an era in seconds, and an era in parts of 1600 seconds, of which a day has 54.
+HalfEra == 1994862400
+EraParts == 2493578
+\* The time d after the middle of an era, or before it.
+Moment(era, d) ==
+  IF d[1] >= HalfEra THEN <<era + 1, <<d[1] - HalfEra - HalfEra, d[2]>>>>
+  ELSE IF d[1] < -HalfEra THEN <<era - 1, <<d[1] + HalfEra + HalfEra, d[2]>>>>
+  ELSE <<era, d>>
+\* The moment d after t. The sum of the two durations can be out of range, unless it is
+\* counted from the end of the era.
+Later(t, d) ==
+  LET sign == IF d[1] < 0 THEN -1 ELSE 1
+      sum == AddDuration(AddDuration(t[2], <<-sign * HalfEra, 0>>), d)
+  IN IF (t[2][1] < 0) # (d[1] < 0) THEN Moment(t[1], AddDuration(t[2], d))
+     ELSE IF (sum[1] < 0) = (d[1] < 0) THEN <<t[1] + sign, AddDuration(sum, <<-sign * HalfEra, 0>>)>>
+     ELSE <<t[1], AddDuration(sum, <<sign * HalfEra, 0>>)>>
+\* How long u is before t. Go has no durations of more than 292 years.
+Gap(t, u) ==
+  LET eras == t[1] - u[1] IN
+  IF eras \notin -3..3 THEN Farthest(eras > 0)
+  ELSE IF eras \notin -1..1 THEN Assert(FALSE, "` + RangeError + `")
+  ELSE AddDuration(AddDuration(t[2], <<eras * HalfEra, 0>>), NegDuration(AddDuration(u[2], <<-eras * HalfEra, 0>>)))
+\* The days until 1970 end with March, in years that start with it, so leap days come last.
+DateOf(year, month, day, hour, min, sec, nsec) ==
+  LET secs == sec + nsec \div 1000000000
+      mins == min + secs \div 60
+      hours == hour + mins \div 60
+      months == (month - 1) % 12
+      years == year + (month - 1) \div 12 - (IF months < 2 THEN 1 ELSE 0)
+      days == years * 365 + years \div 4 - years \div 100 + years \div 400
+              + (153 * ((months + 10) % 12) + 2) \div 5 + day + hours \div 24 - 719469
+      rest == (hours % 24) * 3600 + (mins % 60) * 60 + (secs % 60)
+      parts == (days - 19675) * 54 + rest \div 1600 - 50 + EraParts \div 2
+      era == parts \div EraParts
+  IN Moment(era, <<(parts - era * EraParts - EraParts \div 2) * 1600 + (rest % 1600), nsec % 1000000000>>)
 Mark(m, d) ==
   IF Longer(m[1][Clock].now, d) THEN m ELSE [m EXCEPT ![1][Clock].marks = @ \cup {d}]
 `
 
 // zeroTime is the zero value of a time.Time.
-const zeroTime = "<<FALSE, <<0, 0>>>>"
+const (
+	zeroTime = "<<(-16), <<0, 0>>>>"
+	zeroEra  = -16
+)
 
 // isMoment reports whether typ is time.Time or a type that is defined as that. They have
 // the same underlying type, a struct with private fields, that no other type has.
@@ -79,6 +120,7 @@ type clockUse struct {
 	lengths []string // the durations in the code
 	nanos   []int64  // the same in nanoseconds
 	units   []int64  // of times as integers, in nanoseconds
+	dates   []string // the moments in the code that the clock can get to
 	kinds   []string // see ageOperators
 	ticks   bool     // whether the program looks at a time that it received
 	mixed   bool     // whether the program does what the ages of times cannot tell
@@ -96,7 +138,7 @@ func (u *clockUse) size() int {
 		return 0
 	}
 
-	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds)
+	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds) + len(u.dates)
 	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase} {
 		if is {
 			num++
@@ -159,8 +201,15 @@ func (u *clockUse) definitions(addr int) string {
 	lengths := slices.Sorted(slices.Values(u.lengths))
 
 	return fmt.Sprintf("\\* The clock, if the model has one, and the durations in the code.\n"+
-		"Clock == %d\nLengths == {%s}\n", addr, strings.Join(lengths, ", "))
+		"Clock == %d\nLengths == {%s}\nDates == {%s}\n", addr, strings.Join(lengths, ", "),
+		strings.Join(slices.Sorted(slices.Values(u.dates)), ", "))
 }
+
+// Names of functions without a body in the replacement of package time.
+const (
+	dateCall = "date"
+	eraCall  = "era"
+)
 
 // clockCall translates a call of one of the functions that the replacements of
 // packages leave to the translator, if it is about the clock or
@@ -181,13 +230,13 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 		return c.readTime(cur, call, name, arg(0)), true
 	case "mark", "elapse":
 		return c.changeClock(cur, name, arg(0)), true
-	}
-
-	if name == "isRunning" {
+	case dateCall:
+		return c.bind(cur, call, c.date(cur, call)), true
+	case eraCall:
 		c.uses.clock.used = true
 	}
 
-	if val, ok := clockValue(name, cur.mem, arg); ok {
+	if val, ok := clockValue(name, cur, arg); ok {
 		return c.bind(cur, call, val), true
 	}
 
@@ -209,6 +258,72 @@ func (c *compiler) readTime(cur *run, call *ssa.Call, name, arg string) string {
 	return cur.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", cur.mem, arg)) + c.bind(cur, call, "pick")
 }
 
+const (
+	halfEra  = 1_994_862_400 // in seconds
+	period   = 2 * halfEra   // an era
+	farEras  = 4             // so many eras after another time, all are as late for Go
+	partDate = 7             // the numbers of a date
+)
+
+// date returns the moment that a date in UTC is. If the program compares it with the clock,
+// the ages of times do not tell all about them.
+func (c *compiler) date(cur *run, call *ssa.Call) string {
+	c.uses.clock.used = true
+
+	args := make([]string, len(call.Call.Args))
+	nums := make([]int, 0, partDate)
+
+	for i, arg := range call.Call.Args {
+		args[i] = c.count(cur, arg, c.pos(call))
+
+		num, err := strconv.Atoi(strings.Trim(args[i], "()"))
+		if err == nil {
+			nums = append(nums, num)
+		}
+	}
+
+	if len(nums) < partDate {
+		c.uses.clock.mixed = true
+
+		return "DateOf(" + strings.Join(args, ", ") + ")"
+	}
+
+	date := time.Date(nums[0], time.Month(nums[1]), nums[2], nums[3], nums[4], nums[5], nums[6], time.UTC)
+
+	era, rest := inEra(date)
+	if era < math.MinInt16 || era > math.MaxInt16 {
+		c.unsupportedf(c.pos(call), "a date as far away as year %d", date.Year())
+	}
+
+	if era > -farEras && era < farEras {
+		c.uses.clock.mixed = true
+	}
+
+	return cur.assemble([]string{literalInt(era), rest})
+}
+
+// inEra returns the parts of a time.
+func inEra(date time.Time) (int64, string) {
+	since := date.Unix() - started + halfEra
+
+	era := since / period
+	if since < era*period {
+		era--
+	}
+
+	return era, tuple([]string{literalInt(since - era*period - halfEra), literalInt(int64(date.Nanosecond()))})
+}
+
+// comes notes that the clock can get to a moment that is in the code. The program may read
+// the clock before it gets there.
+func (u *clockUse) comes(moment string) {
+	if !slices.Contains(u.dates, moment) {
+		u.dates = append(u.dates, moment)
+	}
+}
+
+func literalInt(num int64) string { return intLiteral(constant.MakeInt64(num)) }
+
 // changeClock marks a deadline, or moves the clock to one.
 func (c *compiler) changeClock(cur *run, name, moment string) string {
 	switch {
@@ -220,6 +335,12 @@ func (c *compiler) changeClock(cur *run, name, moment string) string {
 
 		return cur.setMem(fmt.Sprintf("Elapse(%s, %s)", cur.mem, moment))
 	case cur.mode == stepping:
+		if knownValue.MatchString(moment) {
+			c.uses.clock.comes(moment)
+
+			return ""
+		}
+
 		return cur.setMem(fmt.Sprintf("Mark(%s, %s)", cur.mem, moment))
 	default:
 		return ""
@@ -242,20 +363,29 @@ func (u *clockUse) use(call *ssa.Call, name string) {
 
 // clockValue returns the result of the function called name, given its arguments, if
 // it has no other effect.
-func clockValue(name, mem string, arg func(int) string) (string, bool) {
+func clockValue(name string, cur *run, arg func(int) string) (string, bool) {
+	const (
+		partEra = iota + 1
+		partOffset
+	)
+
 	switch name {
-	case "isRunning":
-		return arg(0) + "[1]", true
+	case eraCall:
+		return cur.part(arg(0), partEra), true
 	case "offset":
-		return arg(0) + "[2]", true
+		return cur.part(arg(0), partOffset), true
 	case "timeAt":
-		return tuple([]string{arg(0), arg(1)}), true
+		return cur.assemble([]string{arg(0), arg(1)}), true
+	case "moment", "later", "gap":
+		operator := map[string]string{"moment": "Moment", "later": "Later", "gap": "Gap"}[name]
+
+		return fmt.Sprintf("%s(%s, %s)", operator, arg(0), arg(1)), true
 	case "farthest":
 		return "Farthest(" + arg(0) + ")", true
 	case "deadline":
-		return fmt.Sprintf("Deadline(%s, %s)", mem, arg(0)), true
+		return fmt.Sprintf("Deadline(%s, %s)", cur.mem, arg(0)), true
 	case "nextTick":
-		return fmt.Sprintf("NextTick(%s, %s, %s)", mem, arg(0), arg(1)), true
+		return fmt.Sprintf("NextTick(%s, %s, %s)", cur.mem, arg(0), arg(1)), true
 	default:
 		return "", false
 	}

@@ -263,7 +263,7 @@ func (c *compiler) fill(cur *run, channel string) string {
 
 	moment := zeroTime // do not keep what nobody looks at
 	if keeps {
-		moment = fmt.Sprintf("<<TRUE, %s[1][Clock].now>>", cur.mem)
+		moment = fmt.Sprintf("<<0, %s[1][Clock].now>>", cur.mem)
 	}
 
 	text := cur.setMem(fmt.Sprintf("[%s EXCEPT !%s.buf = <<%s>>]", cur.mem, place(channel), moment))

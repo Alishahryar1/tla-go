@@ -1,0 +1,48 @@
+Dates of any year, also with numbers that do not fit, are the same moments as in Go.
+Functions: known given eras odd between
+-- programs --
+func mix(times ...time.Time) (n int) {
+	for i, t := range times { n = n*31 + int(t.Unix()%1_000_003) + t.Nanosecond()%1009 + i }
+	return n % 1_000_000_007
+}
+func known() int {
+	return mix(time.Date(2023, 11, 14, 22, 13, 20, 0, time.UTC), time.Date(2009, time.November, 10, 23, 0, 0, 0, time.UTC),
+		time.Date(9999, 12, 31, 23, 59, 59, 999_999_999, time.UTC), time.Date(1, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(1970, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(1601, 1, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(1582, 10, 15, 0, 0, 0, 0, time.UTC), time.Date(2000, 2, 29, 12, 0, 0, 1, time.UTC),
+		time.Date(-400, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2100, 1, 1, 0, 0, 0, 0, time.UTC))
+}
+func date(year, month, day, hour, min, sec, nsec int) time.Time {
+	return time.Date(year, time.Month(month), day, hour, min, sec, nsec, time.UTC)
+}
+func given() (n int) {
+	for _, year := range []int{-401, -1, 0, 1, 1899, 1900, 1969, 1999, 2000, 2024, 2086, 2087, 2100, 9999} {
+		for _, month := range []int{1, 2, 3, 12} { n = (n*31 + mix(date(year, month, 29, 5, 6, 7, 8))) % 1_000_003 }
+	}
+	return n
+}
+func eras() (n int) {
+	times := []time.Time{{}, date(1, 1, 1, 0, 0, 1, 0), date(1900, 1, 1, 0, 0, 0, 0), date(1960, 8, 1, 0, 0, 0, 0), date(2023, 1, 1, 0, 0, 0, 0),
+		date(2023, 1, 1, 0, 0, 0, 1), date(2090, 1, 1, 0, 0, 0, 0), date(2200, 1, 1, 0, 0, 0, 0), date(9999, 12, 31, 0, 0, 0, 0)}
+	for i, a := range times {
+		for j, b := range times {
+			if a.Before(b) != (i < j) || a.After(b) != (i > j) || a.Equal(b) != (i == j) || a.IsZero() != (i == 0) { n++ }
+		}
+	}
+	return n
+}
+func odd() int {
+	return mix(date(2023, 14, 35, 25, 61, 61, 1_000_000_001), date(2023, -14, -35, -25, -61, -61, -1_000_000_001), date(2023, 0, 0, 0, 0, 0, -1),
+		date(2024, 1, 1000, 0, 0, 0, 0), date(1970, 1, 1, 0, 0, 1_700_000_005, 0), date(2023, 1, 1, 1_000_000, 0, 0, 0))
+}
+func between() (n int) {
+	a, b := date(2080, 1, 1, 0, 0, 0, 0), date(2100, 1, 1, 0, 0, 0, 1)
+	for _, ok := range []bool{b.Sub(a) == 7305*24*time.Hour+1, a.Sub(b) == -7305*24*time.Hour-1, a.Add(7305*24*time.Hour).Equal(b.Add(-1)),
+		b.Add(-7305*24*time.Hour).Equal(a.Add(1)), date(9999, 1, 1, 0, 0, 0, 0).Sub(a) == 1<<63-1, a.Sub(date(1200, 1, 1, 0, 0, 0, 0)) == 1<<63-1,
+		(time.Time{}).Sub(a) == -1<<63, time.Unix(253_402_300_799, 0).Equal(date(9999, 12, 31, 23, 59, 59, 0)),
+		time.Unix(4_102_444_800, 0).Equal(b.Add(-1)), date(2023, 1, 1, 0, 0, 0, 0).In(time.UTC).Before(time.Now())} {
+		n *= 2
+		if ok { n++ }
+	}
+	return n
+}

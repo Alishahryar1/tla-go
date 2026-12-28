@@ -1,0 +1,64 @@
+Dates are moments that the clock can reach.
+-- header --
+package p
+
+import (
+	"context"
+	"time"
+)
+
+var x int
+var _, _ = time.Now, context.Background
+//tla:invariant
+func zero() bool { return x == 0 }
+-- after it --
+//want invariant
+//tla:model
+func model() { if time.Now().After(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)) { x = 1 } }
+-- long ago --
+//want ok
+//tla:model
+func model() { if time.Now().Before(time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)) { x = 1 } }
+-- at the end of time --
+//want ok
+var end = time.Date(9999, 12, 31, 23, 59, 59, 0, time.UTC)
+//tla:model
+func model() { for { time.Sleep(time.Second); if time.Now().After(end) { x = 1 } } }
+-- the end of a loop --
+//want invariant
+var end = time.Date(2023, 11, 14, 22, 13, 25, 0, time.UTC)
+//tla:model
+func model() { for { time.Sleep(2*time.Second); if time.Now().Sub(end) == time.Second { x = 1 } } }
+-- without a location --
+//want panic
+//tla:model
+func model() { time.Date(2020, 1, 1, 0, 0, 0, 0, nil) }
+-- a year that depends on a branch --
+//want ok
+//tla:model
+func model() { year := 2020; if time.Now().IsZero() { year++ }; if time.Date(year, 1, 1, 0, 0, 0, 0, time.Local).Unix() != 1577836800 { x = 1 } }
+-- a Unix time after now --
+//want invariant
+//tla:model
+func model() { if time.Now().After(time.Unix(1_800_000_000, 0)) { x = 1 } }
+-- a date in a function --
+//want invariant
+func later(year int) time.Time { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC) }
+//tla:model
+func model() { now := time.Now(); if at := later(2030); now.Equal(at) { x = 1 } }
+-- a deadline far away --
+//want ok
+//tla:model
+func model() {
+	end := time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC)
+	ctx, cancel := context.WithDeadline(context.Background(), end); defer cancel()
+	if at, ok := ctx.Deadline(); !ok || !at.Equal(end) { x = 1 }
+	soon, stop := context.WithTimeout(ctx, time.Second); defer stop()
+	if at, _ := soon.Deadline(); !at.Before(end) { x = 1 }
+	<-soon.Done()
+	if soon.Err() != context.DeadlineExceeded { x = 1 }
+}
+-- a deadline long ago --
+//want ok
+//tla:model
+func model() { ctx, cancel := context.WithDeadline(context.Background(), time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)); defer cancel(); if ctx.Err() == nil { x = 1 } }

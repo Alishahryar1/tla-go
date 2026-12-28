@@ -348,12 +348,16 @@ func formatChan(cell tlc.Value, typ types.Type) string {
 func formatTime(cell tlc.Value) string {
 	moment := cell.Items()
 
-	from := "never"
-	if moment[0].Bool() {
-		from = "start"
-	}
+	switch era := int64(moment[0].Int()); era {
+	case 0:
+		return formatMoment("start", moment[1])
+	case zeroEra:
+		return formatMoment("never", moment[1])
+	default:
+		secs, nanos := moment[1].Items()[0].Int(), moment[1].Items()[1].Int()
 
-	return formatMoment(from, moment[1])
+		return time.Unix(started+era*period+int64(secs), int64(nanos)).UTC().Format("2006-01-02 15:04:05.999999999")
+	}
 }
 
 // formatMoment shows the moment that is as long after from as duration.

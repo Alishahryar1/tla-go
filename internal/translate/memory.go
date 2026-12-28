@@ -188,7 +188,7 @@ func (c *compiler) checkType(typ types.Type, pos token.Pos) {
 	}
 
 	if !isAny(typ, isReal, isPointer, aggregate, isBool, isString, isSlice, types.IsInterface, isMap, isChan, isFunc,
-		isMoment) {
+		isMoment, isUnsafePointer) {
 		c.unsupportedf(pos, "values of type %s", typ)
 	}
 }

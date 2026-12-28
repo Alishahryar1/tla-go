@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -69,4 +70,38 @@ func (c *compiler) checkShared(cur *run, pos token.Pos, typ types.Type, addr, nu
 	why := &UnsupportedError{c.pkg.fset.Position(pos), "changing bytes that a string of package unsafe shares"}
 
 	return fmt.Sprintf("IF %s\nTHEN %s\nELSE ", strings.Join(conds, " /\\ "), c.refuse(cur, why))
+}
+
+// convertUnsafe returns the value of a conversion of a pointer to an unsafe one, which is the
+// same address. Such an address is a number only for the system, as nothing else would do the
+// same with it as in Go.
+func (c *compiler) convertUnsafe(cur *run, inst *ssa.Convert) (string, bool) {
+	from, target := inst.X.Type(), inst.Type()
+
+	switch {
+	case isUnsafePointer(target) && isPointer(from):
+		return c.operand(cur, inst.X, c.pos(inst)), true
+	case isUnsafePointer(from) && isInt(target) && c.onlyForSystem(inst):
+		return c.fromInt("1"), true
+	default:
+		return "", false
+	}
+}
+
+// onlyForSystem reports whether val is only an argument of system calls.
+func (c *compiler) onlyForSystem(val ssa.Value) bool {
+	return !slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
+		if isDebug(use) {
+			return false
+		}
+
+		call, ok := use.(*ssa.Call)
+		if !ok {
+			return true
+		}
+
+		function, _ := c.pkg.callee(&call.Call)
+
+		return function == nil || !isShim(function) || function.Pkg.Pkg.Path() != shimPath+pathSyscall
+	})
 }
