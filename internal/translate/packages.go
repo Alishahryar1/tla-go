@@ -102,6 +102,19 @@ func (g graph) importers(path string) []string {
 	return out
 }
 
+// setters returns what those of the graph do. It looks only once, as that reads much code.
+func (p *Package) setters(path, name string) []string {
+	key := path + "." + name
+
+	found, known := p.setBy[key]
+	if !known {
+		found = p.imports().setters(path, name)
+		p.setBy[key] = found
+	}
+
+	return found
+}
+
 // setters returns the packages in the standard library that set the variable called name of
 // the one at path, in order. Unlike others, they are trusted to do that by its name.
 func (g graph) setters(path, name string) []string {
