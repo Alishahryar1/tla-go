@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/token"
 	"go/types"
+	"math/bits"
 	"slices"
 	"strconv"
 	"strings"
@@ -290,9 +291,7 @@ func (c *compiler) choose(
 
 	for num, target := range targets {
 		branch := cur.clone()
-		if len(targets) > 1 {
-			branch.branches++
-		}
+		branch.branches += bits.Len(uint(len(targets) - 1)) // as many as ifs that lead to that many
 
 		body := enter(branch, target.fn)
 		if num < len(targets)-1 { // no other value is possible, so the last needs no test
