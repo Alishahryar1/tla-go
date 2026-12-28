@@ -66,7 +66,10 @@ func (c *compiler) recoverRules() string {
 		return ""
 	}
 
-	var cases, wrappers, sites []string
+	var (
+		cases           []numbered
+		wrappers, sites []string
+	)
 
 	for _, point := range c.allPoints() {
 		if point.kind != resume {
@@ -79,7 +82,7 @@ func (c *compiler) recoverRules() string {
 		}
 
 		if len(deferSites(function)) > 0 {
-			cases = append(cases, fmt.Sprintf("IF f.pc = %q THEN %s", point.pc, c.unwinding(function)))
+			cases = append(cases, numbered{point, c.unwinding(function)})
 		}
 	}
 
@@ -89,13 +92,12 @@ func (c *compiler) recoverRules() string {
 		}
 	}
 
-	slices.Sort(cases)
 	slices.Sort(wrappers)
 	slices.Sort(sites)
 
 	return fmt.Sprintf("\nRecovering == {%s}\nWrappers == {%s}\nUnwinding(f, panic) ==\n  %s\n",
 		strings.Join(sites, ", "), strings.Join(wrappers, ", "),
-		strings.Join(append(cases, "[f EXCEPT !.panic = panic]"), "\n  ELSE ")) + recoverOperators
+		search("f.pc", cases, "[f EXCEPT !.panic = panic]")) + recoverOperators
 }
 
 // unwinding returns what a frame f of function turns into after a panic.
