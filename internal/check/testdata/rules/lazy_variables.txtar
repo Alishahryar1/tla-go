@@ -9,52 +9,52 @@ var never bool
 var x int
 var done bool
 var _ = fmt.Sprint
-var _ = os.Getenv
+var _ = os.TempDir
 var _ sync.Once
 -- not used --
 //want ok
-var host = os.Getenv("HOST")
+var host = os.TempDir()
 
 //tla:model
 func model() { if never { println(host) } }
 -- used --
-//want unsupported: calling os.Getenv, which has no model
-var host = os.Getenv("HOST")
+//want unsupported: calling os.TempDir, which has no model
+var host = os.TempDir()
 
 //tla:model
 func model() { if !never { println(host) } }
 -- used in another goroutine --
-//want unsupported: calling os.Getenv, which has no model
-var host = os.Getenv("HOST")
+//want unsupported: calling os.TempDir, which has no model
+var host = os.TempDir()
 
 //tla:model
 func model() { go func() { x = len(host) }() }
 -- used through another variable --
-//want unsupported: calling os.Getenv, which has no model
-var host = os.Getenv("HOST")
+//want unsupported: calling os.TempDir, which has no model
+var host = os.TempDir()
 var length = len(host)
 
 //tla:model
 func model() { if never { println(host) }; x = length }
 -- another variable not used --
 //want ok
-var host = os.Getenv("HOST")
+var host = os.TempDir()
 var length = len(host)
 
 //tla:model
 func model() { if never { println(host, length) } }
 -- set by init --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 var home string
-func init() { home = "/"; home = os.Getenv("HOME") }
+func init() { home = "/"; home = os.TempDir() }
 
 //tla:model
 func model() { x = len(home) }
 -- set through a pointer --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 var home string
 var at = &home
-func init() { *at = os.Getenv("HOME") }
+func init() { *at = os.TempDir() }
 
 //tla:model
 func model() { x = len(home) }
@@ -76,15 +76,15 @@ var tooLarge = fatalf("more than %d", 5)
 func model() { x = len(tooLarge.err.Error()) }
 -- set by a function with branches --
 //want ok
-func pick(n int) string { for i := range n { if i > 1 { return os.Getenv("HOST") } }; return "" }
+func pick(n int) string { for i := range n { if i > 1 { return os.TempDir() } }; return "" }
 var host = pick(5)
 
 //tla:model
 func model() { if never { println(host) } }
 -- the other variables are set --
 //want invariant
-var host = os.Getenv("HOST")
-var user = os.Getenv("USER")
+var host = os.TempDir()
+var user = os.TempDir()
 var five = 5
 func init() { x = five }
 
@@ -96,7 +96,7 @@ func notDone() bool { return !done }
 -- code that the initialization does not get to --
 //want invariant
 var host = "a"
-func init() { if never { host = os.Getenv("HOST") } }
+func init() { if never { host = os.TempDir() } }
 
 //tla:model
 func model() { done = host == "a" }
@@ -104,8 +104,8 @@ func model() { done = host == "a" }
 //tla:invariant
 func notDone() bool { return !done }
 -- in an invariant --
-//want unsupported: calling os.Getenv, which has no model
-var host = os.Getenv("HOST")
+//want unsupported: calling os.TempDir, which has no model
+var host = os.TempDir()
 
 //tla:model
 func model() { x = 1 }
@@ -116,47 +116,47 @@ func short() bool { return len(host) < 5 }
 //want ok
 var once sync.Once
 var host string
-func init() { once.Do(func() { host = os.Getenv("HOST") }) }
+func init() { once.Do(func() { host = os.TempDir() }) }
 
 //tla:model
 func model() { if never { println(host) } }
 -- set by a Once and used --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 var once sync.Once
 var host string
 var five = 1
-func init() { once.Do(func() { five = 5; host = os.Getenv("HOST") }) }
+func init() { once.Do(func() { five = 5; host = os.TempDir() }) }
 
 //tla:model
 func model() { x = five }
 -- set through a map --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 var ptrs = map[string]*int{"x": &x}
 func size(s string) int { for range 2 { x++ }; return len(s) }
-func init() { *ptrs["x"] = size(os.Getenv("HOST")) }
+func init() { *ptrs["x"] = size(os.TempDir()) }
 
 //tla:model
 func model() { done = x == 2 }
 -- set by a method --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 type loader interface{ load() }
 type env struct{ to *int }
-func (e env) load() { for range 2 { *e.to = len(os.Getenv("HOST")) } }
+func (e env) load() { for range 2 { *e.to = len(os.TempDir()) } }
 var all = []loader{env{&x}}
 func init() { for _, l := range all { l.load() } }
 
 //tla:model
 func model() { done = x == 2 }
 -- next to a goroutine --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 var host string
-func init() { go func() { x = 1 }(); host = os.Getenv("HOST") }
+func init() { go func() { x = 1 }(); host = os.TempDir() }
 
 //tla:model
 func model() { x = len(host) }
 -- panic before it --
 //want panic: too soon
-var host = first() + os.Getenv("HOST")
+var host = first() + os.TempDir()
 func first() string { if !never { panic("too soon") }; return "" }
 
 //tla:model

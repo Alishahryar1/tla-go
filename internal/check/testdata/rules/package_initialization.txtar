@@ -172,7 +172,7 @@ package b
 
 import ("os"; "p/registry")
 
-var home = os.Getenv("HOME")
+var home = os.TempDir()
 func init() { registry.Add("b") }
 -- with code without a model --
 //want unsupported
@@ -190,4 +190,4 @@ package b
 
 import ("os"; "p/registry")
 
-func init() { registry.Add(os.Getenv("HOME")) }
+func init() { registry.Add(os.TempDir()) }

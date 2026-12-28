@@ -208,6 +208,11 @@ func shimText(function string) string {
 		{"atomicPickOf", pickText},
 		{"atomicPickFloat", pickText},
 		{drawStep, "draw a random number"},
+		{"atomicLookupEnv", "read an environment variable"},
+		{"atomicSetenv", "set an environment variable"},
+		{"atomicUnsetenv", "unset an environment variable"},
+		{"atomicClearenv", "clear the environment"},
+		{"atomicEnviron", "read the environment"},
 		{"atomicReadClock", "read the clock"},
 		{"atomicReadClockForStart", "read the clock"},
 	} {

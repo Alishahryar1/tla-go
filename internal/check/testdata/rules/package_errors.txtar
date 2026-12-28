@@ -14,7 +14,7 @@ import ("os"; "sort")
 
 type T struct{ n int }
 func Low(n int) int { if z := make([]complex128, n); z[0] == 1 { return 1 }; return n }
-func Env() string { return os.Getenv("A") }
+func Env() string { return os.TempDir() }
 func Sorted(xs []int) []int { sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] }); return xs }
 -- in the standard library --
 //want unsupported: calling sort.Slice
@@ -37,7 +37,7 @@ func model() { slices.IndexFunc(xs, func(n int) bool { return make([]complex128,
 //tla:model
 func model() { b.Low(4) }
 -- without a model --
-//want unsupported: calling os.Getenv, which has no model
+//want unsupported: calling os.TempDir, which has no model
 //at b.go
 //tla:model
 func model() { b.Env() }
