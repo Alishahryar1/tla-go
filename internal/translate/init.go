@@ -11,7 +11,8 @@ import (
 )
 
 // initFrames returns the frames that initialize the packages, the last one to
-// run first. Goroutine 1 runs them before the model, like any other code.
+// run first. Goroutine 1 runs them before the model, like any other code, except
+// for what the translator has run ahead.
 //
 // Real packages initialize much that a model never uses, often with code that
 // is not supported, such as a call to regexp.MustCompile. That code is skipped,
@@ -29,27 +30,44 @@ func (c *compiler) initFrames() []string {
 		c.inits[init] = rel
 	}
 
-	var frames []string
-
 	c.alone = !c.uses.early
+
 	defer func() { c.alone = false }()
 
-	for i, init := range inits {
-		for _, name := range slices.Sorted(maps.Keys(pkgs[i].Members)) {
-			if global, ok := pkgs[i].Members[name].(*ssa.Global); ok && rel.has(global) {
+	for _, pkg := range pkgs {
+		for _, name := range slices.Sorted(maps.Keys(pkg.Members)) {
+			if global, ok := pkg.Members[name].(*ssa.Global); ok && rel.has(global) {
 				// If it is not supported, whatever uses it finds that too.
 				_ = catchUnsupported(func() { c.global(global, global.Pos()) })
 			}
 		}
-
-		if slices.ContainsFunc(init.Blocks, func(block *ssa.BasicBlock) bool {
-			return slices.ContainsFunc(block.Instrs, func(instr ssa.Instruction) bool { return rel.has(instr) })
-		}) {
-			frames = append(frames, c.record(c.point(startOf(init.Blocks[0]).key(local)), newFrame(init), ""))
-		}
 	}
 
-	return frames
+	return c.runInits(slices.DeleteFunc(inits, func(init *ssa.Function) bool {
+		return !slices.ContainsFunc(init.Blocks, func(block *ssa.BasicBlock) bool {
+			return slices.ContainsFunc(block.Instrs, func(instr ssa.Instruction) bool { return rel.has(instr) })
+		})
+	}))
+}
+
+// runInits runs initializers ahead, from the last one on, and returns the frames for the
+// rest.
+func (c *compiler) runInits(inits []*ssa.Function) []string {
+	c.ahead = c.newAhead()
+
+	var last []string // of the first one that does not get to its end
+
+	for c.alone && len(inits) > 0 && last == nil {
+		last = c.ahead.run(inits[len(inits)-1])
+		inits = inits[:len(inits)-1]
+	}
+
+	frames := make([]string, 0, len(inits)+len(last))
+	for _, init := range inits {
+		frames = append(frames, c.record(c.point(startOf(init.Blocks[0]).key(local)), newFrame(init), ""))
+	}
+
+	return append(frames, last...)
 }
 
 // initialized returns the packages that are initialized, the last one first.
@@ -71,20 +89,6 @@ func (c *compiler) initialized() []*ssa.Package {
 	}
 
 	return pkgs
-}
-
-// zeroMemory returns the memory before initialization.
-func (c *compiler) zeroMemory() string {
-	var cells []string
-	for _, global := range c.uses.globals {
-		cells = append(cells, zeros(elem(global.Type()))...)
-	}
-
-	if c.uses.clock.used {
-		cells = append(cells, "NewClock")
-	}
-
-	return tuple(cells)
 }
 
 // relevance divides the code of the package initializers, and all that it uses,

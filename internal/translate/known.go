@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -65,20 +66,36 @@ func (r *run) kindOf(expr string) (int, bool) {
 	return kind, err == nil
 }
 
-// compareKnown translates the comparison inst if one side is nil or both are known.
-func (r *run) compareKnown(inst *ssa.BinOp, left, right string) (string, bool) {
-	if inst.Op != token.EQL && inst.Op != token.NEQ {
+// operateKnown translates inst if both sides are known, or if it compares with nil.
+func (r *run) operateKnown(inst *ssa.BinOp, left, right string) (string, bool) {
+	typ := inst.X.Type()
+
+	switch {
+	case inst.Op == token.ADD && isString(typ) && isText(left) && isText(right):
+		return left[:len(left)-1] + right[1:], true
+	case inst.Op == token.EQL || inst.Op == token.NEQ:
+		return r.compareKnown(inst, left, right)
+	default:
 		return "", false
 	}
+}
 
+// hasOneText reports whether each value of type typ has only one text when it is known.
+func hasOneText(typ types.Type) bool {
+	return isBasic(typ, types.IsInteger|types.IsString|types.IsBoolean)
+}
+
+// isText reports whether expr is a string that is known.
+func isText(expr string) bool { return strings.HasPrefix(expr, `"`) && knownValue.MatchString(expr) }
+
+func (r *run) compareKnown(inst *ssa.BinOp, left, right string) (string, bool) {
 	typ, equals := inst.X.Type(), inst.Op == token.EQL
 
 	if types.IsInterface(typ) {
 		return r.compareInterfaces(equals, left, right)
 	}
 
-	if !isBasic(typ, types.IsInteger|types.IsString|types.IsBoolean) || !knownValue.MatchString(left) ||
-		!knownValue.MatchString(right) {
+	if !isPointer(typ) && !hasOneText(typ) || !knownValue.MatchString(left) || !knownValue.MatchString(right) {
 		return "", false
 	}
 

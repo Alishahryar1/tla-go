@@ -1,0 +1,136 @@
+Functions: structs pointers nested mapped aliased interfacesInTables functionsInTables arrays replaced afterCode changedLater mixedOrder constants zeroSized unusedParts throughPointers errorTables
+-- programs --
+type span struct { lo, hi uint16; step int64 }
+type table struct { spans []span; next *table; name string }
+type shape interface{ area() int }
+type square struct{ side int }
+type disc struct{ r int }
+func (s square) area() int { return s.side * s.side }
+func (d *disc) area() int { return 3 * d.r * d.r }
+type empty struct{}
+
+var spans = []span{{1, 5, 1}, {lo: 7, hi: 9}, {65534, 65535, -4}}
+func structs() (n int) {
+	for i, s := range spans { n += (i + 1) * (int(s.lo) + int(s.hi)*2 + int(s.step)*3) }
+	return n + len(spans)*cap(spans)
+}
+
+var last = &table{name: "last", spans: []span{{hi: 3}}}
+var first = &table{next: last, name: "first"}
+var same = first.next
+func pointers() (n int) {
+	if first.next == last && same == last { n++ }
+	if last.next == nil && first.spans == nil { n += 2 }
+	same.spans[0].hi = 8
+	return n + int(last.spans[0].hi)*4 + len(first.name)*100
+}
+
+var tree = [2]struct { in [2]table; ok bool }{1: {in: [2]table{{name: "a"}, {name: "bc", spans: spans[1:2]}}, ok: true}}
+func nested() (n int) {
+	if tree[1].ok && !tree[0].ok { n++ }
+	tree[1].in[1].spans[0].lo = 40
+	return n + len(tree[1].in[1].name)*10 + int(spans[1].lo)*100 + cap(tree[1].in[1].spans)*10000
+}
+
+var byName = map[string]*table{"last": last, "first": first, "none": nil}
+var counts = map[int]string{3: "abc", -1: "", 1 << 40: "x"}
+func mapped() (n int) {
+	if byName["last"] == last { n++ }
+	if t, ok := byName["none"]; ok && t == nil { n += 2 }
+	if _, ok := byName["other"]; !ok { n += 4 }
+	delete(byName, "none")
+	return n + len(byName)*10 + len(counts[3])*100 + len(counts[1<<40])*1000 + len(counts)*10000
+}
+
+var digits = [5]int{1, 2, 3, 4, 5}
+var middle = digits[1:3]
+var capped = digits[1:2:3]
+func aliased() (n int) {
+	middle[0] = 20
+	middle = append(middle, 30)
+	capped = append(capped, 7, 8)
+	return digits[1] + digits[2]*2 + digits[3]*10 + len(capped)*1000 + capped[0]*10000 + cap(middle)*1000000
+}
+
+var shapes = []shape{square{2}, &disc{1}, nil, square{side: 5}}
+var anything = map[string]any{"n": 5, "s": "text", "p": &digits, "nil": nil}
+func interfacesInTables() (n int) {
+	for i, s := range shapes { if s != nil { n += (i + 1) * s.area() } }
+	if anything["n"] == 5 && anything["s"] == "text" && anything["p"] == &digits && anything["nil"] == nil { n += 1000 }
+	return n
+}
+
+func double(n int) int { return 2 * n }
+var table1 = map[string]func(int) int{"double": double, "neg": func(n int) int { return -n }, "none": nil}
+var method = square{3}.area
+func functionsInTables() (n int) {
+	if table1["none"] == nil { n++ }
+	return n + table1["double"](5)*10 + table1["neg"](3) + method()*1000
+}
+
+var grid = [3][2]int{{1, 2}, {}, {5}}
+var copied = grid
+func arrays() int { grid[0][1] = 9; return copied[0][1] + copied[2][0]*10 + grid[0][1]*100 + len(grid)*1000 }
+
+var twice = map[string]int{}
+func init() { twice["a"] = 1; twice["b"] = 2; twice["a"] = 3; digits2 = []int{4}; digits2 = []int{6, digits2[0]} }
+var digits2 []int
+func replaced() int { return twice["a"] + twice["b"]*10 + len(twice)*100 + digits2[1]*1000 }
+
+var early = []int{1, 2}
+var sum = add(early)
+var late = []int{sum, 5}
+func add(list []int) (n int) { for _, v := range list { n += v }; list[0] = 10; return n }
+func afterCode() int { return early[0] + sum*100 + late[0]*1000 + late[1]*10000 }
+
+var log = []int{1}
+func note(n int) int { log = append(log, n); return n }
+func init() { log[0] = 5; note(2); log[0]++; note(3) }
+func changedLater() int { return log[0] + len(log)*10 + log[2]*100 }
+
+var c1 = b1 + 1
+var b1 = a1[0] * 2
+var a1 = []int{7}
+func mixedOrder() int { return c1*100 + b1 }
+
+const big = 1 << 62
+var huge = []int64{big, -big - big, 1<<63 - 1}
+var texts = []string{"a\"b\\", "\x00\xff", "日", ""}
+var letters = []rune{'a', '日', -1}
+var flags = [...]bool{3: true}
+func constants() (n int) {
+	if huge[0] == 1<<62 && huge[1] == -1<<63 && huge[2] > huge[0] { n++ }
+	if texts[0] == `a"b\` && len(texts[1]) == 2 && texts[1][1] == 255 && len(texts[2]) == 3 && texts[3] == "" { n += 2 }
+	if letters[1] == 26085 && letters[2] == -1 && len(flags) == 4 && flags[3] && !flags[0] { n += 4 }
+	return n
+}
+
+var nothing = []empty{{}, {}}
+var noTable = []span{}
+var noMap = map[int]int{}
+func zeroSized() (n int) { noMap[1] = 2; if noTable != nil { n++ }; return n + len(nothing)*10 + len(noTable) + len(noMap)*100 }
+
+var _ = []int{note(100)}[0]
+var parts = struct { a []int; b map[int]bool }{a: []int{1}}
+func unusedParts() (n int) { if parts.b == nil { n++ }; return n + len(parts.a)*10 }
+
+var target = new(int)
+var alias = &target
+func init() { **alias = 4; *alias = new(int); *target = 9 }
+var whole = &struct{ in span; list [2]int }{in: span{lo: 1}, list: [2]int{3, 4}}
+var inside, element = &whole.in.lo, &whole.list[1]
+func throughPointers() int { *inside += 6; *element *= 2; return *target + int(whole.in.lo)*10 + whole.list[1]*100 }
+
+var errFull = errors.New("full")
+var errEmpty error = &emptyError{"queue", errFull}
+type emptyError struct { what string; cause error }
+func (e *emptyError) Error() string { return e.what + " is empty" }
+func (e *emptyError) Unwrap() error { return e.cause }
+func newTable(from *table) *table { if from == nil { return &table{name: "new" + "\\" + "\""} }; return &table{next: from, name: from.name + "2"} }
+var made1 = newTable(nil)
+var made2 = newTable(made1)
+func errorTables() (n int) {
+	if errEmpty.Error() == "queue is empty" && errors.Is(errEmpty, errFull) && errFull.Error() == "full" { n++ }
+	if made2.next == made1 && made1.next == nil && made2.name == `new\"2` { n += 2 }
+	return n + len(made2.name)*10
+}

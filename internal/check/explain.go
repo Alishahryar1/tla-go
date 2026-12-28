@@ -35,9 +35,7 @@ func (e *explainer) set(changes tlc.Value) {
 // was about to happen then.
 func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 	expl := &explainer{spec, map[int]token.Position{}, translate.Memory{}}
-	for i, cell := range found.Trace[0]["mem"].Items() {
-		expl.mem[i+1] = cell
-	}
+	expl.set(found.Trace[0]["mem"])
 
 	last := found.Trace[len(found.Trace)-1]
 	kind, rule := broken(spec, found)

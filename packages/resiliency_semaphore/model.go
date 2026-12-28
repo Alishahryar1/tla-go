@@ -9,7 +9,7 @@ import (
 
 // Model has two goroutines that want one ticket.
 //
-// want 1095 states
+// want 1094 states
 //
 //tla:model
 func Model() {

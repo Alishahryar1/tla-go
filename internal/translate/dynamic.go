@@ -23,6 +23,7 @@ import (
 const (
 	nilInterface = "<<0, 0>>"
 	nilFunc      = "<<0>>"
+	newMap       = "NewMap"
 )
 
 // usage is what a model uses.
