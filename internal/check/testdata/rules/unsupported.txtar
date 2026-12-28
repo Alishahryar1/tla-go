@@ -112,7 +112,7 @@ func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%v", []int{1}) }
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Sprintf("%[1]d", x) }
 -- other function of fmt --
-//want unsupported: calling fmt.Append, which has no model
+//want unsupported: calling fmt.Append: values of type complex64
 
 
 //tla:model

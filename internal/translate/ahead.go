@@ -135,7 +135,7 @@ func (a *ahead) follow(here spot, succ int) (spot, bool) {
 
 // callee returns the function that is called if there is nothing special about it.
 func (a *ahead) callee(call *ssa.Call) *ssa.Function {
-	if op, _ := sharedOp(call); op != None || call.Call.StaticCallee() == nil {
+	if op, _ := sharedOp(call); op != None || call.Call.StaticCallee() == nil || typeArgument(&call.Call) != nil {
 		return nil
 	}
 
@@ -266,13 +266,16 @@ func (a *ahead) compute(val ssa.Value) bool {
 	return isSimple(expr) || knownValue.MatchString(expr)
 }
 
-// worksOut reports whether call is of a function without a body, in the replacement of
-// package time, that only calculates with a time.
+// worksOut reports whether call is of a function without a body that only calculates with a
+// time or finds a type.
 func worksOut(call *ssa.Call) bool {
 	function := call.Call.StaticCallee()
 
-	return function != nil && isShim(function) && len(function.Blocks) == 0 &&
-		slices.Contains([]string{dateCall, eraCall, "offset", "timeAt", "mark"}, function.Name())
+	return typeArgument(&call.Call) != nil || function != nil && isShim(function) && len(function.Blocks) == 0 &&
+		slices.Contains([]string{
+			dateCall, eraCall, "offset", "timeAt", "mark", typeInCall, numberOfCall, asTypeCall,
+			"typeInt", "typeBool", "typeText", "typeOther", "partInt", "partBool", "partText", "partOther",
+		}, function.Name())
 }
 
 // runsAhead reports whether instr is one of those that exec knows.

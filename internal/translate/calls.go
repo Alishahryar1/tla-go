@@ -397,8 +397,8 @@ func (g *generator) format(verb rune, typ types.Type, val string) (formatted, bo
 		return formatted{"error", val + ".Error()", true}, g.known(typ, "Error")
 	case verb == 'w' || types.IsInterface(typ):
 		return formatted{"", "", false}, false
-	case hasMethod(typ, "String", types.Typ[types.String]):
-		return formatted{"interface{ String() string }", val + ".String()", true}, g.known(typ, "String")
+	case hasMethod(typ, stringMethod, types.Typ[types.String]):
+		return formatted{"interface{ String() string }", val + ".String()", true}, g.known(typ, stringMethod)
 	default:
 		return g.formatBasic(verb, typ, val)
 	}

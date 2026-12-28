@@ -446,8 +446,12 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 	return c.perform(cur, here, &inst.Call, callee, args), true
 }
 
-// callBuiltin translates the call of a builtin that is not an operation.
+// callBuiltin translates the call of a builtin that is not an operation, or of reflect.TypeFor.
 func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, bool) {
+	if typ := typeArgument(&inst.Call); typ != nil {
+		return c.asType(cur, inst, strconv.Itoa(c.uses.typeNumber(typ))), true
+	}
+
 	builtin, ok := inst.Call.Value.(*ssa.Builtin)
 	if !ok {
 		return "", false
@@ -486,12 +490,10 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (string, bool) {
 	arg := func() string { return c.operand(cur, inst.Call.Args[0], c.pos(inst)) }
 
-	if text, ok := c.callText(cur, inst, name); ok {
-		return text, true
-	}
-
-	if text, ok := c.callMath(cur, inst, name); ok {
-		return text, true
+	for _, translate := range []func(*run, *ssa.Call, string) (string, bool){c.callText, c.callMath, c.callReflect} {
+		if text, ok := translate(cur, inst, name); ok {
+			return text, true
+		}
 	}
 
 	switch name {

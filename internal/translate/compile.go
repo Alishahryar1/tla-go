@@ -63,8 +63,9 @@ type compiler struct {
 	choices   int                                       // how many loops over maps there are in invariants so far
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
 	entries   []entry
-	recovers  bool // whether a goroutine can unwind and the program goes on
-	exits     bool // whether it can do so because of runtime.Goexit
+	recovers  bool            // whether a goroutine can unwind and the program goes on
+	exits     bool            // whether it can do so because of runtime.Goexit
+	tables    map[string]bool // the names of typeTables that the module needs
 
 	// Whether the code being translated runs while the packages are initialized, before
 	// there is another goroutine. No one can notice then what it reads and writes, nor
@@ -101,6 +102,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
 		exits:     uses.exits,
+		tables:    map[string]bool{},
 
 		alone: false,
 

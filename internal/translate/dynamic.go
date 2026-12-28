@@ -33,9 +33,13 @@ type usage struct {
 	globals []*ssa.Global
 	numbers typeutil.Map // of types
 	types   []types.Type // by number, less one
-	boxed   map[int]bool // the numbers of types that are put in interfaces
-	funcs   []*ssa.Function
-	clock   clockUse
+	made    map[int]bool // the numbers of types that only functions of package reflect make
+
+	onlyInTables int // how many of the types only the tables for package reflect have
+
+	boxed map[int]bool // the numbers of types that are put in interfaces
+	funcs []*ssa.Function
+	clock clockUse
 
 	recovers  bool                        // whether a deferred call can stop a panic
 	exits     bool                        // whether a goroutine can call runtime.Goexit
@@ -61,16 +65,22 @@ func (u *usage) size() int {
 		}
 	}
 
-	num += len(u.globals) + len(u.types) + len(u.boxed) + len(u.funcs) + len(u.missing) + len(u.visible)
+	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + len(u.funcs) + len(u.missing) + len(u.visible)
 
 	return num + u.clock.size()
 }
 
 func (u *usage) typeNumber(typ types.Type) int {
 	if number, ok := u.numbers.At(typ).(int); ok {
+		delete(u.made, number)
+
 		return number
 	}
 
+	return u.newNumber(typ)
+}
+
+func (u *usage) newNumber(typ types.Type) int {
 	u.types = append(u.types, typ)
 	u.numbers.Set(typ, len(u.types))
 
@@ -127,16 +137,20 @@ func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
 func (c *compiler) boxAs(cur *run, call *ssa.Call) string {
 	name := constant.StringVal(as[ssa.Const](call.Call.Args[0]).Value)
 	path := strings.TrimPrefix(call.Parent().Pkg.Pkg.Path(), shimPath)
+	number := c.uses.box(c.originalType(path, name, c.pos(call)))
 
+	return cur.assemble([]string{strconv.Itoa(number), c.operand(cur, call.Call.Args[1], c.pos(call)) + "[2]"})
+}
+
+// originalType returns the type called name in a package that is replaced in part.
+func (c *compiler) originalType(path, name string, pos token.Pos) types.Type {
 	original := c.pkg.followed[path]
 	if original == nil {
 		c.require(path)
-		c.unsupportedf(c.pos(call), "package %s", path)
+		c.unsupportedf(pos, "package %s", path)
 	}
 
-	number := c.uses.box(original.Type(name).Type())
-
-	return cur.assemble([]string{strconv.Itoa(number), c.operand(cur, call.Call.Args[1], c.pos(call)) + "[2]"})
+	return original.Type(name).Type()
 }
 
 // typeAssert translates x.(T), returning the text before the rest of the step.
@@ -465,6 +479,7 @@ func newUsage(opts Options) *usage {
 	uses := new(usage)
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
 	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
+	uses.made = map[int]bool{}
 	uses.wide, uses.unset = opts.Wide, opts.Unset
 
 	return uses

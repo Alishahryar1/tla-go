@@ -61,7 +61,7 @@ func (r *reader) value(typ types.Type, val string, top bool, depth int) (string,
 		return "", false
 	}
 
-	if r.methods && (isError(typ) || hasMethod(typ, "String", types.Typ[types.String])) {
+	if r.methods && (isError(typ) || hasMethod(typ, stringMethod, types.Typ[types.String])) {
 		return r.method(typ, val)
 	}
 
@@ -125,7 +125,7 @@ func (r *reader) method(typ types.Type, val string) (string, bool) {
 		return "", true
 	}
 
-	name, needed := "String", "interface{ String() string }"
+	name, needed := stringMethod, "interface{ String() string }"
 	if isError(typ) {
 		name, needed = "Error", "error"
 	}

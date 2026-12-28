@@ -46,9 +46,8 @@ func loadGraph(dir string, how settings) (graph, error) {
 func (g graph) standard(path string) bool { return g[path] != nil && g[path].Module == nil }
 
 // hasModel reports whether the source of the package at path says all that it
-// does. In the standard library, that is not so for packages that use unsafe or
-// reflect: they work with the runtime, which can set their variables and
-// implement their functions.
+// does. In the standard library, that is not so for packages that use unsafe: they
+// work with the runtime, which can set their variables and implement their functions.
 func (g graph) hasModel(path string) bool {
 	pkg := g[path]
 	switch {
@@ -58,7 +57,47 @@ func (g graph) hasModel(path string) bool {
 		return true
 	}
 
-	return pkg.Imports["unsafe"] == nil && pkg.Imports["reflect"] == nil
+	return pkg.Imports["unsafe"] == nil || !slices.ContainsFunc(pkg.GoFiles, usesUnsafe)
+}
+
+// usesUnsafe reports whether the code in file uses package unsafe, or shares a variable with
+// another package. Most files that import it as _ only let others call their functions.
+func usesUnsafe(file string) bool {
+	syntax := parsed(file, parser.ParseComments)
+
+	return slices.ContainsFunc(syntax.Imports, func(spec *ast.ImportSpec) bool {
+		return spec.Path.Value == `"unsafe"` && (spec.Name == nil || spec.Name.Name != "_")
+	}) || slices.ContainsFunc(syntax.Decls, func(decl ast.Decl) bool {
+		general, ok := decl.(*ast.GenDecl)
+
+		return ok && general.Tok == token.VAR && slices.ContainsFunc(general.Specs, func(spec ast.Spec) bool {
+			return slices.ContainsFunc(as[ast.ValueSpec](spec).Names, func(name *ast.Ident) bool {
+				return isLinked(syntax, name.Name)
+			})
+		})
+	})
+}
+
+// isLinked reports whether a comment gives what has this name in the file a name in another
+// package too.
+func isLinked(syntax *ast.File, name string) bool {
+	return slices.ContainsFunc(syntax.Comments, func(group *ast.CommentGroup) bool {
+		return slices.ContainsFunc(group.List, func(comment *ast.Comment) bool {
+			words := strings.Fields(comment.Text)
+
+			return len(words) > 1 && words[0] == "//go:linkname" && words[1] == name
+		})
+	})
+}
+
+// parsed returns the syntax of a file.
+func parsed(file string, how parser.Mode) *ast.File {
+	syntax, err := parser.ParseFile(token.NewFileSet(), file, nil, how|parser.SkipObjectResolution)
+	if err != nil {
+		panic(loadError{err})
+	}
+
+	return syntax
 }
 
 // readable returns the packages that are exceptions to that. They use it only to compare
@@ -69,7 +108,7 @@ func (g graph) hasModel(path string) bool {
 func readable() []string {
 	return []string{
 		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
-		pathSlog, pathCPU, "hash/crc32", "crypto/internal/fips140hash",
+		pathSlog, pathReflect, pathCPU, "hash/crc32", "crypto/internal/fips140hash",
 	}
 }
 
