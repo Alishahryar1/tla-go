@@ -269,16 +269,8 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 		place.Text = ""
 	}
 
-	if place.Op == Write {
-		place.Text = shimWrite(instr.Parent())
-	}
-
-	if place.Op == SyncMapNext {
-		place.Text = "Range of a sync.Map"
-	}
-
-	if isPrinter(instr.Parent()) {
-		place.Text = printText(place.Op, instr)
+	if text := shimStep(place.Op, instr); text != "" {
+		place.Text = text
 	}
 
 	call, ok := instr.(ssa.CallInstruction)
@@ -304,6 +296,22 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 		place.Idle = name == "atomicFire"
 		place.clock = strings.HasPrefix(name, "atomicReadClock")
 		c.describeRandom(place, call)
+	}
+}
+
+// shimStep returns what a step in a replacement does, if that does not depend on what it calls.
+func shimStep(oper Op, instr ssa.Instruction) string {
+	switch function := instr.Parent(); {
+	case isPrinter(function):
+		return printText(oper, instr)
+	case inReflect(function):
+		return reflectText(oper)
+	case oper == Write:
+		return shimWrite(function)
+	case oper == SyncMapNext:
+		return "Range of a sync.Map"
+	default:
+		return ""
 	}
 }
 

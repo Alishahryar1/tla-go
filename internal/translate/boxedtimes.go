@@ -14,7 +14,7 @@ import (
 // boxesTimes reports whether an interface can hold a value with a time in it.
 func (u *usage) boxesTimes() bool {
 	for index, typ := range u.types {
-		if u.boxed[index+1] && hasTime(typ) {
+		if u.isBoxed(index+1) && hasTime(typ) {
 			return true
 		}
 	}
@@ -51,7 +51,7 @@ func (u *usage) timeOperator() string {
 	var cases strings.Builder
 
 	for index, typ := range u.types {
-		if !u.boxed[index+1] {
+		if !u.isBoxed(index + 1) {
 			continue
 		}
 

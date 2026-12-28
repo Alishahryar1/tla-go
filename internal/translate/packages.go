@@ -290,7 +290,7 @@ type loadError struct{ error }
 
 // needsBody makes sure that function can be translated.
 func (c *compiler) needsBody(function *ssa.Function, pos token.Pos) {
-	if len(function.Blocks) > 0 {
+	if hasBody(function) {
 		return
 	}
 

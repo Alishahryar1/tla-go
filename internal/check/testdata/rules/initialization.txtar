@@ -3,11 +3,11 @@ rejected. Skipping it would check a program that starts in the wrong state.
 -- header --
 package p
 
-import ("context"; "errors"; "fmt"; "os"; "runtime"; "sort"; "strings"; "sync"; "sync/atomic")
+import ("context"; "errors"; "fmt"; "os"; "reflect"; "runtime"; "sort"; "strings"; "sync"; "sync/atomic")
 
 var _ sync.Mutex
 var _ atomic.Bool
-var _, _, _, _, _, _, _ = runtime.GC, errors.New, fmt.Sprint, strings.Map, sort.Slice, context.TODO, os.Stderr
+var _, _, _, _, _, _, _, _ = reflect.TypeOf, runtime.GC, errors.New, fmt.Sprint, strings.Map, sort.Slice, context.TODO, os.Stderr
 
 var x int
 var done bool
@@ -316,6 +316,26 @@ func notDone() bool { return !done }
 //want unsupported
 var stats runtime.MemStats
 func init() { runtime.ReadMemStats(&stats); x = int(stats.Alloc) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- with package reflect --
+//want invariant
+func init() { reflect.ValueOf(&x).Elem().SetInt(5) }
+
+//tla:model
+func model() { done = x == 5 }
+
+//tla:invariant
+func notDone() bool { return !done }
+-- with package reflect in a map --
+//want invariant
+var all = map[string]*int{}
+func init() { reflect.ValueOf(all).SetMapIndex(reflect.ValueOf("x"), reflect.ValueOf(&x)) }
+func init() { *all["x"] = 5 }
 
 //tla:model
 func model() { done = x == 5 }

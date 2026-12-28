@@ -427,7 +427,7 @@ func (u *usage) unhashableOperator() string {
 	fmt.Fprintf(&cases, "x[1] \\in {%s} -> TRUE", strings.Join(numbers, ", "))
 
 	for index, typ := range u.types {
-		if !u.boxed[index+1] || !types.Comparable(typ) {
+		if !u.isBoxed(index+1) || !types.Comparable(typ) {
 			continue
 		}
 

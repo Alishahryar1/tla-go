@@ -651,9 +651,12 @@ func (f *formatter) addVerbs(format string) string {
 // printer starts the names of the functions that print to the terminal.
 const printer = "print_"
 
-// isLook reports whether function is the one of the replacement of package errors that
-// reads all elements of a slice.
+// isLook reports whether function is one of a replacement that reads all elements of a slice.
 func isLook(function *ssa.Function) bool {
+	if isReflectCall(function, readCellsCall) {
+		return true
+	}
+
 	origin := function.Origin()
 
 	return origin != nil && isShim(origin) && origin.Name() == "look"

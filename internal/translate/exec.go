@@ -446,10 +446,14 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 	return c.perform(cur, here, &inst.Call, callee, args), true
 }
 
-// callBuiltin translates the call of a builtin that is not an operation, or of reflect.TypeFor.
+// callBuiltin translates the call of a builtin that is not an operation, or of reflect.TypeFor or a cast.
 func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, bool) {
 	if typ := typeArgument(&inst.Call); typ != nil {
 		return c.asType(cur, inst, strconv.Itoa(c.uses.typeNumber(typ))), true
+	}
+
+	if isCast(&inst.Call) {
+		return c.cast(cur, inst), true
 	}
 
 	builtin, ok := inst.Call.Value.(*ssa.Builtin)

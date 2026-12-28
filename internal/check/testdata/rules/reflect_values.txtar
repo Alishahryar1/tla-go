@@ -1,0 +1,103 @@
+Values of package reflect are like those of other code: what they change is shared, and what
+has no model is an error.
+-- header --
+package p
+
+import ("reflect"; "sync"; "time")
+
+type config struct{ Name string; Level int; hidden []func(); inner struct{ X any } }
+type stringer interface{ String() string }
+type word string
+func (w word) String() string { return string(w) }
+type quiet struct{ W word }
+
+var mu sync.Mutex
+var c config
+var x int
+var _ = time.Now
+var _ stringer
+
+//tla:invariant
+func small() bool { return x < 5 }
+-- a race through a field --
+//want data race: write through package reflect
+//tla:model
+func model() { go func() { reflect.ValueOf(&c).Elem().Field(1).SetInt(1) }(); _ = c.Level }
+-- a race through a whole struct --
+//want data race
+//tla:model
+func model() { v := reflect.ValueOf(&c).Elem(); go func() { v.Set(reflect.ValueOf(config{})) }(); _ = c.Level }
+-- a race of a read --
+//want data race: read through package reflect
+//tla:model
+func model() { v := reflect.ValueOf(&c).Elem(); go func() { c.Name = "a" }(); _ = v.Interface() }
+-- other fields --
+//want ok
+//tla:model
+func model() { v := reflect.ValueOf(&c).Elem(); go func() { v.Field(0).SetString("a") }(); v.Field(1).SetInt(3) }
+-- with a lock --
+//want ok
+//tla:model
+func model() {
+	add := func() { mu.Lock(); defer mu.Unlock(); v := reflect.ValueOf(&c).Elem().Field(1); v.SetInt(v.Int() + 1); x = c.Level }
+	go add(); add()
+}
+-- a race in a map --
+//want data race: write a map through package reflect
+//tla:model
+func model() { m := map[string]int{}; v := reflect.ValueOf(m); go func() { v.SetMapIndex(reflect.ValueOf("a"), reflect.ValueOf(1)) }(); _ = len(m) }
+-- a lost update --
+//want invariant
+//tla:model
+func model() {
+	n := 3
+	add := func() { mu.Lock(); v := reflect.ValueOf(&n).Elem().Int(); mu.Unlock(); mu.Lock(); reflect.ValueOf(&n).Elem().SetInt(v + 1); mu.Unlock() }
+	var wg sync.WaitGroup; wg.Go(add); add(); wg.Wait()
+	if n == 4 { x = 5 }
+}
+-- a type that only a field has --
+//want invariant
+//tla:model
+func model() { v := reflect.ValueOf(&quiet{"abcde"}).Elem().Field(0); if s, ok := v.Interface().(stringer); ok { x = len(s.String()) } }
+-- a pointer that only Addr makes --
+//want invariant
+//tla:model
+func model() { v := reflect.ValueOf(&quiet{"abcde"}).Elem().Field(0); if s, ok := v.Addr().Interface().(stringer); ok { x = len(s.String()) } }
+-- each order of a map --
+//want invariant
+//tla:model
+func model() { keys := reflect.ValueOf(map[int]bool{1: true, 5: true}).MapKeys(); x = int(keys[1].Int()) - 0 }
+-- a time in a value --
+//want ok
+type event struct{ At time.Time; For time.Duration }
+//tla:model
+func model() {
+	e := event{time.Now(), time.Second}
+	v := reflect.ValueOf(&e).Elem()
+	time.Sleep(v.Field(1).Interface().(time.Duration))
+	if time.Since(v.Field(0).Interface().(time.Time)) < time.Second { x = 5 }
+}
+-- a call --
+//want unsupported: calling (reflect.Value).Call
+//tla:model
+func model() { reflect.ValueOf(func() {}).Call(nil) }
+-- a method --
+//want unsupported: calling (reflect.Value).MethodByName
+//tla:model
+func model() { reflect.ValueOf(word("a")).MethodByName("String") }
+-- a generic function --
+//want unsupported: calling reflect.TypeAssert[string]
+//tla:model
+func model() { if _, ok := reflect.TypeAssert[string](reflect.ValueOf(1)); ok { x = 5 } }
+-- in an invariant --
+//want invariant
+//tla:model
+func model() { c.Level = 4 }
+//tla:invariant
+func low() bool { return reflect.ValueOf(c).FieldByName("Level").Int() < 4 }
+-- equality in an invariant --
+//want unsupported: recursion in an invariant
+//tla:model
+func model() { c.Name = "a" }
+//tla:invariant
+func same() bool { return reflect.DeepEqual(c, config{}) }

@@ -28,6 +28,7 @@ func inSource(function string) bool {
 		"(reflect.ChanDir).String", "(*reflect.ValueError).Error",
 		"(reflect.StructField).IsExported", "(reflect.Method).IsExported",
 		"(reflect.StructTag).Get", "(reflect.StructTag).Lookup",
+		"reflect.Indirect", "(reflect.Value).Equal",
 		"reflect.VisibleFields", "(*reflect.visibleFieldsWalker).walk",
 		"(*reflect.rtype).Fields", "(*reflect.rtype).Ins", "(*reflect.rtype).Outs",
 		"(*reflect.rtype).OverflowInt", "(*reflect.rtype).OverflowUint",
@@ -60,6 +61,17 @@ func dropRuntime(pkg *ssa.Package) {
 			}
 		}
 	}
+}
+
+// hasBody reports whether function has code that a model can use. For generic functions of package
+// reflect, dropRuntime cannot tell, as each call has an instance of its own.
+func hasBody(function *ssa.Function) bool {
+	origin := function.Origin()
+	if origin != nil && origin.Pkg != nil && origin.Pkg.Pkg.Path() == pathReflect && !inSource(origin.String()) {
+		return false
+	}
+
+	return len(function.Blocks) > 0
 }
 
 // typeTable is what the module can have a table for. It returns what package reflect does for a
@@ -106,6 +118,19 @@ func typeTables() map[string]typeTable {
 		"FieldEmbedded": ofParts(structFields, func(_ *usage, field *types.Var) string { return boolean(field.Embedded()) }),
 		"FieldTag":      fieldTags,
 		"FieldOffset":   fieldOffsets,
+
+		"Cells":      ofInt(size),
+		"IsCells":    ofBool(aggregate),
+		"IsDuration": ofBool(isDuration),
+		"Pointers":   ofBool(hasPointers),
+		"KeyKind":    ofInt(func(typ types.Type) int { return int(keyKindOf(typ)) }),
+		"FieldCell":  fieldCells,
+		zeroTable: func(_ *usage, typ types.Type) []string {
+			return []string{tuple(zeros(typ))}
+		},
+		boxedTable: func(uses *usage, typ types.Type) []string {
+			return []string{boolean(uses.isBoxed(uses.numberInTable(typ)))}
+		},
 
 		"Implements": fitting(func(typ, other types.Type) bool {
 			return types.IsInterface(other) && types.Implements(typ, interfaceType(other))
@@ -206,6 +231,8 @@ func (c *compiler) tableOperators() string {
 		return ""
 	}
 
+	c.uses.openTypes()
+
 	all, rows := typeTables(), map[string][]string{}
 
 	// Tables can lead to more types, which then need rows as well.
@@ -266,7 +293,7 @@ func (c *compiler) callReflect(cur *run, call *ssa.Call, name string) (string, b
 	case "typeInt", "typeBool", "typeText", "typeOther", "partInt", "partBool", "partText", "partOther", "typeFits":
 		return c.lookUp(cur, call, name), true
 	default:
-		return "", false
+		return c.callValue(cur, call, name)
 	}
 }
 
@@ -305,12 +332,7 @@ func (c *compiler) lookUp(cur *run, call *ssa.Call, function string) string {
 	pos, args := c.pos(call), call.Call.Args
 	table, typ := constant.StringVal(as[ssa.Const](args[1]).Value), c.operand(cur, args[0], pos)
 
-	row, check := c.knownRow(table, typ), ""
-	if row == nil {
-		c.tables[table] = true
-		check = c.refuseIf(cur, []string{fmt.Sprintf("%s[%s] = <<>>", tableName(table), typ)},
-			c.unsupportedError(pos, "reflect with a type whose %s is not known here", table))
-	}
+	row, check := c.rowOf(cur, pos, table, typ)
 
 	index := "0"
 	if strings.HasPrefix(function, "part") {
@@ -327,6 +349,19 @@ func (c *compiler) lookUp(cur *run, call *ssa.Call, function string) string {
 	}
 
 	return check + c.bind(cur, call, entry)
+}
+
+// rowOf returns the row of a table for a type if it is known, and otherwise text that stops the
+// check if the table has none.
+func (c *compiler) rowOf(cur *run, pos token.Pos, table, typ string) ([]string, string) {
+	if row := c.knownRow(table, typ); row != nil {
+		return row, ""
+	}
+
+	c.tables[table] = true
+
+	return nil, c.refuseIf(cur, []string{fmt.Sprintf("%s[%s] = <<>>", tableName(table), typ)},
+		c.unsupportedError(pos, "reflect with a type whose %s is not known here", table))
 }
 
 // entryOf returns the entry with an index, from 0, of a row that is known, or else of the one that
@@ -361,7 +396,9 @@ func (c *compiler) knownRow(table, typ string) []string {
 
 // dependsOnOthers reports whether a row of a table depends on which other types there are.
 func dependsOnOthers(table string) bool {
-	return slices.Contains([]string{"PointerTo", "SliceOf", "Implements", "AssignableTo", "ConvertibleTo"}, table)
+	return slices.Contains([]string{
+		boxedTable, "PointerTo", "SliceOf", "Implements", "AssignableTo", "ConvertibleTo",
+	}, table)
 }
 
 // typeArgument returns the type for which call calls reflect.TypeFor, or nil.

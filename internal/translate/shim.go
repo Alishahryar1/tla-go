@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -173,13 +174,21 @@ func (im importer) Import(path string) (*types.Package, error) {
 		return im.user, nil
 	case im.original.Path():
 		return im.original, nil
+	case types.Unsafe.Path():
+		return types.Unsafe, nil
 	case pathStrings, pathErrors:
 		return im.shims[path].Pkg, nil
 	case pathTime:
 		pkg := types.NewPackage(path, path)
-		if im.original.Path() == pathSlog {
+
+		switch im.original.Path() {
+		case pathSlog:
 			im.addTime(pkg, "Time", "TimeValue")
-		} else {
+		case pathReflect: // it only needs a type of which one can tell that it is this one
+			obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
+			types.NewNamed(obj, types.Typ[types.Int64], nil)
+			pkg.Scope().Insert(obj)
+		default:
 			im.addTime(pkg, "Duration", "WithTimeout")
 			im.addTime(pkg, "Time", "WithDeadline")
 		}
@@ -209,8 +218,8 @@ func isShim(function *ssa.Function) bool {
 }
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
-// replacement uses, so that it takes care of races itself. What packages bytes, binary
-// and slog work on belongs to their callers, and so do what is printed, what a builtin changes in
+// replacement uses, so that it takes care of races itself. What packages bytes, binary, slog
+// and reflect work on belongs to their callers, and so do what is printed, what a builtin changes in
 // a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
 	if !isShim(function) || isPrinter(function) || runsBuiltin(function) {
@@ -227,7 +236,7 @@ func usesOwnMemory(function *ssa.Function) bool {
 
 	path := function.Pkg.Pkg.Path()
 
-	return path != shimPath+pathBytes && path != shimPath+pathBinary && path != shimPath+pathSlog
+	return !slices.Contains([]string{pathBytes, pathBinary, pathSlog, pathReflect}, strings.TrimPrefix(path, shimPath))
 }
 
 // isAtomic reports whether function runs in one step.
