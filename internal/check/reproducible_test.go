@@ -1,7 +1,9 @@
 package check_test
 
 import (
+	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -9,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Alishahryar1/tla-go/internal/shard"
+	"github.com/Alishahryar1/tla-go/internal/tlc"
 	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
@@ -107,4 +110,32 @@ func translated(t *testing.T, dir string) string {
 	}
 
 	return text.String()
+}
+
+// TestSameFingerprints checks that TLC always calculates the fingerprints of states in the
+// same way. It takes states with the same one for the same state. That is very unlikely, but
+// it must not depend on the run.
+func TestSameFingerprints(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const times = 3
+
+	function := regexp.MustCompile(`with fp \d+`)
+	found := map[string]bool{}
+
+	for range times {
+		_, err := tlc.Run(t.Context(), tlcJar(t), t.TempDir(), "Missing", 1)
+
+		failed, ok := errors.AsType[*tlc.Error](err)
+		if !ok {
+			t.Fatalf("got %v, want TLC to say that there is no module", err)
+		}
+
+		found[function.FindString(failed.Output)] = true
+	}
+
+	if len(found) != 1 || found[""] {
+		t.Errorf("TLC ran %v, want the same function each time", slices.Sorted(maps.Keys(found)))
+	}
 }
