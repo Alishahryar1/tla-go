@@ -9,7 +9,7 @@ import (
 
 // Model runs a group until its context is canceled.
 //
-// want 109 states
+// want 104 states
 //
 //tla:model
 func Model() {

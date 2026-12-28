@@ -7,7 +7,7 @@ import (
 
 // Model has two goroutines ask a breaker that is half open, which lets one of them try.
 //
-// want 234 states
+// want 235 states
 //
 //tla:model
 func Model() {

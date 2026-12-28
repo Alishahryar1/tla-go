@@ -9,7 +9,7 @@ import (
 
 // Model takes and returns a resource, and closes the pool.
 //
-// want 2591 states
+// want 2613 states
 //
 //tla:model
 func Model() {
