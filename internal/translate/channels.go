@@ -140,7 +140,7 @@ func (t *transition) offer(which int, state string, guards ...string) {
 // communicate translates the step of a goroutine at a send, receive or select.
 func (t *transition) communicate() {
 	cases, blocking := commsOf(t.instr)
-	recv := receiver{pc: t.pc, offers: nil, taken: nil}
+	recv := receiver{place: t.point, offers: nil, taken: nil}
 	idle := make([]string, len(cases)) // when each case cannot go ahead
 
 	for num, comm := range cases {
@@ -163,8 +163,8 @@ func (t *transition) communicate() {
 			channel, num, boolean(blocking)))
 
 		after := t.c.point(t.spot.key(resume))
-		recv.taken = append(recv.taken, fmt.Sprintf("f.pc = %q /\\ k = %d -> %s",
-			t.pc, num, t.c.record(after, t.cur.top(), t.c.commResult(t.instr, num, "val", tlaTrue))))
+		recv.taken = append(recv.taken, fmt.Sprintf("k = %d -> %s",
+			num, t.c.record(after, t.cur.top(), t.c.commResult(t.instr, num, "val", tlaTrue))))
 	}
 
 	if !blocking {
@@ -222,7 +222,7 @@ type alternative struct {
 
 // receiver says what a goroutine that is at a receive offers to senders.
 type receiver struct {
-	pc     string
+	place  *point
 	offers []string // for each case, a record with its channel
 	taken  []string // for each case, the frame after it received val
 }
@@ -297,22 +297,22 @@ func writeChannelRules(out *strings.Builder, receivers []receiver) {
 		return
 	}
 
-	var offers, taken []string
+	var offers, taken []numbered
+
 	for _, r := range receivers {
-		offers = append(offers, fmt.Sprintf("f.pc = %q -> {%s}", r.pc, strings.Join(r.offers, ", ")))
-		taken = append(taken, r.taken...)
+		offers = append(offers, numbered{r.place, "{" + strings.Join(r.offers, ", ") + "}"})
+		taken = append(taken, numbered{r.place, "CASE " + strings.Join(r.taken, " [] ")})
 	}
 
 	fmt.Fprintf(out, `\* The receives that goroutine h is at.
 Offers(h) ==
   IF ~Running(h) THEN {} ELSE
   LET f == Last(stacks[h]) IN
-  CASE %s
-    [] OTHER -> {}
+  %s
 
 \* Frame f after its receive number k got val.
 Take(f, k, val) ==
-  CASE %s
+  %s
 
-`, strings.Join(offers, "\n    [] "), strings.Join(taken, "\n    [] "))
+`, search("f.pc", offers, "{}"), search("f.pc", taken, "f"))
 }

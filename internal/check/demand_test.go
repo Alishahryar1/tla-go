@@ -61,3 +61,38 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 		t.Errorf("there are %d steps, want about %d", steps, limit)
 	}
 }
+
+// TestFindsStepsQuickly checks that the search for the step of a goroutine takes only a few
+// comparisons in a program with many steps.
+func TestFindsStepsQuickly(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	prog := program{name: "", text: long(""), others: nil}
+
+	pkg, err := translate.Load(t.Context(), prog.write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	opts := translate.Options{Wide: false, Steps: 1000, Around: nil, Unset: nil, EveryOrder: false}
+
+	spec, err := pkg.Translate(pkg.Models[0], opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, search, _ := strings.Cut(spec.TLA, "\nStep(g) ==")
+	search, _, _ = strings.Cut(search, "\n\n")
+
+	const enough = 12 // as 2^10 is more than the number of steps
+
+	deepest := 0
+	for line := range strings.SplitSeq(search, "\n") {
+		deepest = max(deepest, len(line)-len(strings.TrimLeft(line, " ")))
+	}
+
+	if steps := strings.Count(search, "At_"); steps < 1000 || deepest > enough {
+		t.Errorf("%d comparisons for %d steps, want at most %d", deepest, steps, enough)
+	}
+}
