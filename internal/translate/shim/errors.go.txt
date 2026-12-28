@@ -84,11 +84,206 @@ func formatV(v any) string {
 	return basicText(v)
 }
 
+// sprint returns the text of args, with a space between two of them if none is a string.
+func sprint(args []any) string {
+	text := ""
+	for i, v := range args {
+		if i > 0 {
+			text += spaceBetween(args[i-1], v)
+		}
+		text += formatV(v)
+	}
+	return text
+}
+
+func spaceBetween(v, w any) string {
+	if isText(v) || isText(w) {
+		return ""
+	}
+	return " "
+}
+
+func sprintln(args []any) string {
+	text := ""
+	for i, v := range args {
+		if i > 0 {
+			text += " "
+		}
+		text += formatV(v)
+	}
+	return text + "\n"
+}
+
+// isText reports whether v holds a string, whatever its type is called.
+func isText(v any) bool
+
+// format returns a text with args in it, and those of them that it wraps.
+func format(format string, args []any, wraps bool) (text string, wrapped []error) {
+	for {
+		literal, flag, verb, after := nextVerb(format)
+		text += literal
+		if verb == 0 {
+			return text + extra(args), wrapped
+		}
+		format = after
+		if flag == ' ' || verb >= 0x80 { // or a part of a letter
+			otherFormat()
+		}
+		if verb == '%' {
+			text += "%"
+			continue
+		}
+		if len(args) == 0 {
+			text += "%!" + string(rune(verb)) + "(MISSING)"
+			continue
+		}
+		if verb == 'w' {
+			err, isError := args[0].(error)
+			if !wraps || flag != 0 || !isError && args[0] != nil {
+				otherFormat()
+			}
+			wrapped = append(wrapped, err)
+		}
+		text += formatArg(flag, verb, args[0])
+		args = args[1:]
+	}
+}
+
+// extra returns what a text ends with if some arguments are left.
+func extra(args []any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	text := "%!(EXTRA "
+	for i, v := range args {
+		if i > 0 {
+			text += ", "
+		}
+		if v != nil {
+			text += typeName(v) + "="
+		}
+		text += formatV(v)
+	}
+	return text + ")"
+}
+
+// errorWith returns the error of fmt.Errorf.
+func errorWith(text string, wrapped []error) error {
+	switch len(wrapped) {
+	case 0:
+		return &errorString{text}
+	case 1:
+		return &wrapError{text, wrapped[0]}
+	}
+	return &wrapErrors{text, notNil(wrapped)}
+}
+
+// otherFormat stops the check.
+func otherFormat()
+
+// nextVerb returns the text before the first verb of format, its flag and letter, or 0, and
+// what comes after it. A flag that has no model is a space.
+func nextVerb(format string) (literal string, flag, verb byte, after string) {
+	start := 0
+	for start < len(format) && format[start] != '%' {
+		start++
+	}
+	if start == len(format) {
+		return format, 0, 0, ""
+	}
+	at := start + 1
+	for at < len(format) && isFlag(format[at]) {
+		if flag = format[at]; at > start+1 || flag != '#' && flag != '+' {
+			flag = ' '
+		}
+		at++
+	}
+	if at == len(format) {
+		return format[:start] + "%!(NOVERB)", 0, 0, ""
+	}
+	return format[:start], flag, format[at], format[at+1:]
+}
+
+func isFlag(char byte) bool {
+	switch char {
+	case '#', '+', '-', ' ', '.', '*', '[', ']':
+		return true
+	}
+	return '0' <= char && char <= '9'
+}
+
+func formatArg(flag, verb byte, arg any) string {
+	if flag == '#' && verb == 'v' {
+		return goText(arg)
+	}
+	if verb == 'v' {
+		return formatV(arg)
+	}
+	if flag != 0 {
+		otherFormat()
+	}
+	switch verb {
+	case 's':
+		return formatS(arg)
+	case 'T':
+		return typeName(arg)
+	case 'd', 't', 'w':
+		if arg == nil {
+			return "%!" + string(rune(verb)) + "(<nil>)"
+		}
+	}
+	switch verb {
+	case 'd':
+		return numberText(arg)
+	case 't':
+		return boolText(arg)
+	case 'w':
+		return formatV(arg)
+	}
+	otherFormat()
+	return ""
+}
+
+// print_Format does what others may notice of format: fmt calls methods only for some verbs.
+func print_Format(format string, args []any) {
+	print_Elems(args)
+	for len(args) > 0 {
+		literal, flag, verb, after := nextVerb(format)
+		if flag == ' ' {
+			for i := len(literal); i < len(format)-len(after); i++ {
+				if format[i] == '[' { // the number of an argument
+					verb = 0
+				} else if format[i] == '*' && len(args) > 0 { // a width or precision
+					args = args[1:]
+				}
+			}
+		}
+		format = after
+		switch verb {
+		case 0: // it prints the arguments that are left after the text
+			Print_All(args)
+			return
+		case '%':
+			continue
+		}
+		if len(args) == 0 {
+			return
+		}
+		switch verb {
+		case 'v', 's', 'q', 'x', 'X':
+			print_V(args[0])
+		}
+		args = args[1:]
+	}
+}
+
 // formatS does so for %s.
 func formatS(v any) string {
 	switch v := v.(type) {
 	case nil:
 		return "%!s(<nil>)"
+	case []byte:
+		return atomicBytes(v)
 	case error:
 		return v.Error()
 	case interface{ String() string }:
@@ -152,13 +347,37 @@ func atomicBytes(b []byte) string { return string(b) }
 // of a string. The check fails for other values. The translator knows them.
 func basicText(v any) string
 func stringText(v any) string
+func numberText(v any) string
+func boolText(v any) string
 
 // goText returns the text of a value for %#v.
 func goText(v any) string {
-	if v == nil {
+	switch v := v.(type) {
+	case nil:
 		return "<nil>"
+	case []byte:
+		return atomicGoBytes(v)
 	}
 	return plainText(v)
+}
+
+func atomicGoBytes(b []byte) string {
+	if b == nil {
+		return "[]byte(nil)"
+	}
+	const digits = "0123456789abcdef"
+	text := "[]byte{"
+	for i, char := range b {
+		if i > 0 {
+			text += ", "
+		}
+		text += "0x"
+		if char >= 16 {
+			text += digits[char/16 : char/16+1]
+		}
+		text += digits[char%16 : char%16+1]
+	}
+	return text + "}"
 }
 
 // plainText does what basicText does, but only for values that look the same in Go code.

@@ -55,7 +55,12 @@ var (
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
 func run(args []string, stdout, stderr io.Writer) int {
-	opts, err := parse(args, stderr)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	context.AfterFunc(ctx, stop) // so that a second signal ends the program at once
+
+	opts, err := parse(ctx, args, stderr)
 	if errors.Is(err, errUsage) {
 		return exitFailed
 	}
@@ -70,11 +75,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 		return exitFailed
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	context.AfterFunc(ctx, stop) // so that a second signal ends the program at once
 
 	status := exitOK
 
@@ -144,7 +144,7 @@ type options struct {
 
 // parse reads the arguments. If they are wrong, it writes why and returns errUsage. If they
 // do not name packages to check, it returns the options with an error.
-func parse(args []string, stderr io.Writer) (*options, error) {
+func parse(ctx context.Context, args []string, stderr io.Writer) (*options, error) {
 	opts := &options{
 		dirs: nil, timeout: 0, github: false,
 		check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false},
@@ -183,7 +183,7 @@ func parse(args []string, stderr io.Writer) (*options, error) {
 		args = []string{"."}
 	}
 
-	opts.dirs, err = check.Find(args)
+	opts.dirs, err = check.Find(ctx, args)
 	if err != nil {
 		return opts, fmt.Errorf("%w", err)
 	}

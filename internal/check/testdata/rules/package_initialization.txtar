@@ -170,9 +170,9 @@ func notDone() bool { return !done }
 -- next to code without a model: b/b.go --
 package b
 
-import ("os"; "p/registry")
+import ("p/registry"; "runtime")
 
-var home = os.TempDir()
+var home = runtime.Version()
 func init() { registry.Add("b") }
 -- with code without a model --
 //want unsupported
@@ -188,6 +188,6 @@ func notDone() bool { return !done }
 -- with code without a model: b/b.go --
 package b
 
-import ("os"; "p/registry")
+import ("p/registry"; "runtime")
 
-func init() { registry.Add(os.TempDir()) }
+func init() { registry.Add(runtime.Version()) }

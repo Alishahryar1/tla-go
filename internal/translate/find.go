@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/parser"
@@ -18,7 +19,7 @@ const allBelow = "/..."
 
 // Find returns the directories of the packages that args name: a directory is that of a
 // package, and a pattern such as ./... stands for all packages that have a //tla: directive.
-func Find(args []string) ([]string, error) {
+func Find(ctx context.Context, args []string) ([]string, error) {
 	var dirs []string
 
 	for _, arg := range args {
@@ -28,7 +29,7 @@ func Find(args []string) ([]string, error) {
 			continue
 		}
 
-		found, err := findAll(arg)
+		found, err := findAll(ctx, arg)
 		if err != nil {
 			return nil, err
 		}
@@ -46,7 +47,7 @@ func Find(args []string) ([]string, error) {
 }
 
 // findAll returns the directories of the packages with directives that match pattern.
-func findAll(pattern string) ([]string, error) {
+func findAll(ctx context.Context, pattern string) ([]string, error) {
 	cfg := new(packages.Config)
 	cfg.Mode = packages.NeedName | packages.NeedFiles
 	cfg.Tests = true
@@ -55,6 +56,13 @@ func findAll(pattern string) ([]string, error) {
 	if root, below := strings.CutSuffix(filepath.ToSlash(pattern), allBelow); below && isDir(root) {
 		cfg.Dir, pattern = filepath.FromSlash(root), "."+allBelow
 	}
+
+	how, err := settingsIn(ctx, cfg.Dir)
+	if err != nil {
+		return nil, err
+	}
+
+	cfg.BuildFlags = how.buildFlags()
 
 	pkgs, err := packages.Load(cfg, pattern)
 	if err != nil {

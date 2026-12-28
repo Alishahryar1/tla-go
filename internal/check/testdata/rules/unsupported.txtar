@@ -81,18 +81,6 @@ func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%d %d", x) }
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("a", x) }
--- format in a variable --
-//want unsupported: a format that is not constant
-var f = "a"
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf(f) }
--- arguments in a slice --
-//want unsupported: arguments in a slice
-var args []any
-
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); _ = fmt.Errorf("%v", args...) }
 -- type parameter in an error --
 //want unsupported: a type parameter
 func f[T int](v []T) error { return fmt.Errorf("%v", v) }

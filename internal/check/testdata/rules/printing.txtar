@@ -115,10 +115,6 @@ func model() { mu.Lock(); mu.Unlock(); fmt.Printf("%d %d\n", x) }
 //want unsupported: fmt.Sprint with %v for a value of type pair
 //tla:model
 func model() { x = len(fmt.Sprint(*p)) }
--- text next to an interface --
-//want unsupported: fmt.Sprint with an interface next to a value that is not a string
-//tla:model
-func model() { x = len(fmt.Sprint(any(1), 2)) }
 -- printed struct with a lock --
 //want unsupported
 //tla:model

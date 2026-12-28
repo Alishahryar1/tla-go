@@ -24,9 +24,10 @@ import (
 // graph is all packages of the program, by path. It has no syntax or types.
 type graph map[string]*packages.Package
 
-func loadGraph(dir string) (graph, error) {
+func loadGraph(dir string, how settings) (graph, error) {
 	cfg := new(packages.Config)
 	cfg.Dir = dir
+	cfg.BuildFlags = how.buildFlags()
 	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps | packages.NeedModule
 
 	pkgs, err := packages.Load(cfg, ".")
@@ -62,11 +63,13 @@ func (g graph) hasModel(path string) bool {
 
 // readable returns the packages that are exceptions to that. They use it only to compare
 // addresses, to clone a map, for errors that the runtime has too, in what is replaced,
-// and for values of types that the package does not know.
+// and for values of types that the package does not know. The one about the processor has
+// variables that the runtime sets. As it does not in models, these have no processor with
+// features that some lack, and so the code for those does not run.
 func readable() []string {
 	return []string{
 		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
-		pathSlog,
+		pathSlog, pathCPU, "hash/crc32", "crypto/internal/fips140hash",
 	}
 }
 
@@ -232,7 +235,7 @@ func (c *compiler) require(paths ...string) {
 // imports returns the graph of the program, loading it the first time.
 func (p *Package) imports() graph {
 	if p.graph == nil {
-		g, err := loadGraph(p.dir)
+		g, err := loadGraph(p.dir, p.settings)
 		if err != nil {
 			panic(loadError{err})
 		}

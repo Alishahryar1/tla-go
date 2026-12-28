@@ -1,0 +1,17 @@
+Hashes, whose code is in assembly for most processors, but not with the build tag purego.
+Functions: sums longer writes keyed noncrypto
+-- programs --
+func code(sum []byte) int { n := 0; for _, b := range sum { n = n*31 + int(b); n %= 1000003 }; return n }
+func sums() int {
+	a, b, c, d := sha1.Sum([]byte("abc")), md5.Sum([]byte("abc")), sha256.Sum256([]byte("abc")), sha512.Sum512([]byte("abc"))
+	return code(a[:]) ^ code(b[:])<<3 ^ code(c[:])<<5 ^ code(d[:])<<7
+}
+func longer() int { sum := sha256.Sum256([]byte(strings.Repeat("a", 70))); return code(sum[:]) }
+func writes() int {
+	c := make(chan string, 2); go func() { c <- "ab"; c <- "c" }()
+	h := sha1.New(); io.WriteString(h, <-c); h.Write([]byte(<-c))
+	if hex.EncodeToString(h.Sum(nil)) != "a9993e364706816aba3e25717850c26c9cd0d89d" { return 0 }
+	return h.Size()
+}
+func keyed() int { h := hmac.New(sha256.New, []byte("key")); h.Write([]byte("text")); return code(h.Sum(nil)) }
+func noncrypto() int { h := fnv.New32a(); h.Write([]byte("hello")); return int(h.Sum32()) ^ int(crc32.ChecksumIEEE([]byte("hello"))) }

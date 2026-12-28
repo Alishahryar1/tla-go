@@ -25,7 +25,12 @@ const userTypes = "user"
 
 // generated is the function for a call, or why there is none.
 // If that is because of a package that is not followed, needs is its path.
-type generated struct{ pkg, name, why, needs string }
+type generated struct {
+	pkg, name, why, needs string
+
+	format bool // whether it gets the format
+	slice  bool // whether it gets a slice of arguments, and not each that is formatted
+}
 
 // generator writes the functions for single calls.
 type generator struct {
@@ -65,6 +70,8 @@ type request struct {
 	call    *ast.CallExpr
 	name    string // of the function
 	generic bool   // whether the call is in a generic function
+	format  bool   // these are like in generated
+	slice   bool
 }
 
 // dependent says why a call in a generic function is not supported.
@@ -136,7 +143,7 @@ func (g *generator) unsafeCall(call *ast.CallExpr) {
 		return
 	}
 
-	bytes := types.NewSlice(types.Typ[types.Byte])
+	bytes := bytesType()
 
 	switch builtin.Name() {
 	case "Sizeof", "Alignof", "Offsetof":
@@ -221,7 +228,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 		return
 	}
 
-	req := &request{call: call, name: fmt.Sprintf("call%d", len(g.calls)+1), generic: generic}
+	req := &request{call: call, name: fmt.Sprintf("call%d", len(g.calls)+1), generic: generic, format: false, slice: false}
 	pkg := pathErrors
 	g.needs = ""
 
@@ -248,7 +255,7 @@ func (g *generator) call(call *ast.CallExpr, generic bool) {
 		why = method.FullName() + " with " + why
 	}
 
-	g.calls[call.Lparen] = generated{pkg, req.name, why, g.needs}
+	g.calls[call.Lparen] = generated{pkg, req.name, why, g.needs, req.format, req.slice}
 }
 
 // builtinPrefix starts the names of the functions that only call a builtin.
@@ -266,14 +273,16 @@ func (g *generator) goBuiltin(call *ast.CallExpr, generic bool) {
 		return
 	}
 
-	req := &request{call: call, name: fmt.Sprintf("%s%d", builtinPrefix, len(g.calls)+1), generic: generic}
+	name := fmt.Sprintf("%s%d", builtinPrefix, len(g.calls)+1)
+	req := &request{call: call, name: name, generic: generic, format: false, slice: false}
 	sig := as[types.Signature](g.pkg.TypesInfo.TypeOf(call.Fun))
 	params, vars := make([]string, sig.Params().Len()), make([]string, sig.Params().Len())
 
 	for index := range params {
 		typ := sig.Params().At(index).Type()
 		if !req.knows(typ) {
-			g.calls[call.Lparen] = generated{pathErrors, req.name, "go " + builtin.Name() + " with " + dependent, ""}
+			why := "go " + builtin.Name() + " with " + dependent
+			g.calls[call.Lparen] = generated{pathErrors, req.name, why, "", false, false}
 
 			return
 		}
@@ -285,7 +294,7 @@ func (g *generator) goBuiltin(call *ast.CallExpr, generic bool) {
 	fmt.Fprintf(g.src[pathErrors], "func %s(%s) { %s(%s) }\n\n",
 		req.name, strings.Join(params, ", "), builtin.Name(), strings.Join(vars, ", "))
 
-	g.calls[call.Lparen] = generated{pathErrors, req.name, "", ""}
+	g.calls[call.Lparen] = generated{pathErrors, req.name, "", "", false, false}
 }
 
 // alias returns a name for typ in the generated file.
@@ -411,6 +420,8 @@ func (g *generator) formatBasic(verb rune, typ types.Type, val string) (formatte
 
 	return formatted{g.alias(typ), "string(" + val + ")", false}, isString(typ)
 }
+
+func bytesType() *types.Slice { return types.NewSlice(types.Typ[types.Byte]) }
 
 func isBytes(typ types.Type) bool {
 	return isSlice(typ) && types.Identical(sliceType(typ).Elem(), types.Typ[types.Byte])

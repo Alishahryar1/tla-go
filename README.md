@@ -148,28 +148,29 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 
 ## What it supports
 
-| Area              | Supported                                                                                                                                                                                              | Not yet                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------- |
-| Concurrency       | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                                                                                               |                                                 |
-| Types             | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                                                                        | Complex numbers                                 |
-| Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                                                                                           |                                                 |
-| Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                                                                                           |                                                 |
-| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                                                                    | Everything else                                 |
-| `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`, and `Pointer` as an address that is compared with `nil` or passed to the system. A change of bytes that a string shares is an error | Everything else                                 |
-| Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                                                                                         |                                                 |
-| `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                                                                                           | `Builder.Cap`                                   |
-| `unicode`         | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                                                                                     | `CaseRanges`                                    |
-| `math`            | Everything, as in `math/bits`                                                                                                                                                                          |                                                 |
-| `math/rand`       | Everything, as in `math/rand/v2`. Also `Read`, `Reader` and `Text` of `crypto/rand`                                                                                                                    |                                                 |
-| `bytes`           | Everything, including `Buffer` and `Reader`                                                                                                                                                            |                                                 |
-| `encoding/binary` | Numbers and varints                                                                                                                                                                                    | Structs                                         |
-| `errors`          | Everything                                                                                                                                                                                             |                                                 |
-| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`                                                                                | Everything else                                 |
-| `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | `Fatal`, other writers                          |
-| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                | Structs as values                               |
-| `os`              | Environment variables, `Expand`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux also whether they are terminals                                               | Everything else                                 |
-| `context`         | Everything                                                                                                                                                                                             |                                                 |
-| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Date`, comparing times                                                        | Formatting, parts of dates such as `Year`, `==` |
+| Area              | Supported                                                                                                                                                                                                       | Not yet                                         |
+| ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Concurrency       | Goroutines, channels, `select`, `sync` and `sync/atomic`                                                                                                                                                        |                                                 |
+| Types             | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                                                                                 | Complex numbers                                 |
+| Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                                                                                                    |                                                 |
+| Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                                                                                                    |                                                 |
+| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                                                                             | Everything else                                 |
+| `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`, and `Pointer` as an address that is compared with `nil` or passed to the system. A change of bytes that a string shares is an error          | Everything else                                 |
+| Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                                                                                                  |                                                 |
+| `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                                                                                                    | `Builder.Cap`                                   |
+| `unicode`         | Everything, as in `unicode/utf8`, but its tables, such as `Han`, make a check slow                                                                                                                              | `CaseRanges`                                    |
+| `math`            | Everything, as in `math/bits`                                                                                                                                                                                   |                                                 |
+| `math/rand`       | Everything, as in `math/rand/v2`. Also `Read`, `Reader` and `Text` of `crypto/rand`                                                                                                                             |                                                 |
+| `bytes`           | Everything, including `Buffer` and `Reader`                                                                                                                                                                     |                                                 |
+| Hashes            | `crypto/md5`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512`, `crypto/hmac`, `hash/crc32` and `hash/fnv`                                                                                                       | Everything else                                 |
+| `encoding/binary` | Numbers and varints                                                                                                                                                                                             | Structs                                         |
+| `errors`          | Everything                                                                                                                                                                                                      |                                                 |
+| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`, also if the format or the arguments are in variables                                   | Everything else                                 |
+| `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                                | `Fatal`, other writers                          |
+| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
+| `os`              | Environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux also whether they are terminals | Everything else                                 |
+| `context`         | Everything                                                                                                                                                                                                      |                                                 |
+| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Date`, comparing times                                                                 | Formatting, parts of dates such as `Year`, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -194,7 +195,11 @@ left out. In invariants, unsupported code is always an error.
   element of a slice. They cannot change anything except what they made themselves,
   such as their own variables, slices and maps.
 - **Environment variables** are a part of the scenario. There are none at the start, so set
-  what the code needs with `os.Setenv` in the model.
+  what the code needs with `os.Setenv` in the model. The working directory is the root
+  directory, and the user is not `root`.
+- **Assembly** has no model, so packages are read with the build tag `purego`. With it, those
+  for cryptography and many others use code in Go that does the same. Your own build tags
+  count too, if `go env GOFLAGS` has them.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.
@@ -260,7 +265,7 @@ left out. In invariants, unsupported code is always an error.
   where `go vet` allows it: when the value is new.
 - **Formatting an interface**, such as an `any` with `%v`, works if it holds a
   number, string or boolean, or has an `Error` or `String` method. With `%#v`, it must
-  hold a boolean or signed integer. For other values the check stops with an error.
+  hold a boolean, a signed integer or a `[]byte`. For other values the check stops with an error.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
   a function of `fmt` panics, that is reported as a panic. Go puts it in the text
   instead.

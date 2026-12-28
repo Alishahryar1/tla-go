@@ -16,7 +16,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt
+//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -367,6 +367,6 @@ func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog
 func selfContained() []string {
 	return []string{
 		pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathGodebug, pathRand, pathRandV2,
-		"unicode", "unicode/utf8", pathByteAlg, pathLite, pathNumbers,
+		"unicode", "unicode/utf8", pathByteAlg, pathLite, pathNumbers, pathFIPS, pathInFIPS, pathSig,
 	}
 }

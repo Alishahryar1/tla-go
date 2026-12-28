@@ -1,0 +1,7 @@
+// Package fips140 stands in for the standard package in models, where programs do not run in
+// this mode. They only do in Go if someone asks for it with GODEBUG or GOFIPS140.
+package fips140
+
+func Enabled() bool                { return false }
+func Enforced() bool               { return false }
+func WithoutEnforcement(f func()) { f() }
