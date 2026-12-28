@@ -45,7 +45,7 @@ func model() { x = size(true) }`,
 			text := "package p\n\nvar x int\n\n" + strings.Replace(code, "func model()", "//tla:model\nfunc model()", 1) + "\n"
 			prog := program{name: "", text: text, others: nil}
 
-			pkg, err := translate.Load(prog.write(t))
+			pkg, err := translate.Load(t.Context(), prog.write(t))
 			if err != nil {
 				t.Fatal(err)
 			}

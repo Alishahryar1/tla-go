@@ -7,6 +7,7 @@
 package translate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -32,6 +33,7 @@ type Package struct {
 	calls map[token.Pos]generated // functions for single calls
 
 	graph     graph
+	language  string                  // the version of Go of the standard library in it
 	setBy     map[string][]string     // the packages that set a variable of a standard one, by its name
 	jumps     map[symbol]symbol       // the functions in assembly that only jump to others
 	followed  map[string]*ssa.Package // other packages that are translated, by path
@@ -52,12 +54,35 @@ func (e *UnsupportedError) Error() string {
 }
 
 // Load loads the package in dir and finds its models and invariants.
-func Load(dir string) (*Package, error) {
+func Load(ctx context.Context, dir string) (*Package, error) {
 	pkg := new(Package)
 	pkg.dir = dir
 	pkg.setBy = map[string][]string{}
 
-	return pkg, pkg.load(nil)
+	var (
+		version   string
+		noVersion error
+	)
+
+	done := make(chan struct{})
+
+	go func() { // at the same time, as both wait for the go command
+		defer close(done)
+
+		version, noVersion = languageIn(ctx, dir)
+	}()
+
+	err := pkg.load(nil)
+
+	<-done
+
+	pkg.language = version
+
+	if err == nil {
+		err = noVersion
+	}
+
+	return pkg, err
 }
 
 // load loads the package from its directory, and the packages at paths, which
@@ -83,6 +108,7 @@ func (p *Package) load(paths []string) error {
 		shims:      nil,
 		calls:      nil,
 		graph:      p.graph,
+		language:   p.language,
 		setBy:      p.setBy,
 		jumps:      map[symbol]symbol{},
 		followed:   map[string]*ssa.Package{},
@@ -128,6 +154,7 @@ func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
 	cfg := new(packages.Config)
 	cfg.Mode = packages.LoadSyntax | packages.NeedModule
 	cfg.Dir = p.dir
+	p.markStandard(cfg, paths)
 
 	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
 	if err != nil {

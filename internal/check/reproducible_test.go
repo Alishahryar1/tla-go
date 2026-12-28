@@ -93,7 +93,7 @@ func models(names []string) string {
 func translated(t *testing.T, dir string) string {
 	t.Helper()
 
-	pkg, err := translate.Load(dir)
+	pkg, err := translate.Load(t.Context(), dir)
 	if err != nil {
 		t.Fatal(err)
 	}

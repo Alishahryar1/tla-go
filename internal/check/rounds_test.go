@@ -32,7 +32,7 @@ func TestGoesOnInTheInnermostFunction(t *testing.T) {
 
 	prog := program{name: "", text: text.String(), others: nil}
 
-	pkg, err := translate.Load(prog.write(t))
+	pkg, err := translate.Load(t.Context(), prog.write(t))
 	if err != nil {
 		t.Fatal(err)
 	}
