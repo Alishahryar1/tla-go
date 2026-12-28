@@ -11,7 +11,7 @@ import (
 
 // Model waits for two commands in the background.
 //
-// want unsupported: calling os.Environ, which has no model
+// want unsupported: calling os.Getwd, which has no model
 //
 //tla:model
 func Model() {
