@@ -26,6 +26,8 @@ func (c *compiler) initFrames() []string {
 	}
 
 	rel := c.newRelevance(inits)
+	c.setup = rel
+
 	for _, init := range inits {
 		c.inits[init] = rel
 	}
@@ -106,6 +108,7 @@ type relevance struct {
 	rank   map[any]int          // of the roots, at least the length of the longest path to them
 	used   map[any]bool         // the roots of the groups of the variables in use
 	vars   map[*ssa.Global]bool // all variables that the initializers can use
+	code   map[any]int          // how many functions the groups have, by root
 }
 
 // code marks the body of a function, as opposed to a reference to it: having a
@@ -118,6 +121,7 @@ type outside struct{}
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 	rel := &relevance{
 		parent: map[any]any{}, rank: map[any]int{}, used: map[any]bool{}, vars: map[*ssa.Global]bool{},
+		code: map[any]int{},
 	}
 	trace := &tracer{
 		c: c, rel: rel, inits: inits, visited: map[*ssa.Function]bool{},
@@ -133,6 +137,10 @@ func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 
 	for _, global := range c.uses.globals {
 		rel.used[rel.find(global)] = true
+	}
+
+	for function := range trace.visited {
+		rel.code[rel.find(code{function})]++
 	}
 
 	return rel
@@ -190,6 +198,14 @@ func (rel *relevance) varsWith(node any) []string {
 
 // has reports whether node is in the group of a variable in use.
 func (rel *relevance) has(node any) bool { return rel.used[rel.find(node)] }
+
+// takesLong reports whether much code may run to initialize a variable, such as a regular
+// expression, and only for variables that are not in use yet.
+func (rel *relevance) takesLong(global *ssa.Global) bool {
+	const much = 10 // functions
+
+	return !rel.has(global) && rel.code[rel.find(global)] > much
+}
 
 // tracer finds the groups.
 type tracer struct {

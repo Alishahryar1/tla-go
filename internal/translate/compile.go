@@ -47,7 +47,10 @@ type compiler struct {
 	from      *point // whose step is being translated, if any
 	endless   *endless
 	uses      *usage
-	inits     map[*ssa.Function]*relevance // of the package initializers
+	guesses   bool // whether the program may never get to that step
+	guessed   bool // whether a step stops early because of that
+	setup     *relevance
+	inits     map[*ssa.Function]*relevance // the same, by package initializer
 	names     map[ssa.Value]string         // TLA+ names of globals and local values
 	sites     map[*ssa.Defer]int
 	callKinds []int // of the pending calls, by the number of their defer statement
@@ -77,6 +80,9 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		pkg:       pkg,
 		points:    map[pointKey]*point{},
 		from:      nil,
+		guesses:   false,
+		guessed:   false,
+		setup:     nil,
 		endless:   newEndless(),
 		uses:      uses,
 		inits:     map[*ssa.Function]*relevance{},
@@ -744,6 +750,10 @@ func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
 	}
 
 	if !slices.Contains(c.uses.globals, global) {
+		if c.guesses && c.setup.takesLong(global) {
+			panic(tooSoon{})
+		}
+
 		c.uses.globals = append(c.uses.globals, global)
 	}
 
