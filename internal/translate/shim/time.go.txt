@@ -363,6 +363,7 @@ func Date(year int, month time.Month, day, hour, min, sec, nsec int, loc *time.L
 	if loc == nil {
 		panic("time: missing Location in call to Date")
 	}
+	inZone(loc)
 	return marked(date(year, int(month), day, hour, min, sec, nsec))
 }
 
@@ -373,10 +374,37 @@ func UnixMicro(usec int64) time.Time { return Unix(usec/1_000_000, usec%1_000_00
 // Times are the same in all time zones, as nothing here shows the date or hour.
 var UTC, Local = new(time.Location), new(time.Location)
 
+// moved is whether a moment was in another zone, which it does not know.
+var moved bool
+
+// noModel stops the check.
+func noModel(what string)
+
+func inZone(loc *time.Location) {
+	if loc != UTC && loc != Local {
+		moved = true
+	}
+}
+
+func FixedZone(name string, offset int) *time.Location {
+	if offset != 0 {
+		noModel("time zones other than UTC")
+	}
+	return new(time.Location)
+}
+
+func Time_Zone(t time.Time) (string, int) {
+	if moved {
+		noModel("the zone of a time once the program has used another one")
+	}
+	return "UTC", 0
+}
+
 func Time_In(t time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		panic("time: missing Location in call to Time.In")
 	}
+	inZone(loc)
 	return t
 }
 

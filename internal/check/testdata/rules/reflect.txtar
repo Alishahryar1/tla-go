@@ -28,10 +28,6 @@ func model() { last = reflect.TypeOf(1); last = reflect.TypeOf(named{}) }
 var kinds = []reflect.Type{reflect.TypeFor[error](), reflect.TypeOf(named{}), reflect.PointerTo(reflect.TypeOf(1))}
 //tla:model
 func model() { if kinds[0].Name() != "error" || kinds[1].NumField() != 1 || kinds[2].Elem().Size() != 8 { panic("wrong") } }
--- values --
-//want unsupported: calling reflect.ValueOf
-//tla:model
-func model() { reflect.ValueOf(1) }
 -- methods --
 //want unsupported: Method
 //tla:model

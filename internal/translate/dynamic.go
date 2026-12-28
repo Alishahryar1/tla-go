@@ -38,6 +38,7 @@ type usage struct {
 	onlyInTables int // how many of the types only the tables for package reflect have
 
 	boxed map[int]bool // the numbers of types that are put in interfaces
+	open  openTypes
 	funcs []*ssa.Function
 	clock clockUse
 
@@ -48,6 +49,7 @@ type usage struct {
 	floats    bool                        // whether the module needs floatOperators
 	early     bool                        // whether initialization can start a goroutine
 	shared    bool                        // whether texts share bytes, see unsafe.go
+	anyKind   bool                        // whether a cell can hold values of different kinds
 	random    bool                        // whether the program may calculate with random numbers of any size
 	runes     map[string]bool             // the functions of package unicode that it needs
 	visible   map[*ssa.Parameter]bool     // see private.go
@@ -65,7 +67,8 @@ func (u *usage) size() int {
 		}
 	}
 
-	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + len(u.funcs) + len(u.missing) + len(u.visible)
+	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + u.open.size()
+	num += len(u.funcs) + len(u.missing) + len(u.visible)
 
 	return num + u.clock.size()
 }
@@ -103,7 +106,7 @@ func (u *usage) implementers(typ types.Type) []int {
 	var out []int
 
 	for i, boxed := range u.types {
-		if u.boxed[i+1] && types.Implements(boxed, interfaceType(typ)) {
+		if u.isBoxed(i+1) && types.Implements(boxed, interfaceType(typ)) {
 			out = append(out, i+1)
 		}
 	}
@@ -193,7 +196,7 @@ func (u *usage) uncomparable() []string {
 	var numbers []string
 
 	for i, typ := range u.types {
-		if u.boxed[i+1] && !types.Comparable(typ) {
+		if u.isBoxed(i+1) && !types.Comparable(typ) {
 			numbers = append(numbers, strconv.Itoa(i+1))
 		}
 	}
@@ -347,7 +350,7 @@ func (u *usage) typeNameOf(val string) string {
 	fmt.Fprintf(&out, `IF %s[1] = 0 THEN "<nil>" ELSE `, val)
 
 	for i, typ := range u.types {
-		if name := typeName(typ); u.boxed[i+1] && name != "" {
+		if name := typeName(typ); u.isBoxed(i+1) && name != "" {
 			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, i+1, quote(name))
 		}
 	}
@@ -368,7 +371,7 @@ func (u *usage) textOf(val, name string) string {
 	var out strings.Builder
 
 	for index, typ := range u.types {
-		if u.boxed[index+1] && shows(typ) {
+		if u.isBoxed(index+1) && shows(typ) {
 			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, index+1, u.basicText(val+"[2]", typ))
 		}
 	}
@@ -381,7 +384,7 @@ func (u *usage) holdsText(val string) string {
 	var numbers []string
 
 	for index, typ := range u.types {
-		if u.boxed[index+1] && isString(typ) {
+		if u.isBoxed(index+1) && isString(typ) {
 			numbers = append(numbers, strconv.Itoa(index+1))
 		}
 	}
@@ -477,6 +480,7 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 
 func newUsage(opts Options) *usage {
 	uses := new(usage)
+	uses.open.numbers = map[int]bool{}
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
 	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
 	uses.made = map[int]bool{}

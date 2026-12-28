@@ -1,8 +1,16 @@
-// Package reflect stands in for parts of the standard package in models: for types. The
-// translator knows all types that a program can get to, so a type is only its number.
+// Package reflect stands in for parts of the standard package in models. The translator knows
+// all types that a program can get to, so a type is only its number.
+//
+// Memory has cells that do not know their types, so the variable at an address can be used as
+// one of any type that has the same cells. That is how this works on variables whose types it
+// does not know.
 package reflect
 
-import "reflect"
+import (
+	"reflect"
+	"time"
+	"unsafe"
+)
 
 // Type is a reflect.rtype. Its address is the number of the type, so nothing may use what it
 // points to.
@@ -278,3 +286,1431 @@ func rtype_ConvertibleTo(t *Type, u reflect.Type) bool {
 func PointerTo(t reflect.Type) reflect.Type { return asType(typeOther(numberOf(t), "PointerTo")) }
 func PtrTo(t reflect.Type) reflect.Type     { return PointerTo(t) }
 func SliceOf(t reflect.Type) reflect.Type   { return asType(typeOther(numberOf(t), "SliceOf")) }
+
+// held is what a local variable of any type holds: what is in its cell, or if the type is a
+// struct or an array, the sequence of its cells. It also serves as the address of a cell.
+type held *struct{ _ int }
+
+// cast changes only the type of v. The translator knows it.
+func cast[T, F any](v F) T { return any(v).(T) }
+
+// The translator knows these too. unboxed returns what an interface holds, and boxed makes an
+// interface that holds v, which has type t.
+func unboxed(v any) held
+func boxed(t *Type, v held) any
+
+// shift returns the address of the cell that comes n after the one at p.
+func shift(p held, n int) held
+
+// makeCells returns the address of n new variables of type t, one after the other.
+func makeCells(t *Type, n int) held
+
+// cut returns the n cells of v from i on, and pick returns the one at i.
+func cut(v held, i, n int) held
+func pick(v held, i int) held
+
+// readCells returns what is in the cells of s, and writeCells changes them to those of v.
+func readCells(s []held) held
+func writeCells(s []held, v held)
+
+// numberOfCell returns an address as a number.
+func numberOfCell(p held) uintptr
+
+// grown returns the capacity of a slice that needs more than it has. The elements have size
+// bytes.
+func grown(capacity, need, size int, pointers bool) int
+
+// noModel stops the check.
+func noModel(what string)
+
+// Value is a reflect.Value. If flag has inVar, ptr is the address of a variable, and otherwise
+// the value itself.
+//
+//tla-go:mirror
+type Value struct {
+	typ_ *Type
+	ptr  held
+	flag uintptr
+}
+
+const (
+	inVar    = 1 << iota
+	stickyRO // from a field that is not exported
+	embedRO  // from an embedded one
+	started  // only for the m of a MapIter: ptr is that of an iteration
+	readOnly = stickyRO | embedRO
+)
+
+func in(v reflect.Value) Value  { return cast[Value](v) }
+func out(v Value) reflect.Value { return cast[reflect.Value](v) }
+
+func (v Value) kind() reflect.Kind {
+	if v.typ_ == nil {
+		return reflect.Invalid
+	}
+	return kindOf(v.typ_)
+}
+
+// ro returns the flag for what one gets from v: embedded fields matter only once.
+func (v Value) ro() uintptr {
+	if v.flag&readOnly != 0 {
+		return stickyRO
+	}
+	return 0
+}
+
+func wrongKind(method string, v Value) {
+	panic(&reflect.ValueError{Method: "reflect.Value." + method, Kind: v.kind()})
+}
+
+func (v Value) must(kind reflect.Kind, method string) {
+	if v.kind() != kind {
+		wrongKind(method, v)
+	}
+}
+
+func (v Value) mustBeExported(method string) {
+	if v.typ_ == nil {
+		panic(&reflect.ValueError{Method: "reflect." + method, Kind: reflect.Invalid})
+	}
+	if v.flag&readOnly != 0 {
+		panic("reflect: reflect." + method + " using value obtained using unexported field")
+	}
+}
+
+func (v Value) mustBeAssignable(method string) {
+	v.mustBeExported("Value." + method)
+	if v.flag&inVar == 0 {
+		panic("reflect: reflect.Value." + method + " using unaddressable value")
+	}
+}
+
+func isCells(t *Type) bool { return typeBool(t, "IsCells") }
+func cellsOf(t *Type) int  { return typeInt(t, "Cells") }
+
+func sliceOf(p held, count int) []held { return unsafe.Slice(cast[*held](p), count) }
+
+// load returns what the variable of type t at p holds, and store changes it.
+func load(t *Type, p held) held {
+	if isCells(t) {
+		return readCells(sliceOf(p, cellsOf(t)))
+	}
+	return *cast[*held](p)
+}
+
+func store(t *Type, p, v held) {
+	if isCells(t) {
+		writeCells(sliceOf(p, cellsOf(t)), v)
+		return
+	}
+	*cast[*held](p) = v
+}
+
+func (v Value) get() held {
+	if v.flag&inVar != 0 {
+		return load(v.typ_, v.ptr)
+	}
+	return v.ptr
+}
+
+// inside returns the part of type t that starts at a cell of v, with more flags.
+func (v Value) inside(t *Type, cell int, flag uintptr) Value {
+	switch {
+	case v.flag&inVar != 0:
+		return Value{t, shift(v.ptr, cell), v.flag&(inVar|stickyRO) | flag}
+	case isCells(t):
+		return Value{t, cut(v.ptr, cell, cellsOf(t)), v.flag&stickyRO | flag}
+	default:
+		return Value{t, pick(v.ptr, cell), v.flag&stickyRO | flag}
+	}
+}
+
+// toAny returns v in an interface. If it is of an interface type, that is v itself.
+func (v Value) toAny() any {
+	if v.kind() == reflect.Interface {
+		return cast[any](v.get())
+	}
+	return boxed(v.typ_, v.get())
+}
+
+func fromAny(i any, flag uintptr) Value {
+	if i == nil {
+		return Value{}
+	}
+	return Value{typeIn(i), unboxed(i), flag}
+}
+
+func zero(t *Type) held { return load(t, makeCells(t, 1)) }
+
+func ValueOf(i any) reflect.Value { return out(fromAny(i, 0)) }
+
+func Zero(typ reflect.Type) reflect.Value {
+	if typ == nil {
+		panic("reflect: Zero(nil)")
+	}
+	return out(Value{numberOf(typ), zero(numberOf(typ)), 0})
+}
+
+func New(typ reflect.Type) reflect.Value {
+	if typ == nil {
+		panic("reflect: New(nil)")
+	}
+	t := numberOf(typ)
+	return out(Value{typeOther(t, "PointerTo"), makeCells(t, 1), 0})
+}
+
+func Value_Kind(v reflect.Value) reflect.Kind { return in(v).kind() }
+func Value_IsValid(v reflect.Value) bool      { return in(v).typ_ != nil }
+func Value_CanAddr(v reflect.Value) bool      { return in(v).flag&inVar != 0 }
+func Value_CanSet(v reflect.Value) bool       { return in(v).flag&(inVar|readOnly) == inVar }
+
+func Value_Type(v reflect.Value) reflect.Type {
+	if in(v).typ_ == nil {
+		wrongKind("Type", in(v))
+	}
+	return asType(in(v).typ_)
+}
+
+func Value_CanInterface(v reflect.Value) bool {
+	if in(v).typ_ == nil {
+		wrongKind("CanInterface", in(v))
+	}
+	return in(v).flag&readOnly == 0
+}
+
+func Value_Interface(v reflect.Value) any {
+	if in(v).typ_ == nil {
+		wrongKind("Interface", in(v))
+	}
+	if in(v).flag&readOnly != 0 {
+		panic("reflect.Value.Interface: cannot return value obtained from unexported field or method")
+	}
+	return in(v).toAny()
+}
+
+func Value_Addr(v reflect.Value) reflect.Value {
+	x := in(v)
+	if x.flag&inVar == 0 {
+		panic("reflect.Value.Addr of unaddressable value")
+	}
+	return out(Value{typeOther(x.typ_, "PointerTo"), x.ptr, x.flag & readOnly})
+}
+
+func Value_Elem(v reflect.Value) reflect.Value {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Interface:
+		return out(fromAny(cast[any](x.get()), x.ro()))
+	case reflect.Pointer:
+		p := x.get()
+		if p == nil {
+			return reflect.Value{}
+		}
+		return out(Value{typeOther(x.typ_, "Elem"), p, x.flag&readOnly | inVar})
+	}
+	wrongKind("Elem", x)
+	return v
+}
+
+// Numbers, texts and truth values.
+
+func isInt(k reflect.Kind) bool   { return reflect.Int <= k && k <= reflect.Int64 }
+func isUint(k reflect.Kind) bool  { return reflect.Uint <= k && k <= reflect.Uintptr }
+func isFloat(k reflect.Kind) bool { return k == reflect.Float32 || k == reflect.Float64 }
+
+func Value_CanInt(v reflect.Value) bool   { return isInt(in(v).kind()) }
+func Value_CanUint(v reflect.Value) bool  { return isUint(in(v).kind()) }
+func Value_CanFloat(v reflect.Value) bool { return isFloat(in(v).kind()) }
+
+func Value_Bool(v reflect.Value) bool {
+	in(v).must(reflect.Bool, "Bool")
+	return cast[bool](in(v).get())
+}
+
+func Value_Int(v reflect.Value) int64 {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Int:
+		return int64(cast[int](x.get()))
+	case reflect.Int8:
+		return int64(cast[int8](x.get()))
+	case reflect.Int16:
+		return int64(cast[int16](x.get()))
+	case reflect.Int32:
+		return int64(cast[int32](x.get()))
+	case reflect.Int64:
+		if typeBool(x.typ_, "IsDuration") {
+			return int64(cast[time.Duration](x.get()))
+		}
+		return cast[int64](x.get())
+	}
+	wrongKind("Int", x)
+	return 0
+}
+
+func Value_Uint(v reflect.Value) uint64 {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Uint:
+		return uint64(cast[uint](x.get()))
+	case reflect.Uint8:
+		return uint64(cast[uint8](x.get()))
+	case reflect.Uint16:
+		return uint64(cast[uint16](x.get()))
+	case reflect.Uint32:
+		return uint64(cast[uint32](x.get()))
+	case reflect.Uint64:
+		return cast[uint64](x.get())
+	case reflect.Uintptr:
+		return uint64(cast[uintptr](x.get()))
+	}
+	wrongKind("Uint", x)
+	return 0
+}
+
+func Value_Float(v reflect.Value) float64 {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Float32:
+		return float64(cast[float32](x.get()))
+	case reflect.Float64:
+		return cast[float64](x.get())
+	}
+	wrongKind("Float", x)
+	return 0
+}
+
+func Value_String(v reflect.Value) string {
+	x := in(v)
+	switch x.kind() {
+	case reflect.String:
+		return cast[string](x.get())
+	case reflect.Invalid:
+		return "<invalid Value>"
+	}
+	return "<" + typeText(x.typ_, "String") + " Value>"
+}
+
+// intAs returns x as what a variable of type t holds, like uintAs and floatAs.
+func intAs(t *Type, x int64) held {
+	switch kindOf(t) {
+	case reflect.Int:
+		return cast[held](int(x))
+	case reflect.Int8:
+		return cast[held](int8(x))
+	case reflect.Int16:
+		return cast[held](int16(x))
+	case reflect.Int32:
+		return cast[held](int32(x))
+	default:
+		if typeBool(t, "IsDuration") {
+			return cast[held](time.Duration(x))
+		}
+		return cast[held](x)
+	}
+}
+
+func uintAs(t *Type, x uint64) held {
+	switch kindOf(t) {
+	case reflect.Uint:
+		return cast[held](uint(x))
+	case reflect.Uint8:
+		return cast[held](uint8(x))
+	case reflect.Uint16:
+		return cast[held](uint16(x))
+	case reflect.Uint32:
+		return cast[held](uint32(x))
+	case reflect.Uintptr:
+		return cast[held](uintptr(x))
+	default:
+		return cast[held](x)
+	}
+}
+
+func floatAs(t *Type, x float64) held {
+	if kindOf(t) == reflect.Float32 {
+		return cast[held](float32(x))
+	}
+	return cast[held](x)
+}
+
+func Value_SetInt(v reflect.Value, x int64) {
+	in(v).mustBeAssignable("SetInt")
+	if !isInt(in(v).kind()) {
+		wrongKind("SetInt", in(v))
+	}
+	store(in(v).typ_, in(v).ptr, intAs(in(v).typ_, x))
+}
+
+func Value_SetUint(v reflect.Value, x uint64) {
+	in(v).mustBeAssignable("SetUint")
+	if !isUint(in(v).kind()) {
+		wrongKind("SetUint", in(v))
+	}
+	store(in(v).typ_, in(v).ptr, uintAs(in(v).typ_, x))
+}
+
+func Value_SetFloat(v reflect.Value, x float64) {
+	in(v).mustBeAssignable("SetFloat")
+	if !isFloat(in(v).kind()) {
+		wrongKind("SetFloat", in(v))
+	}
+	store(in(v).typ_, in(v).ptr, floatAs(in(v).typ_, x))
+}
+
+func Value_SetBool(v reflect.Value, x bool) {
+	in(v).mustBeAssignable("SetBool")
+	in(v).must(reflect.Bool, "SetBool")
+	store(in(v).typ_, in(v).ptr, cast[held](x))
+}
+
+func Value_SetString(v reflect.Value, x string) {
+	in(v).mustBeAssignable("SetString")
+	in(v).must(reflect.String, "SetString")
+	store(in(v).typ_, in(v).ptr, cast[held](x))
+}
+
+func Value_OverflowInt(v reflect.Value, x int64) bool {
+	if !isInt(in(v).kind()) {
+		wrongKind("OverflowInt", in(v))
+	}
+	limit := int64(1)<<(typeInt(in(v).typ_, "Size")*8-1) - 1
+	return x > limit || x < -limit-1
+}
+
+func Value_OverflowUint(v reflect.Value, x uint64) bool {
+	if !isUint(in(v).kind()) {
+		wrongKind("OverflowUint", in(v))
+	}
+	size := typeInt(in(v).typ_, "Size") * 8
+	return size < 64 && x >= uint64(1)<<size
+}
+
+func Value_OverflowFloat(v reflect.Value, x float64) bool {
+	switch in(v).kind() {
+	case reflect.Float32:
+		if x < 0 {
+			x = -x
+		}
+		return 0x1p127*(2-0x1p-23) < x && x <= 0x1p1023*(2-0x1p-52)
+	case reflect.Float64:
+		return false
+	}
+	wrongKind("OverflowFloat", in(v))
+	return false
+}
+
+// Assignments.
+
+// assignTo returns v as a value of type t.
+func (v Value) assignTo(context string, t *Type) Value {
+	if v.typ_ != t && kindOf(t) == reflect.Interface && typeFits(v.typ_, "Implements", t) {
+		return Value{t, cast[held](v.toAny()), 0}
+	}
+	if v.typ_ != t && !typeFits(v.typ_, "AssignableTo", t) {
+		panic(context + ": value of type " + typeText(v.typ_, "String") + " is not assignable to type " + typeText(t, "String"))
+	}
+	return Value{t, v.ptr, v.flag&inVar | v.ro()}
+}
+
+func Value_Set(v, x reflect.Value) {
+	in(v).mustBeAssignable("Set")
+	in(x).mustBeExported("Set")
+	store(in(v).typ_, in(v).ptr, in(x).assignTo("reflect.Set", in(v).typ_).get())
+}
+
+func Value_SetZero(v reflect.Value) {
+	in(v).mustBeAssignable("SetZero")
+	store(in(v).typ_, in(v).ptr, zero(in(v).typ_))
+}
+
+func Value_SetBytes(v reflect.Value, x []byte) {
+	in(v).mustBeAssignable("SetBytes")
+	in(v).must(reflect.Slice, "SetBytes")
+	if kindOf(typeOther(in(v).typ_, "Elem")) != reflect.Uint8 {
+		panic("reflect.Value.SetBytes of non-byte slice")
+	}
+	store(in(v).typ_, in(v).ptr, cast[held](x))
+}
+
+func Value_Bytes(v reflect.Value) []byte {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Slice:
+		if kindOf(typeOther(x.typ_, "Elem")) != reflect.Uint8 {
+			panic("reflect.Value.Bytes of non-byte slice")
+		}
+		return cast[[]byte](x.get())
+	case reflect.Array:
+		if kindOf(typeOther(x.typ_, "Elem")) != reflect.Uint8 {
+			panic("reflect.Value.Bytes of non-byte array")
+		}
+		if x.flag&inVar == 0 {
+			panic("reflect.Value.Bytes of unaddressable byte array")
+		}
+		return cast[[]byte](sliceOf(x.ptr, typeInt(x.typ_, "Len")))
+	}
+	wrongKind("Bytes", x)
+	return nil
+}
+
+// Structs.
+
+func Value_NumField(v reflect.Value) int {
+	in(v).must(reflect.Struct, "NumField")
+	return typeInt(in(v).typ_, "NumField")
+}
+
+func Value_Field(v reflect.Value, i int) reflect.Value {
+	x := in(v)
+	x.must(reflect.Struct, "Field")
+	if i < 0 || i >= typeInt(x.typ_, "NumField") {
+		panic("reflect: Field index out of range")
+	}
+	flag := uintptr(0)
+	if partText(x.typ_, "FieldPkgPath", i) != "" {
+		flag = stickyRO
+		if partBool(x.typ_, "FieldEmbedded", i) {
+			flag = embedRO
+		}
+	}
+	return out(x.inside(partOther(x.typ_, "Field", i), partInt(x.typ_, "FieldCell", i), flag))
+}
+
+func Value_FieldByIndex(v reflect.Value, index []int) reflect.Value {
+	if len(index) == 1 {
+		return Value_Field(v, index[0])
+	}
+	in(v).must(reflect.Struct, "FieldByIndex")
+	for i, x := range index {
+		if i > 0 && in(v).kind() == reflect.Pointer && kindOf(typeOther(in(v).typ_, "Elem")) == reflect.Struct {
+			if Value_IsNil(v) {
+				panic("reflect: indirection through nil pointer to embedded struct")
+			}
+			v = Value_Elem(v)
+		}
+		v = Value_Field(v, x)
+	}
+	return v
+}
+
+// noStruct is the error for a field of a struct that is not there.
+type noStruct struct{ in string }
+
+func (e *noStruct) Error() string {
+	return "reflect: indirection through nil pointer to embedded struct field " + e.in
+}
+
+func Value_FieldByIndexErr(v reflect.Value, index []int) (reflect.Value, error) {
+	if len(index) == 1 {
+		return Value_Field(v, index[0]), nil
+	}
+	in(v).must(reflect.Struct, "FieldByIndexErr")
+	for i, x := range index {
+		if i > 0 && in(v).kind() == reflect.Pointer && kindOf(typeOther(in(v).typ_, "Elem")) == reflect.Struct {
+			if Value_IsNil(v) {
+				return reflect.Value{}, &noStruct{typeText(typeOther(in(v).typ_, "Elem"), "Name")}
+			}
+			v = Value_Elem(v)
+		}
+		v = Value_Field(v, x)
+	}
+	return v, nil
+}
+
+func Value_FieldByName(v reflect.Value, name string) reflect.Value {
+	in(v).must(reflect.Struct, "FieldByName")
+	if f, ok := rtype_FieldByName(in(v).typ_, name); ok {
+		return Value_FieldByIndex(v, f.Index)
+	}
+	return reflect.Value{}
+}
+
+func Value_FieldByNameFunc(v reflect.Value, match func(string) bool) reflect.Value {
+	if f, ok := rtype_FieldByNameFunc(in(v).typ_, match); ok {
+		return Value_FieldByIndex(v, f.Index)
+	}
+	return reflect.Value{}
+}
+
+// Slices, arrays and other things with a length.
+
+func Value_Len(v reflect.Value) int {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Slice:
+		return len(cast[[]held](x.get()))
+	case reflect.Array:
+		return typeInt(x.typ_, "Len")
+	case reflect.String:
+		return len(cast[string](x.get()))
+	case reflect.Map:
+		return len(cast[map[held]held](x.get()))
+	case reflect.Chan:
+		return len(cast[chan held](x.get()))
+	case reflect.Pointer:
+		if elem := typeOther(x.typ_, "Elem"); kindOf(elem) == reflect.Array {
+			return typeInt(elem, "Len")
+		}
+		panic("reflect: call of reflect.Value.Len on ptr to non-array Value")
+	}
+	wrongKind("Len", x)
+	return 0
+}
+
+func Value_Cap(v reflect.Value) int {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Slice:
+		return cap(cast[[]held](x.get()))
+	case reflect.Array:
+		return typeInt(x.typ_, "Len")
+	case reflect.Chan:
+		return cap(cast[chan held](x.get()))
+	case reflect.Pointer:
+		if elem := typeOther(x.typ_, "Elem"); kindOf(elem) == reflect.Array {
+			return typeInt(elem, "Len")
+		}
+		panic("reflect: call of reflect.Value.Cap on ptr to non-array Value")
+	}
+	wrongKind("Cap", x)
+	return 0
+}
+
+func Value_Index(v reflect.Value, i int) reflect.Value {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Slice:
+		s := x.get()
+		if i < 0 || i >= len(cast[[]held](s)) {
+			panic("reflect: slice index out of range")
+		}
+		elem := typeOther(x.typ_, "Elem")
+		return out(Value{elem, shift(pick(s, 0), i*cellsOf(elem)), inVar | x.ro()})
+	case reflect.Array:
+		if i < 0 || i >= typeInt(x.typ_, "Len") {
+			panic("reflect: array index out of range")
+		}
+		elem := typeOther(x.typ_, "Elem")
+		return out(x.inside(elem, i*cellsOf(elem), x.ro()))
+	case reflect.String:
+		s := cast[string](x.get())
+		if i < 0 || i >= len(s) {
+			panic("reflect: string index out of range")
+		}
+		return out(Value{typeIn(byte(0)), cast[held](s[i]), x.ro()})
+	}
+	wrongKind("Index", x)
+	return v
+}
+
+// slice returns the slice with the capacity that starts at p.
+func slice(p held, length, capacity int) held {
+	return cast[held](sliceOf(p, capacity)[:length])
+}
+
+func (v Value) slice(method string, i, j, k int, three bool) Value {
+	elem, base, length := (*Type)(nil), held(nil), 0
+	t, limit := v.typ_, "string"
+	switch v.kind() {
+	case reflect.Array:
+		if v.flag&inVar == 0 {
+			if three {
+				panic("reflect.Value.Slice3: slice of unaddressable array")
+			}
+			panic("reflect.Value.Slice: slice of unaddressable array")
+		}
+		elem, base, length = typeOther(t, "Elem"), v.ptr, typeInt(t, "Len")
+		t = typeOther(elem, "SliceOf")
+	case reflect.Slice:
+		s := v.get()
+		elem, base, length = typeOther(t, "Elem"), pick(s, 0), cap(cast[[]held](s))
+	case reflect.String:
+		if !three {
+			s := cast[string](v.get())
+			if i < 0 || j < i || j > len(s) {
+				panic("reflect.Value.Slice: " + limit + " slice index out of bounds")
+			}
+			return Value{t, cast[held](s[i:j]), v.flag & readOnly}
+		}
+		fallthrough
+	default:
+		wrongKind(method, v)
+	}
+	if !three {
+		k = length
+	}
+	if i < 0 || j < i || k < j || k > length {
+		if three {
+			panic("reflect.Value.Slice3: slice index out of bounds")
+		}
+		panic("reflect.Value.Slice: slice index out of bounds")
+	}
+	if k > i {
+		base = shift(base, i*cellsOf(elem))
+	}
+	return Value{t, slice(base, j-i, k-i), v.ro()}
+}
+
+func Value_Slice(v reflect.Value, i, j int) reflect.Value {
+	return out(in(v).slice("Slice", i, j, 0, false))
+}
+
+func Value_Slice3(v reflect.Value, i, j, k int) reflect.Value {
+	return out(in(v).slice("Slice3", i, j, k, true))
+}
+
+func Value_SetLen(v reflect.Value, n int) {
+	in(v).mustBeAssignable("SetLen")
+	in(v).must(reflect.Slice, "SetLen")
+	s := in(v).get()
+	if n < 0 || n > cap(cast[[]held](s)) {
+		panic("reflect: slice length out of range in SetLen")
+	}
+	store(in(v).typ_, in(v).ptr, cast[held](cast[[]held](s)[:n]))
+}
+
+func Value_SetCap(v reflect.Value, n int) {
+	in(v).mustBeAssignable("SetCap")
+	in(v).must(reflect.Slice, "SetCap")
+	s := cast[[]held](in(v).get())
+	if n < len(s) || n > cap(s) {
+		panic("reflect: slice capacity out of range in SetCap")
+	}
+	store(in(v).typ_, in(v).ptr, cast[held](s[:len(s):n]))
+}
+
+func MakeSlice(typ reflect.Type, length, capacity int) reflect.Value {
+	t := numberOf(typ)
+	if kindOf(t) != reflect.Slice {
+		panic("reflect.MakeSlice of non-slice type")
+	}
+	if length < 0 {
+		panic("reflect.MakeSlice: negative len")
+	}
+	if capacity < 0 {
+		panic("reflect.MakeSlice: negative cap")
+	}
+	if length > capacity {
+		panic("reflect.MakeSlice: len > cap")
+	}
+	return out(Value{t, slice(makeCells(typeOther(t, "Elem"), capacity), length, capacity), 0})
+}
+
+// extended returns the slice s of type t with n more elements, and maybe other memory.
+func extended(t *Type, s held, n int) held {
+	elem, old := typeOther(t, "Elem"), cast[[]held](s)
+	if len(old)+n <= cap(old) {
+		return cast[held](old[:len(old)+n])
+	}
+	capacity := grown(cap(old), len(old)+n, typeInt(elem, "Size"), typeBool(elem, "Pointers"))
+	base := makeCells(elem, capacity)
+	if count := len(old) * cellsOf(elem); count > 0 {
+		copy(sliceOf(base, count), sliceOf(pick(s, 0), count))
+	}
+	return slice(base, len(old)+n, capacity)
+}
+
+func Value_Grow(v reflect.Value, n int) {
+	in(v).mustBeAssignable("Grow")
+	in(v).must(reflect.Slice, "Grow")
+	if n < 0 {
+		panic("reflect.Value.Grow: negative len")
+	}
+	s := in(v).get()
+	if old := cast[[]held](s); len(old)+n > cap(old) {
+		store(in(v).typ_, in(v).ptr, cast[held](cast[[]held](extended(in(v).typ_, s, n))[:len(old)]))
+	}
+}
+
+func Append(s reflect.Value, x ...reflect.Value) reflect.Value {
+	in(s).must(reflect.Slice, "Append")
+	in(s).mustBeExported("Append")
+	n := Value_Len(s)
+	longer := out(Value{in(s).typ_, extended(in(s).typ_, in(s).get(), len(x)), 0})
+	for i, v := range x {
+		Value_Set(Value_Index(longer, n+i), v)
+	}
+	return longer
+}
+
+func AppendSlice(s, t reflect.Value) reflect.Value {
+	in(s).must(reflect.Slice, "AppendSlice")
+	in(t).must(reflect.Slice, "AppendSlice")
+	in(s).mustBeExported("AppendSlice")
+	in(t).mustBeExported("AppendSlice")
+	if in(s).typ_ != in(t).typ_ && typeOther(in(s).typ_, "Elem") != typeOther(in(t).typ_, "Elem") {
+		panic("reflect.AppendSlice: " + typeText(in(s).typ_, "String") + " != " + typeText(in(t).typ_, "String"))
+	}
+	n, more := Value_Len(s), Value_Len(t)
+	longer := out(Value{in(s).typ_, extended(in(s).typ_, in(s).get(), more), 0})
+	Copy(Value_Slice(longer, n, n+more), t)
+	return longer
+}
+
+func Copy(dst, src reflect.Value) int {
+	to, from := in(dst), in(src)
+	if k := to.kind(); k != reflect.Array && k != reflect.Slice {
+		wrongKind("Copy", to)
+	}
+	if to.kind() == reflect.Array {
+		to.mustBeAssignable("Copy")
+	}
+	to.mustBeExported("Copy")
+	from.mustBeExported("Copy")
+	elem := typeOther(to.typ_, "Elem")
+	if from.kind() == reflect.String && kindOf(elem) == reflect.Uint8 {
+		return copy(cast[[]byte](to.cells(1)), cast[string](from.get()))
+	}
+	if k := from.kind(); k != reflect.Array && k != reflect.Slice {
+		wrongKind("Copy", from)
+	}
+	if elem != typeOther(from.typ_, "Elem") {
+		panic("reflect.Copy: " + typeText(elem, "String") + " != " + typeText(typeOther(from.typ_, "Elem"), "String"))
+	}
+	n := min(Value_Len(dst), Value_Len(src))
+	if from.flag&inVar == 0 && from.kind() == reflect.Array {
+		p := makeCells(from.typ_, 1)
+		store(from.typ_, p, from.ptr)
+		from = Value{from.typ_, p, inVar}
+	}
+	if count := n * cellsOf(elem); count > 0 {
+		copy(to.cells(cellsOf(elem))[:count], from.cells(cellsOf(elem))[:count])
+	}
+	return n
+}
+
+// cells returns the cells of all elements of v, each of which has some.
+func (v Value) cells(each int) []held {
+	if v.kind() == reflect.Array {
+		return sliceOf(v.ptr, typeInt(v.typ_, "Len")*each)
+	}
+	s := v.get()
+	return sliceOf(pick(s, 0), len(cast[[]held](s))*each)
+}
+
+func Swapper(slice any) func(i, j int) {
+	v := ValueOf(slice)
+	if in(v).kind() != reflect.Slice {
+		panic(&reflect.ValueError{Method: "Swapper", Kind: in(v).kind()})
+	}
+	return func(i, j int) {
+		if n := Value_Len(v); uint(i) >= uint(n) || uint(j) >= uint(n) {
+			panic("reflect: slice index out of range")
+		}
+		one, other := in(Value_Index(v, i)), in(Value_Index(v, j))
+		x, y := one.get(), other.get()
+		store(one.typ_, one.ptr, y)
+		store(other.typ_, other.ptr, x)
+	}
+}
+
+// Maps. What a map holds has no types either, but keys with interfaces or floating-point
+// numbers are not found by comparing what is there.
+
+const (
+	plainKey = iota
+	anyKey
+	floatKey
+	mixedKey
+)
+
+func find[K comparable](m held, key K) (held, bool) {
+	elem, ok := cast[map[K]held](m)[key]
+	return elem, ok
+}
+
+func lookUp(t *Type, m, key held) (held, bool) {
+	switch typeInt(typeOther(t, "Key"), "KeyKind") {
+	case plainKey:
+		return find(m, key)
+	case anyKey:
+		return find(m, cast[any](key))
+	case floatKey:
+		return find(m, cast[float64](key))
+	}
+	noModel("reflect with a map whose keys have interfaces or floating-point numbers in them")
+	return nil, false
+}
+
+func change[K comparable](m held, key K, elem held, remove bool) {
+	if remove {
+		delete(cast[map[K]held](m), key)
+		return
+	}
+	cast[map[K]held](m)[key] = elem
+}
+
+func Value_MapIndex(v, key reflect.Value) reflect.Value {
+	x := in(v)
+	x.must(reflect.Map, "MapIndex")
+	k := in(key).assignTo("reflect.Value.MapIndex", typeOther(x.typ_, "Key"))
+	elem, ok := lookUp(x.typ_, x.get(), k.get())
+	if !ok {
+		return reflect.Value{}
+	}
+	return out(Value{typeOther(x.typ_, "Elem"), elem, Value{flag: x.flag | in(key).flag}.ro()})
+}
+
+func Value_SetMapIndex(v, key, elem reflect.Value) {
+	x := in(v)
+	x.must(reflect.Map, "SetMapIndex")
+	x.mustBeExported("Value.SetMapIndex")
+	in(key).mustBeExported("Value.SetMapIndex")
+	k := in(key).assignTo("reflect.Value.SetMapIndex", typeOther(x.typ_, "Key")).get()
+	e, remove := held(nil), in(elem).typ_ == nil
+	if !remove {
+		in(elem).mustBeExported("Value.SetMapIndex")
+		e = in(elem).assignTo("reflect.Value.SetMapIndex", typeOther(x.typ_, "Elem")).get()
+	}
+	m := x.get()
+	switch typeInt(typeOther(x.typ_, "Key"), "KeyKind") {
+	case plainKey:
+		change(m, k, e, remove)
+	case anyKey:
+		change(m, cast[any](k), e, remove)
+	case floatKey:
+		change(m, cast[float64](k), e, remove)
+	default:
+		noModel("reflect with a map whose keys have interfaces or floating-point numbers in them")
+	}
+}
+
+func MakeMap(typ reflect.Type) reflect.Value { return MakeMapWithSize(typ, 0) }
+
+func MakeMapWithSize(typ reflect.Type, n int) reflect.Value {
+	t := numberOf(typ)
+	if kindOf(t) != reflect.Map {
+		panic("reflect.MakeMapWithSize of non-map type")
+	}
+	return out(Value{t, cast[held](make(map[held]held)), 0})
+}
+
+func keysOf(m held) []held {
+	var keys []held
+	for key := range cast[map[held]held](m) {
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func Value_MapKeys(v reflect.Value) []reflect.Value {
+	x := in(v)
+	x.must(reflect.Map, "MapKeys")
+	keys, t := keysOf(x.get()), typeOther(x.typ_, "Key")
+	all := make([]reflect.Value, len(keys))
+	for i, key := range keys {
+		all[i] = out(Value{t, key, x.ro()})
+	}
+	return all
+}
+
+// iteration is a loop over a map. Its keys are known from the start.
+type iteration struct {
+	m    Value
+	keys []held
+	at   int
+}
+
+// MapIter is a reflect.MapIter. The ptr of m is the address of its iteration once it has one.
+//
+//tla-go:mirror
+type MapIter struct {
+	m Value
+}
+
+func (i *MapIter) iteration(method string) *iteration {
+	if i.m.flag&started == 0 {
+		panic("MapIter." + method + " called before Next")
+	}
+	all := cast[*iteration](i.m.ptr)
+	if all.at >= len(all.keys) {
+		panic("MapIter." + method + " called on exhausted iterator")
+	}
+	return all
+}
+
+func Value_MapRange(v reflect.Value) *reflect.MapIter {
+	in(v).must(reflect.Map, "MapRange")
+	i := new(reflect.MapIter)
+	cast[*MapIter](i).m = in(v)
+	return i
+}
+
+func MapIter_Reset(i *reflect.MapIter, v reflect.Value) {
+	if in(v).typ_ != nil {
+		in(v).must(reflect.Map, "MapIter.Reset")
+	}
+	cast[*MapIter](i).m = in(v)
+}
+
+func MapIter_Next(i *reflect.MapIter) bool {
+	it := cast[*MapIter](i)
+	if it.m.typ_ == nil {
+		panic("MapIter.Next called on an iterator that does not have an associated map Value")
+	}
+	if it.m.flag&started == 0 {
+		m := it.m
+		m.ptr, m.flag = m.get(), m.ro()
+		it.m = Value{m.typ_, cast[held](&iteration{m, keysOf(m.ptr), -1}), started}
+	} else if all := cast[*iteration](it.m.ptr); all.at >= len(all.keys) {
+		panic("MapIter.Next called on exhausted iterator")
+	}
+	all := cast[*iteration](it.m.ptr)
+	for all.at++; all.at < len(all.keys); all.at++ {
+		if _, ok := cast[map[held]held](all.m.ptr)[all.keys[all.at]]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func MapIter_Key(i *reflect.MapIter) reflect.Value {
+	all := cast[*MapIter](i).iteration("Key")
+	return out(Value{typeOther(all.m.typ_, "Key"), all.keys[all.at], all.m.flag})
+}
+
+func MapIter_Value(i *reflect.MapIter) reflect.Value {
+	all := cast[*MapIter](i).iteration("Value")
+	elem, ok := cast[map[held]held](all.m.ptr)[all.keys[all.at]]
+	if !ok {
+		noModel("MapIter.Value of an entry that is deleted")
+	}
+	return out(Value{typeOther(all.m.typ_, "Elem"), elem, all.m.flag})
+}
+
+func Value_SetIterKey(v reflect.Value, i *reflect.MapIter) {
+	in(v).mustBeAssignable("SetIterKey")
+	k := in(MapIter_Key(i))
+	k.mustBeExported("SetIterKey")
+	store(in(v).typ_, in(v).ptr, k.assignTo("reflect.MapIter.SetKey", in(v).typ_).get())
+}
+
+func Value_SetIterValue(v reflect.Value, i *reflect.MapIter) {
+	in(v).mustBeAssignable("SetIterValue")
+	e := in(MapIter_Value(i))
+	e.mustBeExported("SetIterValue")
+	store(in(v).typ_, in(v).ptr, e.assignTo("reflect.MapIter.SetValue", in(v).typ_).get())
+}
+
+func Value_Clear(v reflect.Value) {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Map:
+		clear(cast[map[held]held](x.get()))
+	case reflect.Slice:
+		for i := range Value_Len(v) {
+			e := in(Value_Index(v, i))
+			store(e.typ_, e.ptr, zero(e.typ_))
+		}
+	default:
+		panic(&reflect.ValueError{Method: "reflect.Value.Clear", Kind: x.kind()})
+	}
+}
+
+// Channels.
+
+func MakeChan(typ reflect.Type, buffer int) reflect.Value {
+	t := numberOf(typ)
+	if kindOf(t) != reflect.Chan {
+		panic("reflect.MakeChan of non-chan type")
+	}
+	if buffer < 0 {
+		panic("reflect.MakeChan: negative buffer size")
+	}
+	if reflect.ChanDir(typeInt(t, "ChanDir")) != reflect.BothDir {
+		panic("reflect.MakeChan: unidirectional channel type")
+	}
+	return out(Value{t, cast[held](make(chan held, buffer)), 0})
+}
+
+// channel returns the channel that v holds if it can be used in this way.
+func (v Value) channel(method string, dir reflect.ChanDir, why string) chan held {
+	v.must(reflect.Chan, method)
+	v.mustBeExported("Value." + method)
+	if reflect.ChanDir(typeInt(v.typ_, "ChanDir"))&dir == 0 {
+		panic("reflect: " + why)
+	}
+	return cast[chan held](v.get())
+}
+
+func (v Value) received(elem held, ok bool) reflect.Value {
+	t := typeOther(v.typ_, "Elem")
+	if !ok {
+		elem = zero(t)
+	}
+	return out(Value{t, elem, 0})
+}
+
+func Value_Send(v, x reflect.Value) {
+	c := in(v).channel("Send", reflect.SendDir, "send on recv-only channel")
+	in(x).mustBeExported("Value.Send")
+	c <- in(x).assignTo("reflect.Value.Send", typeOther(in(v).typ_, "Elem")).get()
+}
+
+func Value_TrySend(v, x reflect.Value) bool {
+	c := in(v).channel("TrySend", reflect.SendDir, "send on recv-only channel")
+	in(x).mustBeExported("Value.TrySend")
+	select {
+	case c <- in(x).assignTo("reflect.Value.Send", typeOther(in(v).typ_, "Elem")).get():
+		return true
+	default:
+		return false
+	}
+}
+
+func Value_Recv(v reflect.Value) (reflect.Value, bool) {
+	elem, ok := <-in(v).channel("Recv", reflect.RecvDir, "recv on send-only channel")
+	return in(v).received(elem, ok), ok
+}
+
+func Value_TryRecv(v reflect.Value) (reflect.Value, bool) {
+	select {
+	case elem, ok := <-in(v).channel("TryRecv", reflect.RecvDir, "recv on send-only channel"):
+		return in(v).received(elem, ok), ok
+	default:
+		return reflect.Value{}, false
+	}
+}
+
+func Value_Close(v reflect.Value) {
+	close(in(v).channel("Close", reflect.SendDir, "close of receive-only channel"))
+}
+
+// Zero values and comparisons.
+
+func Value_IsNil(v reflect.Value) bool {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Chan, reflect.Map, reflect.Pointer, reflect.UnsafePointer:
+		return x.get() == nil
+	case reflect.Func:
+		return cast[func()](x.get()) == nil
+	case reflect.Interface:
+		return cast[any](x.get()) == nil
+	case reflect.Slice:
+		return cast[[]held](x.get()) == nil
+	}
+	wrongKind("IsNil", x)
+	return false
+}
+
+func Value_IsZero(v reflect.Value) bool {
+	x := in(v)
+	switch k := x.kind(); {
+	case k == reflect.Bool:
+		return !Value_Bool(v)
+	case isInt(k):
+		return Value_Int(v) == 0
+	case isUint(k):
+		return Value_Uint(v) == 0
+	case isFloat(k):
+		return Value_Float(v) == 0
+	case k == reflect.String:
+		return Value_Len(v) == 0
+	case k == reflect.Array:
+		for i := range typeInt(x.typ_, "Len") {
+			if !Value_IsZero(Value_Index(v, i)) {
+				return false
+			}
+		}
+		return true
+	case k == reflect.Struct:
+		for i := range typeInt(x.typ_, "NumField") {
+			if !Value_IsZero(Value_Field(v, i)) && partText(x.typ_, "FieldName", i) != "_" {
+				return false
+			}
+		}
+		return true
+	case k == reflect.Invalid, k == reflect.Complex64, k == reflect.Complex128:
+		wrongKind("IsZero", x)
+	}
+	return Value_IsNil(v)
+}
+
+func Value_UnsafePointer(v reflect.Value) unsafe.Pointer {
+	return cast[unsafe.Pointer](in(v).address("UnsafePointer"))
+}
+
+func Value_Pointer(v reflect.Value) uintptr { return numberOfCell(in(v).address("Pointer")) }
+
+func Value_UnsafeAddr(v reflect.Value) uintptr {
+	if in(v).typ_ == nil {
+		wrongKind("UnsafeAddr", in(v))
+	}
+	if in(v).flag&inVar == 0 {
+		panic("reflect.Value.UnsafeAddr of unaddressable value")
+	}
+	return numberOfCell(in(v).ptr)
+}
+
+func (v Value) address(method string) held {
+	switch v.kind() {
+	case reflect.Chan, reflect.Map, reflect.Pointer, reflect.UnsafePointer:
+		return v.get()
+	case reflect.Func, reflect.Slice:
+		return pick(v.get(), 0)
+	}
+	wrongKind(method, v)
+	return nil
+}
+
+// visit is a comparison that is under way or done.
+type visit struct {
+	one, other held
+	t          *Type
+}
+
+func DeepEqual(x, y any) bool {
+	if x == nil || y == nil {
+		return x == y
+	}
+	one, other := fromAny(x, 0), fromAny(y, 0)
+	return one.typ_ == other.typ_ && deepEqual(one, other, map[visit]bool{})
+}
+
+// place returns what can lead back to v: what it points to, or else where it is.
+func (v Value) place() held {
+	switch v.kind() {
+	case reflect.Pointer, reflect.Map:
+		return v.get()
+	case reflect.Slice, reflect.Interface:
+		if v.flag&inVar != 0 && !Value_IsNil(out(v)) {
+			return v.ptr
+		}
+	}
+	return nil
+}
+
+func deepEqual(x, y Value, visited map[visit]bool) bool {
+	if x.typ_ == nil || y.typ_ == nil {
+		return x.typ_ == y.typ_
+	}
+	if x.typ_ != y.typ_ {
+		return false
+	}
+	if one, other := x.place(), y.place(); one != nil && other != nil {
+		if one == other && kindOf(x.typ_) != reflect.Map {
+			return true
+		}
+		v := visit{one, other, x.typ_}
+		if visited[v] {
+			return true
+		}
+		visited[v] = true
+	}
+	a, b := out(x), out(y)
+	switch x.kind() {
+	case reflect.Array:
+		for i := range typeInt(x.typ_, "Len") {
+			if !deepEqual(in(Value_Index(a, i)), in(Value_Index(b, i)), visited) {
+				return false
+			}
+		}
+		return true
+	case reflect.Slice:
+		if Value_IsNil(a) != Value_IsNil(b) || Value_Len(a) != Value_Len(b) {
+			return false
+		}
+		if x.address("") == y.address("") {
+			return true
+		}
+		if kindOf(typeOther(x.typ_, "Elem")) == reflect.Uint8 {
+			return string(cast[[]byte](x.get())) == string(cast[[]byte](y.get()))
+		}
+		for i := range Value_Len(a) {
+			if !deepEqual(in(Value_Index(a, i)), in(Value_Index(b, i)), visited) {
+				return false
+			}
+		}
+		return true
+	case reflect.Interface, reflect.Pointer:
+		return deepEqual(in(Value_Elem(a)), in(Value_Elem(b)), visited)
+	case reflect.Struct:
+		for i := range typeInt(x.typ_, "NumField") {
+			if !deepEqual(in(Value_Field(a, i)), in(Value_Field(b, i)), visited) {
+				return false
+			}
+		}
+		return true
+	case reflect.Map:
+		if Value_IsNil(a) != Value_IsNil(b) || Value_Len(a) != Value_Len(b) {
+			return false
+		}
+		m, other, t := x.get(), y.get(), typeOther(x.typ_, "Elem")
+		if m == other {
+			return true
+		}
+		for _, key := range keysOf(m) {
+			one, ok := lookUp(x.typ_, m, key)
+			another, also := lookUp(x.typ_, other, key)
+			if !ok || !also || !deepEqual(Value{t, one, 0}, Value{t, another, 0}, visited) {
+				return false
+			}
+		}
+		return true
+	case reflect.Func:
+		return Value_IsNil(a) && Value_IsNil(b)
+	}
+	return sameScalar(x, y)
+}
+
+// sameScalar compares values of the same type that consist of no others.
+func sameScalar(x, y Value) bool {
+	a, b := out(x), out(y)
+	switch k := x.kind(); {
+	case isInt(k):
+		return Value_Int(a) == Value_Int(b)
+	case isUint(k):
+		return Value_Uint(a) == Value_Uint(b)
+	case isFloat(k):
+		return Value_Float(a) == Value_Float(b)
+	case k == reflect.String:
+		return Value_String(a) == Value_String(b)
+	case k == reflect.Bool:
+		return Value_Bool(a) == Value_Bool(b)
+	}
+	return x.get() == y.get()
+}
+
+func Value_Comparable(v reflect.Value) bool {
+	x := in(v)
+	switch x.kind() {
+	case reflect.Invalid:
+		return false
+	case reflect.Interface:
+		return Value_IsNil(v) || Value_Comparable(Value_Elem(v))
+	case reflect.Array:
+		if !typeBool(x.typ_, "Comparable") {
+			return false
+		}
+		for i := range typeInt(x.typ_, "Len") {
+			if !Value_Comparable(Value_Index(v, i)) {
+				return false
+			}
+		}
+		return true
+	case reflect.Struct:
+		for i := range typeInt(x.typ_, "NumField") {
+			if !Value_Comparable(Value_Field(v, i)) {
+				return false
+			}
+		}
+		return true
+	}
+	return typeBool(x.typ_, "Comparable")
+}
+
+// Conversions.
+
+func ofBytes(t *Type) bool { return kindOf(t) == reflect.Uint8 && typeText(t, "PkgPath") == "" }
+func ofRunes(t *Type) bool { return kindOf(t) == reflect.Int32 && typeText(t, "PkgPath") == "" }
+
+// textAs returns the text of v, or nil if one cannot convert it to one.
+func (v Value) asText() (string, bool) {
+	k := v.kind()
+	switch {
+	case isInt(k):
+		x := Value_Int(out(v))
+		if int64(rune(x)) != x {
+			x = 0xFFFD
+		}
+		return string(rune(x)), true
+	case isUint(k):
+		x := Value_Uint(out(v))
+		if uint64(rune(x)) != x {
+			x = 0xFFFD
+		}
+		return string(rune(x)), true
+	case k == reflect.String:
+		return cast[string](v.get()), true
+	case k == reflect.Slice && ofBytes(typeOther(v.typ_, "Elem")):
+		return string(cast[[]byte](v.get())), true
+	case k == reflect.Slice && ofRunes(typeOther(v.typ_, "Elem")):
+		return string(cast[[]rune](v.get())), true
+	}
+	return "", false
+}
+
+func Value_CanConvert(v reflect.Value, t reflect.Type) bool {
+	x, to := in(v), numberOf(t)
+	if !typeFits(x.typ_, "ConvertibleTo", to) {
+		return false
+	}
+	if x.kind() == reflect.Slice {
+		if kindOf(to) == reflect.Array {
+			return typeInt(to, "Len") <= Value_Len(v)
+		}
+		if kindOf(to) == reflect.Pointer && kindOf(typeOther(to, "Elem")) == reflect.Array {
+			return typeInt(typeOther(to, "Elem"), "Len") <= Value_Len(v)
+		}
+	}
+	return true
+}
+
+func Value_Convert(v reflect.Value, t reflect.Type) reflect.Value {
+	x, to := in(v), numberOf(t)
+	if !typeFits(x.typ_, "ConvertibleTo", to) {
+		panic("reflect.Value.Convert: value of type " + typeText(x.typ_, "String") + " cannot be converted to type " + typeText(to, "String"))
+	}
+	return out(Value{to, x.converted(to), x.ro()})
+}
+
+func (v Value) converted(to *Type) held {
+	x, from, k := out(v), v.kind(), kindOf(to)
+	switch {
+	case isInt(k) && isInt(from):
+		return intAs(to, Value_Int(x))
+	case isInt(k) && isUint(from):
+		return intAs(to, int64(Value_Uint(x)))
+	case isInt(k) && isFloat(from):
+		return intAs(to, int64(Value_Float(x)))
+	case isUint(k) && isInt(from):
+		return uintAs(to, uint64(Value_Int(x)))
+	case isUint(k) && isUint(from):
+		return uintAs(to, Value_Uint(x))
+	case isUint(k) && isFloat(from):
+		return uintAs(to, uint64(Value_Float(x)))
+	case isFloat(k) && isInt(from):
+		return floatAs(to, float64(Value_Int(x)))
+	case isFloat(k) && isUint(from):
+		return floatAs(to, float64(Value_Uint(x)))
+	case isFloat(k) && isFloat(from):
+		return floatAs(to, Value_Float(x))
+	case k == reflect.String:
+		text, _ := v.asText()
+		return cast[held](text)
+	case k == reflect.Interface:
+		return cast[held](v.toAny())
+	case k == reflect.Slice && from == reflect.String:
+		if ofBytes(typeOther(to, "Elem")) {
+			return cast[held]([]byte(cast[string](v.get())))
+		}
+		return cast[held]([]rune(cast[string](v.get())))
+	case from == reflect.Slice && k != reflect.Slice:
+		return v.toArray(to)
+	}
+	return v.get()
+}
+
+func (v Value) toArray(to *Type) held {
+	array, what := to, "array with length "
+	if kindOf(to) == reflect.Pointer {
+		array, what = typeOther(to, "Elem"), "pointer to array with length "
+	}
+	s := v.get()
+	if n := len(cast[[]held](s)); typeInt(array, "Len") > n {
+		panic("reflect: cannot convert slice with length " + itoa(n) + " to " + what + itoa(typeInt(array, "Len")))
+	}
+	if array != to {
+		return pick(s, 0)
+	}
+	return load(array, pick(s, 0))
+}
+
+func Value_NumMethod(v reflect.Value) int {
+	if in(v).typ_ == nil {
+		wrongKind("NumMethod", in(v))
+	}
+	return typeInt(in(v).typ_, "NumMethod")
+}

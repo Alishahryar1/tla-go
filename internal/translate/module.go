@@ -287,6 +287,27 @@ Cell(addr) == IF addr < FirstPart THEN addr ELSE ((addr - FirstPart) % PartSize)
 At(m, addr) == m[Part(addr)][Cell(addr)]
 `
 
+const (
+	// same compares what a cell holds before and after a step.
+	same = "Same(x, y) == x = y\n\n"
+	// sameOfAny does so if the kind of a value can change. It is slower.
+	sameOfAny = `\* TLC cannot compare a number with a tuple, but with package reflect, a cell can hold one
+\* after the other.
+Extended == INSTANCE TLCExt
+Same(x, y) == Extended!TLCFP(x) = Extended!TLCFP(y)
+
+`
+)
+
+// sameOperator returns the one of these that the module needs.
+func (u *usage) sameOperator() string {
+	if u.anyKind {
+		return sameOfAny
+	}
+
+	return same
+}
+
 const shown = `\* What a trace has of each state. Memory only grows, and a step changes little of it.
 \* So the first state has all of it, and each state has what the next step changes:
 \* the addresses of old cells and of all new ones, with the values from there on.
@@ -295,10 +316,10 @@ Shown ==
    mem |-> IF TLCGet("level") = 1 THEN {<<Address(p, 1), mem[p]>> : p \in DOMAIN mem} ELSE {},
    changes |->
      LET old(p) == IF p <= Len(mem) THEN Len(mem[p]) ELSE 0
-         changed(p) == {c \in 1..old(p) : mem[p][c] # mem'[p][c]}
+         changed(p) == {c \in 1..old(p) : ~Same(mem[p][c], mem'[p][c])}
          added(p) == IF Len(mem'[p]) = old(p) THEN {}
                      ELSE {<<Address(p, old(p) + 1), SubSeq(mem'[p], old(p) + 1, Len(mem'[p]))>>}
-         same(p) == p <= Len(mem) /\ mem[p] = mem'[p] \* which TLC finds out much faster than what changed
+         same(p) == p <= Len(mem) /\ Same(mem[p], mem'[p]) \* which TLC finds out much faster than what changed
      IN UNION {IF same(p) THEN {} ELSE {<<Address(p, c), <<mem'[p][c]>>>> : c \in changed(p)} \cup added(p)
                : p \in DOMAIN mem'},
    accesses |-> Current(action'[1]), \* of the next step
@@ -361,7 +382,7 @@ Started == Len(stacks) > 0 /\ (Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q)
 
 	m.writeNext(&out)
 	m.writeBuiltinRules(&out)
-	out.WriteString(shown)
+	out.WriteString(m.c.uses.sameOperator() + shown)
 	out.WriteString(m.invariants.String())
 	out.WriteString("====\n")
 

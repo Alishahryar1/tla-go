@@ -205,6 +205,10 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 		return ReadText, call.Args
 	}
 
+	if isReflectCall(function, writeCellsCall) {
+		return Copy, call.Args[:1]
+	}
+
 	oper := knownOp(function)
 	if oper == None {
 		return None, nil
