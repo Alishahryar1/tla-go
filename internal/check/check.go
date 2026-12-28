@@ -89,7 +89,7 @@ var (
 
 	// ErrEndless means that a loop in an invariant went on for too long.
 	ErrEndless = errors.New("a loop in an invariant never ends, or takes too many iterations to check " +
-		"(the limit is about 1000)")
+		"(the limit is 1000)")
 )
 
 // Find returns the directories of the packages that args name, which can also be patterns
@@ -242,6 +242,7 @@ func reason(spec *translate.Spec, err error) error {
 		{translate.FormatError, ErrFormat},
 		{translate.LogError, ErrLog},
 		{translate.FloatError, ErrFloat},
+		{translate.LoopError, ErrEndless},
 		{"StackOverflowError", ErrEndless},
 	} {
 		if strings.Contains(failed.Output, known.text) {

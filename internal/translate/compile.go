@@ -215,6 +215,7 @@ type run struct {
 	atomic   int                 // if not 0, all frames from this one on run in this step
 	outer    int                 // how many frames there are around these, see apart
 	pairs    bool                // whether the result is <<value, memory>>
+	rounds   string              // how many iterations came before this, in an invariant
 	unnamed  bool                // whether values get no names, see ahead
 	setting  ssa.Instruction     // of a package initializer, that this code is or runs for, if known
 }
@@ -224,7 +225,7 @@ func newRun(purpose mode, base, maker string) *run {
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
 		defined: map[string]bool{}, fresh: map[string]bool{}, slots: map[string]slot{}, held: nil, written: "",
 		parts:  map[string][]string{},
-		atomic: 0, outer: 0, pairs: false, unnamed: false, setting: nil,
+		atomic: 0, outer: 0, pairs: false, rounds: "0", unnamed: false, setting: nil,
 	}
 }
 

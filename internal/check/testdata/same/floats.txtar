@@ -1,5 +1,5 @@
 Floating-point numbers, whose results have to be exact.
-Functions: arithmetic rounding specials ordered short conversions wideConversions durations forever inValues inInterfaces inMaps extremes average bucket
+Functions: arithmetic rounding specials ordered short conversions wideConversions durations forever inValues inInterfaces inMaps extremes average bucket emptyArrays
 -- programs --
 type celsius float64
 type point struct { x, y float64; name string }
@@ -100,4 +100,12 @@ func bucket() int {
 		if tokens >= 1 { tokens--; took++ }
 	}
 	return took*100 + int(tokens*10)
+}
+type noFloats struct { a [0]float64; b [0]any }
+func emptyArrays() (n int) {
+	values := []any{[0]float64{}, [0]any{}, noFloats{}, 1.5, [0]float32{}}
+	for i, v := range values { for k, w := range values { if v == w { n = n*7%100003 + i*5 + k } } }
+	a, b := noFloats{}, noFloats{}
+	if a == b { n++ }
+	return n
 }

@@ -40,3 +40,32 @@ var x int
 func model() { mu.Lock(); mu.Unlock() }
 //tla:invariant
 func inv() bool { for x == 0 { }; return true }
+-- as many as it may have --
+//want ok
+var x int
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func inv() bool { n := 0; for i := 0; i < 1000; i++ { n = (n + i) % 7 }; return n < 7 }
+-- one more --
+//want ErrEndless
+var x int
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func inv() bool { n := 0; for i := 0; i < 1001; i++ { n = (n + i) % 7 }; return n < 7 }
+-- too many in all --
+//want ErrEndless
+var x int
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func inv() bool { n := 0; for i := range 600 { n = (n + i) % 7 }; if n > 2 { n-- }; for i := range 600 { n = (n + i) % 7 }; return n < 7 }
+-- in calls that return --
+//want ok
+var x int
+func sum() int { n := 0; for i := range 600 { n = (n + i) % 7 }; return n }
+//tla:model
+func model() { x = 1 }
+//tla:invariant
+func inv() bool { return sum() + sum() + sum() < 21 }
