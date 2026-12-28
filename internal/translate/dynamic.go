@@ -93,12 +93,12 @@ func (u *usage) implementers(typ types.Type) []int {
 	return out
 }
 
-// funcValue returns the value of function with the captured values.
-func (c *compiler) funcValue(function *ssa.Function, captured []string, pos token.Pos) string {
+// funcValue returns the parts of the value of function with the captured values.
+func (c *compiler) funcValue(function *ssa.Function, captured []string, pos token.Pos) []string {
 	function = c.pkg.function(function)
 	c.entered(function, pos)
 
-	return tuple(append([]string{strconv.Itoa(c.uses.funcNumber(function))}, captured...))
+	return append([]string{strconv.Itoa(c.uses.funcNumber(function))}, captured...)
 }
 
 func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
@@ -111,13 +111,17 @@ func (c *compiler) makeInterface(cur *run, inst *ssa.MakeInterface) string {
 
 	number := c.uses.box(typ)
 
-	return tuple([]string{strconv.Itoa(number), c.operand(cur, inst.X, c.pos(inst))})
+	return cur.assemble([]string{strconv.Itoa(number), c.operand(cur, inst.X, c.pos(inst))})
 }
 
 // typeAssert translates x.(T), returning the text before the rest of the step.
 func (c *compiler) typeAssert(cur *run, here spot, inst *ssa.TypeAssert) string {
 	expr, typ := c.operand(cur, inst.X, c.pos(inst)), inst.AssertedType
 	c.checkType(typ, c.pos(inst))
+
+	if known, ok := c.assertKnown(cur, inst, expr); ok {
+		return c.bind(cur, inst, known)
+	}
 
 	var val, holds string
 
@@ -247,9 +251,9 @@ func (c *compiler) perform(cur *run, here spot, call *ssa.CallCommon, callee str
 		return c.enter(cur, function, callee, args)
 	}
 
-	targets := c.targets(call)
+	targets := cur.narrow(c.targets(call), callee)
 	if call.IsInvoke() {
-		args = append([]string{callee + "[2]"}, args...)
+		args = append([]string{cur.part(callee, valuePart)}, args...)
 	}
 
 	enter := func(cur *run, function *ssa.Function) string {
@@ -279,7 +283,9 @@ func (c *compiler) choose(
 	}
 
 	var out strings.Builder
-	fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
+	if kind, known := cur.kindOf(callee); !known || kind == 0 {
+		fmt.Fprintf(&out, "IF %s[1] = 0\nTHEN %s\nELSE ", callee, crash)
+	}
 
 	for num, target := range targets {
 		branch := cur.clone()

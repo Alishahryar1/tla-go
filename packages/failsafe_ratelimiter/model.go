@@ -9,7 +9,7 @@ import (
 
 // Model has two goroutines ask for the only permit of a second.
 //
-// want 26390 states
+// want 26387 states
 //
 //tla:model
 func Model() {

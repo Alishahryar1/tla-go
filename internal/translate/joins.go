@@ -231,6 +231,7 @@ func (c *compiler) separate(cur *run, key any, signature *types.Signature, body 
 func (c *compiler) apart(cur *run, purpose mode, pairs bool, body func(*run) string) (string, string) {
 	inner := newRun(purpose, "", cur.maker)
 	inner.mem, inner.defined, inner.fresh = cur.mem, cur.defined, maps.Clone(cur.fresh)
+	inner.parts = maps.Clone(cur.parts)
 	inner.outer, inner.pairs = cur.outer+len(cur.frames), pairs
 
 	return cur.let("result", body(inner))
