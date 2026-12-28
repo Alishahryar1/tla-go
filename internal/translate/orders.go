@@ -29,7 +29,10 @@ import (
 
 // plainOps are the operations that do not synchronize, though others may notice them.
 func plainOps() []Op {
-	return []Op{None, Read, Write, Append, Copy, Clear, ReadText, MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext}
+	return []Op{
+		None, Read, Write, Append, Copy, Clear,
+		ReadText, MapGet, MapSet, MapLen, MapDelete, MapClear, MapClone, MapNext,
+	}
 }
 
 // isPlain reports whether the step does not synchronize.

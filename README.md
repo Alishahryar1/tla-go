@@ -166,9 +166,9 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `encoding/binary` | Numbers and varints                                                                                                                                                                                             | Structs                                         |
 | `errors`          | Everything                                                                                                                                                                                                      |                                                 |
 | `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`, also if the format or the arguments are in variables                                   | Everything else                                 |
-| `log`             | Printing, `Panic` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                                | `Fatal`, other writers                          |
+| `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
-| `os`              | Environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux also whether they are terminals | Everything else                                 |
+| `os`              | `Exit`, environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux, if they are terminals  | Everything else                                 |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Date`, comparing times                                                                 | Formatting, parts of dates such as `Year`, `==` |
 
@@ -194,6 +194,10 @@ left out. In invariants, unsupported code is always an error.
 - **Invariants** may call functions and use loops, for example to check every
   element of a slice. They cannot change anything except what they made themselves,
   such as their own variables, slices and maps.
+- **Programs that end** with `os.Exit(0)` stop there, with all of their goroutines. Any other
+  status, such as that of `log.Fatal`, is reported like a panic.
+- **Package initialization** runs only the code that sets what the model uses. So a panic in
+  other code there is not found.
 - **Environment variables** are a part of the scenario. There are none at the start, so set
   what the code needs with `os.Setenv` in the model. The working directory is the root
   directory, and the user is not `root`.

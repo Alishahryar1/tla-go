@@ -179,6 +179,8 @@ func (t *transition) start() spot {
 // runWhole does it for the operations that are more than an effect on one cell.
 func (t *transition) runWhole() bool {
 	switch {
+	case t.Op == Exit:
+		t.next = t.cur.state(noFrames)
 	case t.Op.isOneOf(Send, Receive, Select):
 		t.communicate()
 	case t.Op == Atomic:
@@ -188,7 +190,7 @@ func (t *transition) runWhole() bool {
 
 		text, t.accesses = t.c.bulk(t.cur, t.instr)
 		t.next = text + t.c.walk(t.cur, t.spot.next())
-	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext, SyncMapNext):
+	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapClone, MapNext, SyncMapNext):
 		if next, ok := t.instr.(*ssa.Next); ok {
 			t.picks = t.c.picks(t.cur, next)
 		}

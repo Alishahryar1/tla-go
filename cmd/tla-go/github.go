@@ -37,7 +37,7 @@ func annotateViolation(root string, result check.Result) string {
 		steps = violation.Steps[max(0, len(violation.Steps)-1):] // the one that broke it
 	case check.DataRace:
 		steps = violation.Race
-	case check.Deadlock, check.BadUnlock, check.Panic:
+	case check.Deadlock, check.BadUnlock, check.Panic, check.Exit:
 		steps = violation.Pending
 	}
 

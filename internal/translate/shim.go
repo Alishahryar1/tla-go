@@ -245,6 +245,7 @@ func shimText(function string) string {
 		{"atomicExpire", "timeout of a context"},
 		{"begin", "call a sync.Once"},
 		{"end", "finish a sync.Once"},
+		{"quit", "exit"},
 		{"take", "Get of a sync.Pool"},
 		{"give", "Put of a sync.Pool"},
 		{"join", "start to wait for a sync.Cond"},

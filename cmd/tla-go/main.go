@@ -214,7 +214,7 @@ func report(out *strings.Builder, result check.Result, dir string) {
 	case check.Invariant: // the steps say it all
 	case check.DataRace:
 		writeSteps(out, "nothing orders these two", violation.Race, dir)
-	case check.Deadlock, check.BadUnlock, check.Panic:
+	case check.Deadlock, check.BadUnlock, check.Panic, check.Exit:
 		writeSteps(out, "now stuck or about to run", violation.Pending, dir)
 	}
 

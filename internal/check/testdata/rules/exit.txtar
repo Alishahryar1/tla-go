@@ -1,0 +1,144 @@
+os.Exit and log.Fatal end the program at once, with all of its goroutines. A status other
+than 0 is an error.
+-- header --
+package p
+
+import ("log"; "os"; "sync"; "sync/atomic")
+
+var _ = log.Fatal
+var _ = os.Exit
+var _ atomic.Bool
+var mu sync.Mutex
+var wg sync.WaitGroup
+var x int
+var logger = log.New(os.Stderr, "", 0)
+-- success --
+//want ok
+//tla:model
+func model() { os.Exit(0); panic("not here") }
+-- failure --
+//want exit with an error: exit status 3
+//tla:model
+func model() { os.Exit(3) }
+-- status in a variable --
+//want exit with an error: exit status 4
+//tla:model
+func model() { wg.Go(func() { x = 4 }); wg.Wait(); os.Exit(x) }
+-- negative status --
+//want exit with an error: exit status -1
+//tla:model
+func model() { os.Exit(-1) }
+-- blocked goroutines end too --
+//want ok
+//tla:model
+func model() { go func() { select {} }(); mu.Lock(); go mu.Lock(); os.Exit(0) }
+-- others may run before --
+//want panic: found
+//tla:model
+func model() { go func() { panic("found") }(); os.Exit(0) }
+-- or during a long time --
+//want deadlock
+//tla:model
+func model() { go func() { mu.Lock(); mu.Lock() }(); mu.Lock(); if x == 0 { mu.Unlock(); return }; os.Exit(0) }
+-- a race before the end --
+//want data race
+//tla:model
+func model() { go func() { x++ }(); x++; os.Exit(0) }
+-- no deferred calls --
+//want ok
+//tla:model
+func model() { defer panic("not here"); os.Exit(0) }
+-- cannot be recovered --
+//want exit with an error: exit status 2
+//tla:model
+func model() { defer func() { recover() }(); os.Exit(2) }
+-- while a panic is recovered --
+//want exit with an error: exit status 2
+//tla:model
+func model() { defer func() { if recover() != nil { os.Exit(2) } }(); panic("boom") }
+-- success in a deferred call --
+//want ok
+//tla:model
+func model() { defer os.Exit(0); mu.Lock() }
+-- failure in a deferred call --
+//want exit with an error: exit status 1
+//tla:model
+func model() { defer os.Exit(1); mu.Lock() }
+-- in a goroutine --
+//want ok
+//tla:model
+func model() { go os.Exit(0); select {} }
+-- failure in a goroutine --
+//want exit with an error: exit status 1
+//tla:model
+func model() { go os.Exit(1) }
+-- only in one order --
+//want exit with an error: exit status 1
+var done atomic.Bool
+//tla:model
+func model() { go func() { done.Store(true) }(); if done.Load() { os.Exit(1) } }
+-- as a value --
+//want exit with an error: exit status 1
+var exit = os.Exit
+//tla:model
+func model() { exit(1) }
+-- while packages are initialized --
+//want ok
+func init() { x = -1; os.Exit(0) }
+//tla:invariant
+func positive() bool { return x >= 0 }
+//tla:model
+func model() { panic("not here") }
+-- an invariant before the end --
+//want invariant
+//tla:invariant
+func positive() bool { return x >= 0 }
+//tla:model
+func model() { x = -1; os.Exit(0) }
+-- failure while packages are initialized --
+//want exit with an error: exit status 1
+func init() { x = 1; os.Exit(1) }
+//tla:model
+func model() { x = 2 }
+-- in an invariant --
+//want error: invariant
+//tla:invariant
+func positive() bool { if x < 0 { os.Exit(1) }; return true }
+//tla:model
+func model() { x = -1 }
+-- fatal --
+//want exit with an error: exit status 1
+//tla:model
+func model() { log.Fatal("a") }
+-- all kinds of fatal --
+//want ok
+//tla:model
+func model() { if x == 1 { log.Fatalf("%d", x); logger.Fatalln(x); logger.Fatal(x); logger.Fatalf("%v", x); log.Fatalln() } }
+-- fatal of a logger --
+//want exit with an error: exit status 1
+//tla:model
+func model() { logger.Fatalf("%d", 1) }
+-- fatal with arguments in a slice --
+//want exit with an error: exit status 1
+var args = []any{1, "a"}
+//tla:model
+func model() { log.Fatalln(args...) }
+-- fatal as a value --
+//want exit with an error: exit status 1
+var fatal = log.Fatalf
+//tla:model
+func model() { fatal("%d", x) }
+-- fatal behind an interface --
+//want exit with an error: exit status 1
+var l interface{ Fatal(v ...any) } = logger
+//tla:model
+func model() { l.Fatal("a") }
+-- fatal reads what it prints --
+//want data race
+//tla:model
+func model() { go func() { x = 1 }(); if x == 0 { log.Fatal(x) } }
+-- fatal of a nil logger --
+//want panic
+var none *log.Logger
+//tla:model
+func model() { none.Fatal("a") }

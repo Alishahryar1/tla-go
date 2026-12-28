@@ -58,11 +58,13 @@ const (
 	MapLen
 	MapDelete
 	MapClear
+	MapClone
 	MapNext
 	SyncMapNext
 	ChanLen
 	ReadText // or the elements of any slice
 	Crash
+	Exit // of the program
 )
 
 // verb is how reports call an operation, if they name what it works on.
@@ -77,7 +79,8 @@ func (o Op) verb() string {
 		AtomicOr: "set bits of",
 		Append:   "append to", Copy: "copy to", Clear: builtinClear,
 		MapGet: verbRead, MapSet: "write", MapLen: verbRead, MapDelete: builtinDelete, MapClear: builtinClear,
-		MapNext: verbRange, SyncMapNext: verbRange, ChanLen: verbRead, ReadText: verbRead, Crash: "",
+		MapClone: "copy",
+		MapNext:  verbRange, SyncMapNext: verbRange, ChanLen: verbRead, ReadText: verbRead, Crash: "", Exit: "exit",
 	}[o]
 }
 
@@ -94,6 +97,8 @@ func (p *Package) describeOp(oper Op, args []ssa.Value) string {
 	switch {
 	case oper.isOneOf(Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext, SyncMapNext, ReadText):
 		return oper.verb() + " " + p.describeValue(args[0])
+	case oper == MapClone:
+		return oper.verb() + " " + p.describeValue(as[ssa.MakeInterface](args[0]).X)
 	case oper.isOneOf(MapGet, MapSet, MapDelete):
 		return oper.verb() + " " + p.describeValue(args[0]) + "[" + p.describeIndex(args[1]) + "]"
 	case oper.isOneOf(MapLen, ChanLen):
@@ -200,16 +205,28 @@ func sharedCall(call *ssa.CallCommon) (Op, []ssa.Value) {
 		return ReadText, call.Args
 	}
 
-	oper := syncOp(function)
-	if oper == None {
-		oper = atomicOp(as[types.Func](function.Object()))
-	}
-
+	oper := knownOp(function)
 	if oper == None {
 		return None, nil
 	}
 
 	return oper, call.Args
+}
+
+// knownOp returns the operation that a function without code is, or a method of package sync.
+func knownOp(function *ssa.Function) Op {
+	switch {
+	case function.String() == "maps.clone":
+		return MapClone
+	case isShim(function) && function.Name() == "quit":
+		return Exit
+	}
+
+	if oper := syncOp(function); oper != None {
+		return oper
+	}
+
+	return atomicOp(as[types.Func](function.Object()))
 }
 
 func builtinOp(call *ssa.CallCommon) Op {

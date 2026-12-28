@@ -34,6 +34,8 @@ func File_Write(f *os.File, b []byte) (n int, err error) { return len(b), nil }
 
 func File_WriteString(f *os.File, s string) (n int, err error) { return len(s), nil }
 
+func Exit(code int) { errors.Exit(code) }
+
 const isWindows = os.PathSeparator == '\\'
 
 // Getwd returns the root, as models have no other directories.
