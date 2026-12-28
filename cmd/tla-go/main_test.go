@@ -52,6 +52,21 @@ func TestRun(t *testing.T) {
 		"import \"p/bank\"\n\n//tla:model\nfunc model() { go bank.Add(1); bank.Add(2) }\n",
 		"var total int\n\nfunc Add(n int) { total += n }\n")
 
+	const model = "//tla:model\nfunc model() {}\n"
+
+	two := writeModule(t, model, "var x int\n\n//tla:model\nfunc model() { go func() { x++ }(); x++ }\n")
+	none := writeModule(t, "", "")
+	misspelled := writeModule(t, model, "//tla:modle\nfunc model() {}\n")
+	unsupported := writeModule(t, "import \"os\"\n\n//tla:model\nfunc model() { os.Exit(1) }\n", model)
+	partly := writeModule(t,
+		"import \"os\"\n\n//tla:model\nfunc model() { os.Exit(1) }\n\n//tla:model\nfunc broken() { panic(1) }\n", "")
+	tested := writeModule(t, model, "")
+
+	err := os.WriteFile(filepath.Join(tested, "p_test.go"), []byte("package p\n\n//tla:model\nfunc other() {}\n"), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	tests := []struct {
 		name   string
 		args   []string // of the check command
@@ -62,9 +77,16 @@ func TestRun(t *testing.T) {
 		{"fixed", []string{testdata + "withdraw_fixed"}, 0, "ok    twoWithdrawals"},
 		{"endless", []string{"-timeout", "5s", endless}, 2, "did not finish"},
 		{"other package", []string{other}, 1, "bank/bank.go:5 "},
+		{"all packages", []string{two + "/..."}, 1, "bank\nFAIL  model: data race"},
+		{"two directories", []string{two, two + "/bank"}, 1, "bank\nFAIL  model: data race"},
+		{"all but one", []string{unsupported + "/..."}, 2, "ok    model: no violations"},
+		{"all models but one", []string{partly}, 2, "FAIL  broken: panic"},
+		{"no models", []string{none + "/..."}, 2, "no package has a //tla:model function"},
+		{"misspelled", []string{misspelled + "/..."}, 2, "unknown directive //tla:modle"},
+		{"in a test", []string{tested + "/..."}, 2, "p_test.go:3:1: models in _test.go files are not checked"},
+		{"specs of two", []string{"-spec", t.TempDir(), two + "/..."}, 2, "-spec is for one package"},
 		{"no TLC", []string{"-tlc", ""}, 2, "TLC not found"},
 		{"unknown flag", []string{"-fast"}, 2, "not defined: -fast"},
-		{"two directories", []string{endless, other}, 2, "usage:"},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

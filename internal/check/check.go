@@ -92,25 +92,43 @@ var (
 		"(the limit is about 1000)")
 )
 
-// Check model-checks every model in the package in dir.
+// Find returns the directories of the packages that args name, which can also be patterns
+// such as ./... for all packages that have models.
+func Find(args []string) ([]string, error) {
+	dirs, err := translate.Find(args)
+	if err != nil {
+		return nil, fmt.Errorf("looking for models: %w", err)
+	}
+
+	return dirs, nil
+}
+
+// Check model-checks every model in the package in dir. If some cannot be checked, it also
+// returns the results of the others.
 func Check(ctx context.Context, dir string, opts Options) ([]Result, error) {
 	pkg, err := translate.Load(dir)
 	if err != nil {
 		return nil, fmt.Errorf("loading the package: %w", err)
 	}
 
+	var errs []error
+
 	results := make([]Result, 0, len(pkg.Models))
 
 	for _, model := range pkg.Models {
 		result, err := checkModel(ctx, pkg, model, opts)
 		if err != nil {
-			return nil, fmt.Errorf("checking %s: %w", model.Name(), err)
+			errs = append(errs, fmt.Errorf("checking %s: %w", model.Name(), err))
+		} else {
+			results = append(results, result)
 		}
 
-		results = append(results, result)
+		if ctx.Err() != nil {
+			break
+		}
 	}
 
-	return results, nil
+	return results, errors.Join(errs...)
 }
 
 // checkModel checks a model with small integers and few steps if that is possible, since
