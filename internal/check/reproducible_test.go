@@ -101,7 +101,9 @@ func translated(t *testing.T, dir string) string {
 	var text strings.Builder
 
 	for _, model := range pkg.Models {
-		spec, err := pkg.Translate(model, translate.Options{Wide: false, Steps: math.MaxInt, Around: nil, Unset: nil})
+		opts := translate.Options{Wide: false, Steps: math.MaxInt, Around: nil, Unset: nil, EveryOrder: false}
+
+		spec, err := pkg.Translate(model, opts)
 		if err != nil {
 			t.Fatal(err)
 		}

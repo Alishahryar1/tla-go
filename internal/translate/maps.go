@@ -118,7 +118,7 @@ func builtinMapOp(call *ssa.CallCommon) Op {
 // execMap translates an operation on a map. If other goroutines could notice
 // it, or if it can go on in several ways, it ends the step.
 func (c *compiler) execMap(cur *run, here spot, oper Op, args []ssa.Value) (string, bool) {
-	if oper == MapNext {
+	if oper.isOneOf(MapNext, SyncMapNext) {
 		return c.execNext(cur, here)
 	}
 

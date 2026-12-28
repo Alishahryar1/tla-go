@@ -1,8 +1,26 @@
 package translate
 
+import "golang.org/x/tools/go/ssa"
+
 // Missing returns the packages that one attempt to translate the first model finds missing.
 func (p *Package) Missing() []string {
 	const steps = 1000
 
-	return p.attempt(p.Models[0], Options{Wide: false, Steps: steps, Around: nil, Unset: nil}).more
+	opts := Options{Wide: false, Steps: steps, Around: nil, Unset: nil, EveryOrder: false}
+
+	return p.attempt(p.Models[0], opts).more
+}
+
+// MayNotEnd reports whether a function has a loop that may go on forever without
+// synchronization, by the names of the functions of the package.
+func (p *Package) MayNotEnd() map[string]bool {
+	found := map[string]bool{}
+
+	for name, member := range p.ssa.Members {
+		if function, ok := member.(*ssa.Function); ok {
+			found[name] = len(endlessJumps(function)) > 0
+		}
+	}
+
+	return found
 }

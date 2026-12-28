@@ -37,7 +37,7 @@ func TestGoesOnInTheInnermostFunction(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil}
+	how := translate.Options{Wide: false, Steps: steps, Around: nil, Unset: nil, EveryOrder: false}
 
 	for range most {
 		spec, err := pkg.Translate(pkg.Models[0], how)

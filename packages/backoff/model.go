@@ -5,7 +5,7 @@ import "github.com/cenkalti/backoff/v5"
 
 // Model stops a ticker twice at once.
 //
-// want 1584 states
+// want 446 states
 //
 //tla:model
 func Model() {

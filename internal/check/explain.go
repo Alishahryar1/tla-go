@@ -40,10 +40,19 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 	last := found.Trace[len(found.Trace)-1]
 	kind, rule := broken(spec, found)
 
-	var steps []Step
+	var (
+		steps   []Step
+		earlier Step
+	)
+
+	race := newRace(last)
 
 	for i, state := range found.Trace[1:] {
 		before := found.Trace[i]
+		if race != nil && race.hasEarlier(before, state) {
+			earlier = expl.next(before, race.other)
+		}
+
 		expl.set(before["changes"]) // by the step after it
 
 		done := expl.steps(before, state)
@@ -52,7 +61,17 @@ func explain(spec *translate.Spec, found *tlc.Result) *Violation {
 		}
 	}
 
-	return &Violation{Kind: kind, Rule: rule, Steps: steps, Pending: expl.pending(last)}
+	violation := &Violation{Kind: kind, Rule: rule, Steps: steps, Pending: expl.pending(last), Race: nil}
+
+	if race != nil {
+		if race.both {
+			earlier = expl.next(last, race.other)
+		}
+
+		violation.Race = []Step{earlier, expl.next(last, race.goroutine)}
+	}
+
+	return violation
 }
 
 // broken returns the rule that was broken, with its name if it is an invariant.
@@ -157,22 +176,22 @@ func (e *explainer) pending(state tlc.State) []Step {
 		goroutine := index + 1
 
 		frames := framesOf(state, goroutine)
-		if len(frames) == 0 {
-			continue
+		if len(frames) > 0 && !e.pointOf(frames[len(frames)-1]).Idle {
+			steps = append(steps, e.next(state, goroutine))
 		}
-
-		top := frames[len(frames)-1]
-
-		point := e.pointOf(top)
-		if point.Idle {
-			continue
-		}
-
-		point.Pos = e.position(goroutine, frames)
-		steps = append(steps, e.step(goroutine, point, point.Next(top, e.mem)))
 	}
 
 	return steps
+}
+
+// next describes what a running goroutine is about to do.
+func (e *explainer) next(state tlc.State, goroutine int) Step {
+	frames := framesOf(state, goroutine)
+	top := frames[len(frames)-1]
+	point := e.pointOf(top)
+	point.Pos = e.position(goroutine, frames)
+
+	return e.step(goroutine, point, point.Next(top, e.mem))
 }
 
 // A panicking is a panic that unwinds a stack.

@@ -48,6 +48,10 @@ type Options struct {
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
+	// EveryOrder has TLC try every order of the steps, also of those whose order cannot
+	// matter. Two goroutines that race then get to be about to access the same memory, so
+	// the variable touched stays empty. The result is the same, only later, which tests check.
+	EveryOrder bool
 }
 
 // Translate translates model and the invariants of p to TLA+.
@@ -177,6 +181,7 @@ type module struct {
 	start      []string // the first frames of goroutine 1
 	steps      []*step
 	crashes    []string // the pcs at which the program has crashed
+	goFirst    []string // the pcs at which a goroutine goes on before the others do
 	invariants strings.Builder
 	names      map[string]string // the Go names of the invariants by their names in the model
 	config     strings.Builder
@@ -193,6 +198,11 @@ func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *mod
 	mod.start = append([]string{fmt.Sprintf("[pc |-> %q]", mod.first.pc)}, comp.initFrames()...)
 
 	mod.addSteps(opts)
+	mod.goFirst = mod.firstPcs(opts.EveryOrder, len(p.Invariants))
+
+	for _, step := range mod.steps {
+		step.forgets = opts.EveryOrder
+	}
 
 	mod.addInvariants(p.Invariants)
 
@@ -257,9 +267,10 @@ const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 \* action is what the last step did: its goroutine, pc and which way it went, and the
 \* goroutine it handed a value to, if any. It only explains traces, so View
 \* leaves it out of what makes two states different.
-VARIABLES stacks, mem, action
+\* touched[g] is the memory that goroutine g accessed since it last synchronized.
+VARIABLES stacks, mem, touched, action
 
-vars == <<stacks, mem, action>>
+vars == <<stacks, mem, touched, action>>
 
 PartSize == 1048576
 FirstPart == 1073741824
@@ -267,8 +278,9 @@ Address(part, cell) == IF part = 1 THEN cell ELSE FirstPart + (part - 2) * PartS
 Part(addr) == IF addr < FirstPart THEN 1 ELSE ((addr - FirstPart) \div PartSize) + 2
 Cell(addr) == IF addr < FirstPart THEN addr ELSE ((addr - FirstPart) % PartSize) + 1
 At(m, addr) == m[Part(addr)][Cell(addr)]
+`
 
-\* What a trace has of each state. Memory only grows, and a step changes little of it.
+const shown = `\* What a trace has of each state. Memory only grows, and a step changes little of it.
 \* So the first state has all of it, and each state has what the next step changes:
 \* the addresses of old cells and of all new ones, with the values from there on.
 Shown ==
@@ -281,7 +293,10 @@ Shown ==
                      ELSE {<<Address(p, old(p) + 1), SubSeq(mem'[p], old(p) + 1, Len(mem'[p]))>>}
          same(p) == p <= Len(mem) /\ mem[p] = mem'[p] \* which TLC finds out much faster than what changed
      IN UNION {IF same(p) THEN {} ELSE {<<Address(p, c), <<mem'[p][c]>>>> : c \in changed(p)} \cup added(p)
-               : p \in DOMAIN mem'}]
+               : p \in DOMAIN mem'},
+   accesses |-> Current(action'[1]), \* of the next step
+   races |-> Races]
+
 `
 
 // text returns the whole module.
@@ -313,11 +328,13 @@ func (m *module) text() string {
 Init ==
   /\ mem = <<%s>>
   /\ stacks = <<%s>>
+  /\ touched = <<{}>>
   /\ action = <<0, "", 0, 0>>
 
 Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 
 `, m.c.ahead.memory(), tuple(m.start), m.first.pc)
+	out.WriteString(touchOperators)
 	writeChannelRules(&out, m.c.receivers)
 
 	for _, step := range m.steps {
@@ -326,6 +343,7 @@ Started == Len(stacks[1]) = 0 \/ stacks[1][1].pc # %q
 
 	m.writeNext(&out)
 	m.writeBuiltinRules(&out)
+	out.WriteString(shown)
 	out.WriteString(m.invariants.String())
 	out.WriteString("====\n")
 
@@ -348,7 +366,8 @@ func (m *module) writeNext(out *strings.Builder) {
 		strings.Join(idle, ", "))
 	out.WriteString("  /\\ UNCHANGED vars\n\n")
 	m.c.writeStops(out)
-	out.WriteString("Next == NoStop /\\\n  \\/ \\E g \\in Goroutines :\n       /\\ Running(g)\n")
+	writeFirst(out, m.goFirst)
+	out.WriteString("Next == NoStop /\\\n  \\/ \\E g \\in Turns :\n       /\\ Running(g)\n")
 
 	if len(m.steps) == 0 {
 		out.WriteString("       /\\ FALSE\n")
@@ -385,7 +404,7 @@ func (s *step) write(out *strings.Builder) {
 		fmt.Fprintf(out, "      next(pick) ==\n        %s\n  IN\n  /\\ f.pc = %q\n", indentBy(stepMargin, s.next), s.pc)
 		fmt.Fprintf(out, "  /\\ \\E pick \\in %s :\n       LET new == next(pick) IN\n", s.picks)
 		out.WriteString("       /\\ mem' = new.mem\n       /\\ stacks' = [stacks EXCEPT ![g] = new.stack]\n")
-		fmt.Fprintf(out, "       /\\ action' = <<g, %q, pick, 0>>\n\n", s.pc)
+		fmt.Fprintf(out, "       /\\ touched' = %s\n       /\\ action' = <<g, %q, pick, 0>>\n\n", s.touch(""), s.pc)
 	default:
 		s.writeSingle(out)
 	}
@@ -408,7 +427,8 @@ func (s *step) writeSingle(out *strings.Builder) {
 		fmt.Fprintf(out, "  /\\ %s\n", s.guard)
 	}
 
-	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n", stacks, s.pc)
+	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n",
+		stacks, s.touch(""), s.pc)
 }
 
 // access returns an access to count cells of memory from addr on, as TLA+.
@@ -423,7 +443,8 @@ func access(addr, count string, write, atomic bool) string {
 // least one of them to write and not both with package sync/atomic. The Go
 // memory model promises that programs without data races behave as if their
 // goroutines were interleaved, so this check is also what makes it valid to
-// explore only interleavings.
+// explore only interleavings. Not all of them are tried, so one of the two accesses
+// may also be an earlier one, see orders.go.
 //
 // One kind of race is missed: when all that orders two accesses is that a
 // select took its default case because a buffer was full or empty. Go does not
@@ -457,17 +478,30 @@ func (m *module) writeBuiltinRules(out *strings.Builder) {
 	fmt.Fprintf(out, `\* The first cell, the number of cells, whether it is a write and whether atomic.
 Accesses(g) ==
   LET f == Last(stacks[g]) IN
-  %s
+  %[1]s
 
-%s ==
+Conflict(a, b) ==
+  /\ a[3] \/ b[3]
+  /\ ~(a[4] /\ b[4])
+  /\ a[2] > 0 /\ b[2] > 0
+  /\ a[1] < b[1] + b[2]
+  /\ b[1] < a[1] + a[2]
+
+%[2]s ==
   LET access == [g \in {h \in Goroutines : Running(h)} |-> Accesses(g)]
-  IN \A g, h \in DOMAIN access :
-       g < h => \A a \in access[g], b \in access[h] :
-                  ~(/\ a[3] \/ b[3]
-                    /\ ~(a[4] /\ b[4])
-                    /\ a[2] > 0 /\ b[2] > 0
-                    /\ a[1] < b[1] + b[2]
-                    /\ b[1] < a[1] + a[2])
+      others(g) == {h \in DOMAIN access : g < h} \cup {h \in Goroutines \ {g} : touched[h] # {}}
+      of(h) == touched[h] \cup (IF h \in DOMAIN access THEN access[h] ELSE {})
+  IN \A g \in {h \in DOMAIN access : access[h] # {}} : \A h \in others(g) :
+       \A a \in access[g], b \in of(h) : ~Conflict(a, b)
+
+\* If there is a data race: the goroutine of an access, the one of an earlier access, or of one
+\* that it is about to do too, the access, and which of the two it is.
+Current(g) == IF g \in Goroutines /\ Running(g) THEN Accesses(g) ELSE {}
+Races ==
+  IF %[2]s THEN {} ELSE
+  UNION {{<<g, h, a, \E b \in Current(h) : Conflict(a, b)>> :
+            a \in {a \in Current(g) : \E b \in touched[h] \cup Current(h) : Conflict(a, b)}}
+         : <<g, h>> \in {pair \in Goroutines \X Goroutines : pair[1] # pair[2]}}
 
 `, all, NoDataRace)
 }

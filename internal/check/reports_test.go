@@ -3,6 +3,7 @@ package check_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -225,6 +226,24 @@ func TestShowsRecoveredPanic(t *testing.T) {
 	}
 
 	expectPending(t, violation, 19, "assignment to entry in nil map")
+}
+
+// Many steps can come between the two accesses of a data race.
+func TestShowsEarlierAccess(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	violation := violationIn(t, "race with an earlier access")
+
+	race := make([]string, 0, len(violation.Race))
+	for _, step := range violation.Race {
+		race = append(race, fmt.Sprintf("goroutine %d on line %d: %s", step.Goroutine, step.Pos.Line, step.Action))
+	}
+
+	want := []string{"goroutine 2 on line 10: write x", "goroutine 1 on line 20: read x"}
+	if !slices.Equal(race, want) {
+		t.Errorf("the data race is between %q, want %q", race, want)
+	}
 }
 
 // expectPending checks that a report ends with one goroutine, at line.

@@ -1,0 +1,128 @@
+Steps whose order does not matter are not tried in every order. These programs go wrong
+only in an order that must still be tried.
+-- header --
+package p
+
+import (
+	"sync"
+	"sync/atomic"
+)
+
+var mu sync.Mutex
+var n atomic.Int32
+var x, y int
+var c = make(chan int, 1)
+func other() { n.Add(1); panic("other") }
+-- during an endless loop --
+//want panic: other
+//tla:model
+func model() { go other(); for { } }
+-- during an endless loop with work --
+//want panic: other
+var kept [3]int
+//tla:model
+func model() { go other(); for i := 0; ; i = (i + 1) % 3 { kept[i]++; kept[i]-- } }
+-- during an endless loop in a call --
+//want panic: other
+func spin(p *int) { for *p == 0 { } }
+//tla:model
+func model() { z := new(int); go other(); go spin(z) }
+-- during an endless loop of calls --
+//want panic: other
+func get(p *int) int { return *p }
+//tla:model
+func model() { z := new(int); go other(); for get(z) == 0 { } }
+-- during an endless loop with goto --
+//want panic: other
+//tla:model
+func model() {
+	go other()
+	if y == 0 { goto in }
+out:
+	x++
+in:
+	x = 0
+	goto out
+}
+-- during endless recursion --
+//want panic: other
+func deeper(i int) { deeper(i + 1) }
+//tla:model
+func model() { go other(); deeper(0) }
+-- during endless recursion of two functions --
+//want panic: other
+func ping(p *int) { if *p == 0 { pong(p) } }
+func pong(p *int) { *p = 0; ping(p) }
+//tla:model
+func model() { z := new(int); go other(); ping(z) }
+-- during endless recursion with defer --
+//want panic: other
+func later(next func(any)) { defer next(next) }
+//tla:model
+func model() {
+	var f func(any)
+	f = func(any) { later(f) }
+	go other()
+	f(nil)
+}
+-- race with a goroutine that has ended --
+//want data race: x
+//tla:model
+func model() { go func() { x = 1 }(); mu.Lock(); mu.Unlock(); x = 2 }
+-- race after many other steps --
+//want data race: x
+//tla:model
+func model() { go func() { x = 1; for range 5 { y++ } }(); for range 3 { n.Add(1) }; _ = x }
+-- race before a lock --
+//want data race: x
+//tla:model
+func model() { go func() { x = 1; mu.Lock(); mu.Unlock() }(); mu.Lock(); mu.Unlock(); x = 2 }
+-- race in one of many cells --
+//want data race
+var all [9]int
+//tla:model
+func model() { go func() { for i := range all { all[i] = i } }(); c <- 1; all[4]++ }
+-- race with a read in a range --
+//want data race
+var all [9]int
+//tla:model
+func model() { go func() { for _, v := range all { _ = v } }(); c <- 1; all[4]++ }
+-- no race between reads --
+//want ok
+var all [9]int
+//tla:model
+func model() { go func() { for _, v := range all { _ = v } }(); c <- 1; _ = all[4] }
+-- no race with neighbours --
+//want ok
+var all [9]int
+//tla:model
+func model() { go func() { for i := range 4 { all[i]++; all[i+5]++ } }(); all[4]++ }
+-- handed over by a sender --
+//want ok
+//tla:model
+func model() { d := make(chan int); go func() { x = 1; d <- 1; y = 1 }(); <-d; x = 2 }
+-- handed over by a receiver --
+//want ok
+//tla:model
+func model() { d := make(chan int); go func() { x = 1; <-d; y = 1 }(); d <- 1; x = 2 }
+-- not handed over --
+//want data race: y
+//tla:model
+func model() { d := make(chan int); go func() { x = 1; d <- 1; y = 1 }(); <-d; y = 2 }
+-- invariant about two goroutines --
+//want invariant
+//tla:model
+func model() { go func() { x = 1; x = 0 }(); y = 1; y = 0 }
+//tla:invariant
+func apart() bool { return x == 0 || y == 0 }
+-- invariant about cells --
+//want invariant
+var a, b [2]int
+//tla:model
+func model() { go func() { copy(a[:], []int{1, 1}); clear(a[:]) }(); b[1] = 1; b[1] = 0 }
+//tla:invariant
+func apart() bool { return a[1] == 0 || b[1] == 0 }
+-- one step matters to another --
+//want panic: second
+//tla:model
+func model() { go func() { if n.Load() == 1 { panic("second") }; x = 1 }(); y = 1; n.Add(1); y = 2; n.Add(1) }

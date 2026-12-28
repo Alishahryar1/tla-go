@@ -9,7 +9,7 @@ import (
 
 // Model delays two calls at once and then cancels them.
 //
-// want 7067 states
+// want 720 states
 //
 //tla:model
 func Model() {

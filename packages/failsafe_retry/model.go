@@ -12,7 +12,7 @@ var errOnce = errors.New("once")
 
 // Model runs a function that fails the first time.
 //
-// want 2727 states
+// want 2673 states
 //
 //tla:model
 func Model() {

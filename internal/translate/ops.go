@@ -59,6 +59,7 @@ const (
 	MapDelete
 	MapClear
 	MapNext
+	SyncMapNext
 	ChanLen
 	ReadText // or the elements of any slice
 	Crash
@@ -76,11 +77,14 @@ func (o Op) verb() string {
 		AtomicOr: "set bits of",
 		Append:   "append to", Copy: "copy to", Clear: builtinClear,
 		MapGet: verbRead, MapSet: "write", MapLen: verbRead, MapDelete: builtinDelete, MapClear: builtinClear,
-		MapNext: "range over", ChanLen: verbRead, ReadText: verbRead, Crash: "",
+		MapNext: verbRange, SyncMapNext: verbRange, ChanLen: verbRead, ReadText: verbRead, Crash: "",
 	}[o]
 }
 
-const verbRead = "read"
+const (
+	verbRead  = "read"
+	verbRange = "range over"
+)
 
 func (o Op) isOneOf(ops ...Op) bool {
 	return slices.Contains(ops, o)
@@ -88,7 +92,7 @@ func (o Op) isOneOf(ops ...Op) bool {
 
 func (p *Package) describeOp(oper Op, args []ssa.Value) string {
 	switch {
-	case oper.isOneOf(Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext, ReadText):
+	case oper.isOneOf(Send, Receive, Close, Atomic, Append, Copy, Clear, MapClear, MapNext, SyncMapNext, ReadText):
 		return oper.verb() + " " + p.describeValue(args[0])
 	case oper.isOneOf(MapGet, MapSet, MapDelete):
 		return oper.verb() + " " + p.describeValue(args[0]) + "[" + p.describeIndex(args[1]) + "]"
@@ -163,7 +167,12 @@ func sharedMapOp(instr ssa.Instruction) (Op, []ssa.Value) {
 		return MapSet, []ssa.Value{inst.Map, inst.Key}
 	case *ssa.Next:
 		if !inst.IsString {
-			return MapNext, []ssa.Value{rangeOf(inst).X}
+			ranged := rangeOf(inst).X
+			if isItems(ranged.Type()) {
+				return SyncMapNext, []ssa.Value{ranged}
+			}
+
+			return MapNext, []ssa.Value{ranged}
 		}
 	}
 

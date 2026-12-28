@@ -40,6 +40,7 @@ type compiler struct {
 	pkg       *Package
 	points    map[pointKey]*point
 	from      *point // whose step is being translated, if any
+	endless   *endless
 	uses      *usage
 	inits     map[*ssa.Function]*relevance // of the package initializers
 	names     map[ssa.Value]string         // TLA+ names of globals and local values
@@ -70,6 +71,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		pkg:       pkg,
 		points:    map[pointKey]*point{},
 		from:      nil,
+		endless:   newEndless(),
 		uses:      uses,
 		inits:     map[*ssa.Function]*relevance{},
 		names:     map[ssa.Value]string{},
@@ -409,6 +411,10 @@ func (c *compiler) jump(cur *run, block *ssa.BasicBlock, succ int) string {
 
 func (c *compiler) jumpTo(cur *run, block *ssa.BasicBlock, succ int) string {
 	target := block.Succs[succ]
+	if c.from != nil && c.endless.has(block, target) {
+		c.from.repeats = true
+	}
+
 	text := c.endLoops(cur, spotAt(target, firstNonPhi(target)))
 	vals := c.phiValues(cur, block, succ)
 

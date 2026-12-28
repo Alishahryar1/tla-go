@@ -74,7 +74,7 @@ func (p Point) Did(which tlc.Value, mem Memory) string {
 		}
 
 		return p.Text + ": empty"
-	case p.Op == MapNext:
+	case p.Op.isOneOf(MapNext, SyncMapNext):
 		if pick := which.Items(); pick[0].Bool() {
 			return p.Text + ": " + p.key(mem, pick[1])
 		}
@@ -122,6 +122,7 @@ type point struct {
 	leads    []*point // the points that its step mentions
 	recorded bool     // whether a frame can stop here
 	defers   bool     // whether that frame has deferred calls
+	repeats  bool     // whether its step can start another round of a loop that may not end
 }
 
 // allPoints returns the points in the order in which they were reached.
@@ -271,7 +272,7 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 		place.Text = shimWrite(instr.Parent())
 	}
 
-	if place.Op == MapNext {
+	if place.Op == SyncMapNext {
 		place.Text = "Range of a sync.Map"
 	}
 

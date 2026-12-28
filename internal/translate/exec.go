@@ -492,7 +492,7 @@ func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (s
 		return c.execComm(cur, here, oper)
 	case oper.isOneOf(Append, Copy, Clear, ReadText):
 		return c.execBulk(cur, here, args)
-	case oper.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext):
+	case oper.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapNext, SyncMapNext):
 		return c.execMap(cur, here, oper, args)
 	case oper == SpawnDone:
 		c.started(args[1], c.pos(here.instr))

@@ -5,7 +5,7 @@ import "github.com/golang/groupcache/singleflight"
 
 // Model asks twice for the same key at once.
 //
-// want 339 states
+// want 152 states
 //
 //tla:model
 func Model() {
