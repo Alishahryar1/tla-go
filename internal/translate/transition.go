@@ -19,6 +19,7 @@ type step struct {
 	forgets  bool     // whether touched leaves out the accesses, see Options.EveryOrder
 	born     string   // first state of the started goroutine, if any
 	next     string   // new state of the goroutine and of memory
+	chained  bool     // whether it also does the local steps after it, see chains.go
 
 	// For a send, receive or select, next is a function of the operation's
 	// result and of memory after it.
@@ -72,7 +73,9 @@ func (c *compiler) supportedStep(place *point) *step {
 	c.alone = place.alone
 	defer func() { c.alone = false }()
 
-	cur := newRun(stepping, "base", "g")
+	var cur *run
+
+	cur, result.chained = c.newStepRun(place)
 	trans := &transition{step: result, c: c, cur: cur}
 
 	switch place.kind {

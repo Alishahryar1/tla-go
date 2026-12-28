@@ -9,7 +9,7 @@ import (
 
 // Model shares a cache under a lock.
 //
-// want 187 states
+// want 173 states
 //
 //tla:model
 func Model() {

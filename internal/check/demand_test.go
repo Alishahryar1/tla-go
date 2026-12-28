@@ -92,7 +92,7 @@ func TestFindsStepsQuickly(t *testing.T) {
 		deepest = max(deepest, len(line)-len(strings.TrimLeft(line, " ")))
 	}
 
-	if steps := strings.Count(search, "At_"); steps < 1000 || deepest > enough {
+	if steps := strings.Count(search, "At_"); steps < 900 || deepest > enough {
 		t.Errorf("%d comparisons for %d steps, want at most %d", deepest, steps, enough)
 	}
 }

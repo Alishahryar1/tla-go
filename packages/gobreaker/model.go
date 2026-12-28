@@ -5,7 +5,7 @@ import "github.com/sony/gobreaker/v2"
 
 // Model runs two requests at once.
 //
-// want 40020 states
+// want 36122 states
 //
 //tla:model
 func Model() {

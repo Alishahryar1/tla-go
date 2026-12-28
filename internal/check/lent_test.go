@@ -166,3 +166,62 @@ func model() {
 		t.Errorf("got %d states with temporary variables, want %d as without them", got, without)
 	}
 }
+
+// TestLocalLoops checks that a loop takes few states if no other goroutine can notice what it does.
+func TestLocalLoops(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const text = `package p
+
+var x int
+
+//tla:model
+func model() {
+	x++ // so that all else is not done before TLC starts
+	sum := 0
+	for i := range 1000 { sum += i }
+	x = sum
+	if x != 499500 { panic("wrong") }
+}
+`
+
+	const enough = 30
+
+	prog := program{name: "", text: text, others: nil}
+	if got := outcomeOf(t, prog.write(t), options(t)); got.kind != "ok" || got.states > enough {
+		t.Errorf("got %s with %d states, want ok with at most %d", got.kind, got.states, enough)
+	}
+}
+
+// TestEndlessLocalLoops checks that a goroutine whose loop never ends does not keep the others
+// from running, however long its body is.
+func TestEndlessLocalLoops(t *testing.T) {
+	t.Parallel()
+
+	const text = `package p
+
+var x int
+
+func odd(n int) bool { if n == 0 { return false }; return !odd(n - 1) }
+
+//tla:model
+func model() {
+	go func() { x++; panic("found") }()
+	odd(40)
+	for { odd(%d) } // goroutine 1 goes first if it can
+}
+`
+
+	for _, calls := range []int{0, 1, 24, 45, 50, 90, 175} {
+		t.Run(strconv.Itoa(calls), func(t *testing.T) {
+			shard.Select(t)
+			t.Parallel()
+
+			prog := program{name: "", text: fmt.Sprintf(text, calls), others: nil}
+			if got := outcomeOf(t, prog.write(t), options(t)); got.kind != "panic" {
+				t.Errorf("got %s with %d states, want panic", got.kind, got.states)
+			}
+		})
+	}
+}

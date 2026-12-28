@@ -49,6 +49,7 @@ type compiler struct {
 	uses      *usage
 	guesses   bool // whether the program may never get to that step
 	guessed   bool // whether a step stops early because of that
+	chains    bool // whether local steps also do those after them, see chains.go
 	setup     *relevance
 	inits     map[*ssa.Function]*relevance // the same, by package initializer
 	names     map[ssa.Value]string         // TLA+ names of globals and local values
@@ -82,6 +83,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		from:      nil,
 		guesses:   false,
 		guessed:   false,
+		chains:    false,
 		setup:     nil,
 		endless:   newEndless(),
 		uses:      uses,

@@ -5,7 +5,7 @@ import "github.com/hashicorp/golang-lru/v2/expirable"
 
 // Model adds two keys to a cache for one.
 //
-// want 7470 states
+// want 7180 states
 //
 //tla:model
 func Model() {

@@ -5,7 +5,7 @@ import "github.com/jellydator/ttlcache/v3"
 
 // Model makes the same item twice at once.
 //
-// want 241 states
+// want 228 states
 //
 //tla:model
 func Model() {

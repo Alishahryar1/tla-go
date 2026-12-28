@@ -5,7 +5,7 @@ import "github.com/eapache/go-resiliency/batcher"
 
 // Model runs two values at once.
 //
-// want 3342 states
+// want 2929 states
 //
 //tla:model
 func Model() {
