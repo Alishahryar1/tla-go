@@ -59,7 +59,9 @@ func (g graph) hasModel(path string) bool {
 // addresses, to clone a map, for errors that the runtime has too, in what is replaced,
 // and for values of types that the package does not know.
 func readable() []string {
-	return []string{"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2}
+	return []string{
+		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
+	}
 }
 
 // importers returns the packages that import path, directly or not, in order.

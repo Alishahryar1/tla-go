@@ -450,6 +450,10 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 		return text + c.bind(cur, inst, val), true
 	}
 
+	if size, ok := sizeIn(&inst.Call); ok {
+		return c.bind(cur, inst, c.fromInt(strconv.FormatInt(size, decimal))), true
+	}
+
 	return "", false
 }
 

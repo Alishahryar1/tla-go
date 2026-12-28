@@ -171,7 +171,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
-`container/list`, `slices` and `io`. Packages of the standard library that use
+`container/list`, `slices`, `strconv` and `io`. Packages of the standard library that use
 `unsafe` or `reflect`, such as `os`, are not supported, except for what the table
 lists.
 

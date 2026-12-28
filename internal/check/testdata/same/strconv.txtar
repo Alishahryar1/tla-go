@@ -1,0 +1,39 @@
+Functions: itoa itoaNegative itoaLongest formatsInts formatsUints appends atoi atoiErrors parsesInts outOfRange parsesUints bools quotes unquotes formatsFloats formats32 parsesFloats floatErrors numError roundTrip parses32 formats32Small overflows32 specials otherForms badBases quotesMore
+-- programs --
+func same(got, want string) int { if got == want { return 1 }; println("got", got, "want", want); return 2 }
+func itoa() int { return same(strconv.Itoa(0)+","+strconv.Itoa(7)+","+strconv.Itoa(42)+","+strconv.Itoa(100)+","+strconv.Itoa(1234567), "0,7,42,100,1234567") }
+func itoaNegative() int { return same(strconv.Itoa(-5)+strconv.Itoa(-99)+strconv.Itoa(-1000), "-5-99-1000") }
+func itoaLongest() int { return same(strconv.Itoa(math.MinInt64)+strconv.Itoa(math.MaxInt64), "-92233720368547758089223372036854775807") }
+func formatsInts() int { return same(strconv.FormatInt(-255, 16)+" "+strconv.FormatInt(35, 36)+" "+strconv.FormatInt(10, 2)+" "+strconv.FormatInt(64, 8), "-ff z 1010 100") }
+func formatsUints() int { return same(strconv.FormatUint(math.MaxUint64, 10)+" "+strconv.FormatUint(255, 16), "18446744073709551615 ff") }
+func appends() int { return same(string(strconv.AppendQuote(strconv.AppendBool(strconv.AppendInt([]byte("x"), 12, 10), true), "é")), "x12true\"é\"") }
+func atoi() int { a, err := strconv.Atoi("-120"); b, err2 := strconv.Atoi("+7"); if err != nil || err2 != nil { return -1 }; return a*10 + b }
+func text(err error) string { if err == nil { return "no error" }; return err.Error() }
+func atoiErrors() int {
+	_, a := strconv.Atoi("")
+	_, b := strconv.Atoi("12x")
+	n, c := strconv.Atoi("99999999999999999999")
+	if n != math.MaxInt { return 3 }
+	return same(text(a)+";"+text(b)+";"+text(c), `strconv.Atoi: parsing "": invalid syntax;strconv.Atoi: parsing "12x": invalid syntax;strconv.Atoi: parsing "99999999999999999999": value out of range`)
+}
+func parsesInts() int { a, _ := strconv.ParseInt("-0x1F", 0, 64); b, _ := strconv.ParseInt("0b1_01", 0, 8); c, _ := strconv.ParseInt("zz", 36, 32); return int(a*10000 + b*2000 + c) }
+func outOfRange() int { a, err := strconv.ParseInt("-200", 10, 8); if !errors.Is(err, strconv.ErrRange) { return 1 }; return int(a) }
+func parsesUints() int { a, err := strconv.ParseUint("18446744073709551615", 10, 64); _, err2 := strconv.ParseUint("-1", 10, 64); if err != nil || a != math.MaxUint64 || !errors.Is(err2, strconv.ErrSyntax) { return 1 }; return 2 }
+func bools() int { a, _ := strconv.ParseBool("T"); b, err := strconv.ParseBool("maybe"); if a && !b && err != nil { return same(strconv.FormatBool(a), "true") }; return 3 }
+func quotes() int { return same(strconv.Quote("a\"b\n\x01é\xff☺")+strconv.QuoteToASCII("é☺")+strconv.QuoteRune('x'), `"a\"b\n\x01é\xff☺""\u00e9\u263a"'x'`) }
+func unquotes() int { a, err := strconv.Unquote(`"a\tb\u00e9"`); b, err2 := strconv.Unquote("`raw`"); _, err3 := strconv.Unquote("x"); if err != nil || err2 != nil || err3 == nil { return 3 }; return same(a+b, "a\tbéraw") }
+func float(x float64) string { return strconv.FormatFloat(x, 'g', -1, 64) }
+func formatsFloats() int { return same(float(0.1)+" "+float(-1e21)+" "+float(3)+" "+float(5e-324)+" "+strconv.FormatFloat(2.345, 'f', 2, 64)+" "+strconv.FormatFloat(1234.5, 'e', 3, 64)+" "+float(math.Inf(-1)), "0.1 -1e+21 3 5e-324 2.35 1.234e+03 -Inf") }
+func formats32() int { return same(strconv.FormatFloat(float64(float32(0.1)), 'g', -1, 32)+" "+strconv.FormatFloat(16777216, 'f', -1, 32), "0.1 16777216") }
+func parsesFloats() int { a, _ := strconv.ParseFloat("1.5", 64); b, _ := strconv.ParseFloat("-2.5e-3", 64); c, _ := strconv.ParseFloat("0x1p4", 64); d, _ := strconv.ParseFloat("0.1", 32); if a == 1.5 && b == -0.0025 && c == 16 && float32(d) == 0.1 { return 1 }; return 2 }
+func floatErrors() int { a, err := strconv.ParseFloat("1e999", 64); _, err2 := strconv.ParseFloat("1.x", 64); if math.IsInf(a, 1) && errors.Is(err, strconv.ErrRange) && errors.Is(err2, strconv.ErrSyntax) { return 1 }; return 2 }
+func numError() int { _, err := strconv.Atoi("no"); if e, ok := err.(*strconv.NumError); ok { return same(e.Func+" "+e.Num, "Atoi no") }; return 3 }
+func roundTrip() int { for _, x := range []float64{1.0 / 3, 123456.789, 1e-10} { y, err := strconv.ParseFloat(float(x), 64); if err != nil || x != y { return 1 } }; return 2 }
+func float32Text(x float32) string { return strconv.FormatFloat(float64(x), 'g', -1, 32) }
+func parses32() int { a, _ := strconv.ParseFloat("1e-45", 32); b, _ := strconv.ParseFloat("-2e-39", 32); if float32(a) == math.SmallestNonzeroFloat32 && float32(b) == -2e-39 { return 1 }; return 2 }
+func formats32Small() int { return same(float32Text(math.SmallestNonzeroFloat32)+" "+float32Text(-2e-39), "1e-45 -2e-39") }
+func overflows32() int { x, err := strconv.ParseFloat("1e39", 32); if errors.Is(err, strconv.ErrRange) && math.IsInf(x, 1) { return 1 }; return 2 }
+func specials() int { a, _ := strconv.ParseFloat("-0", 64); b, _ := strconv.ParseFloat("nan", 64); c, _ := strconv.ParseFloat("-Infinity", 64); d, _ := strconv.ParseFloat("-0", 32); return same(float(a)+float(b)+float(c)+float32Text(float32(d)), "-0NaN-Inf-0") }
+func otherForms() int { return same(strconv.FormatFloat(1.5, 'x', -1, 64)+" "+strconv.FormatFloat(1, 'b', -1, 64)+" "+strconv.FormatFloat(0.00001234, 'G', 2, 64)+" "+strconv.FormatFloat(1e23, 'f', 1, 64), "0x1.8p+00 4503599627370496p-52 1.2E-05 99999999999999991611392.0") }
+func badBases() int { _, a := strconv.ParseInt("1", 1, 64); _, b := strconv.ParseInt("1", 10, 65); return same(text(a)+";"+text(b), `strconv.ParseInt: parsing "1": invalid base 1;strconv.ParseInt: parsing "1": invalid bit size 65`) }
+func quotesMore() int { if !strconv.CanBackquote("a b") || strconv.CanBackquote("a`b") || !strconv.IsPrint('é') || strconv.IsPrint('\u00ad') { return 3 }; r, _, tail, err := strconv.UnquoteChar(`\nabc`, '"'); if r != '\n' || err != nil { return 4 }; return same(tail, "abc") }

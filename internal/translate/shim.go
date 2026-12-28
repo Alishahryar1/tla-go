@@ -299,6 +299,6 @@ func shimmedInPart() []string { return append(selfContained(), pathLog) }
 func selfContained() []string {
 	return []string{
 		pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathGodebug, pathRand, pathRandV2,
-		"unicode", "unicode/utf8",
+		"unicode", "unicode/utf8", pathByteAlg, pathLite, pathNumbers,
 	}
 }

@@ -1,0 +1,27 @@
+Sizes of types that are parameters are not constants in Go.
+Functions: constants numbers structs ofValue madeValue bits alignments throughNil notCalled
+-- programs --
+type pair[T any] struct { a T; b byte }
+
+func size[T any]() int { return int(unsafe.Sizeof(*new(T))) }
+func constants() int { return int(unsafe.Sizeof(uint16(1)) + unsafe.Sizeof("") + unsafe.Sizeof(pair[int64]{})) }
+func numbers() int { return size[int8]() + size[float32]()*10 + size[int]()*100 + size[uintptr]()*1000 }
+func structs() int { return size[pair[int64]]() + size[pair[byte]]()*100 + size[[]int]()*1000 + size[struct{}]() }
+func sizeOf[T any](x T) int { return int(unsafe.Sizeof(x)) }
+func ofValue() int { return sizeOf("abc") + sizeOf(byte(3))*100 + sizeOf([3]int32{})*1000 }
+func zero[T any]() int { var x T; return int(unsafe.Sizeof(x)) }
+func madeValue() int { return zero[string]() + zero[int32]()*100 }
+func width[T int8 | int16 | uint64]() int {
+	switch 8 * unsafe.Sizeof(T(0)) {
+	case 8: return 1
+	case 16: return 2
+	default: return 3
+	}
+}
+func sizeAt[T any](p *T) int { return int(unsafe.Sizeof(*p)) }
+func throughNil() int { return sizeAt[int32](nil) + sizeAt[string](nil)*10 }
+func sizeOfResult[T any](f func(bool) T) int { return int(unsafe.Sizeof(f(hits > 0 && hits < 3))) + int(unsafe.Alignof(*&struct{ x T }{f(true)})) }
+func notCalled() int { hits = 0; return sizeOfResult(func(bool) string { hits++; panic("called") })*10 + hits }
+func bits() int { return width[int8]() + width[int16]()*10 + width[uint64]()*100 }
+func align[T any](x T) int { return int(unsafe.Alignof(x)) }
+func alignments() int { return align(pair[int32]{}) + align(byte(1))*10 + align("")*100 }
