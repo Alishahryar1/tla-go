@@ -72,10 +72,6 @@ func model() { m := map[any]int{}; mu.Lock(); mu.Unlock(); m[f/f] = 1 }
 //want ok
 //tla:model
 func model() { start := time.Now(); mu.Lock(); mu.Unlock(); if time.Since(start).Seconds() < 0 { panic("before") } }
--- text of a number --
-//want unsupported: fmt.Sprint with %v for a value of type float64
-//tla:model
-func model() { n = len(fmt.Sprint(f)) }
 -- complex number --
 //want unsupported: complex
 //tla:model

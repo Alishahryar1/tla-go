@@ -59,6 +59,8 @@ func model() { x = int(binary.BigEndian.Uint32(b[:3])) }
 //tla:model
 func model() { binary.PutUvarint(b[:1], 300) }
 -- a size found with reflection --
-//want unsupported: reflect
+//want invariant
+//tla:invariant
+func other() bool { return x != 4 }
 //tla:model
 func model() { x = binary.Size(struct{ n int32 }{}) }

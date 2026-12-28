@@ -750,7 +750,7 @@ func (c *compiler) ageRules() string {
 
 	anys := make([]int, len(c.uses.types))
 	for i, typ := range c.uses.types {
-		if c.uses.boxed[i+1] {
+		if c.uses.isBoxed(i + 1) {
 			anys[i] = use.valueKind(typ)
 		}
 	}

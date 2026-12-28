@@ -24,9 +24,8 @@ import (
 const userTypes = "user"
 
 // generated is the function for a call, or why there is none.
-// If that is because of a package that is not followed, needs is its path.
 type generated struct {
-	pkg, name, why, needs string
+	pkg, name, why string
 
 	format bool // whether it gets the format
 	slice  bool // whether it gets a slice of arguments, and not each that is formatted
@@ -36,9 +35,12 @@ type generated struct {
 type generator struct {
 	pkgs  []*packages.Package
 	pkg   *packages.Package // of the current call
-	needs string            // for the current call
 	types *types.Package    // has an alias for each type that the source needs
 	calls map[token.Pos]generated
+	shows shower
+	shown int // how many functions there are for shows
+	// The packages of the standard library.
+	inLibrary func(path string) bool
 	// The calls whose results are not used.
 	ignored map[*ast.CallExpr]bool
 	src     map[string]*strings.Builder // by package
@@ -80,13 +82,15 @@ const dependent = "a type that may depend on a type parameter"
 // knows reports whether the function for the call can use typ.
 func (r *request) knows(typ types.Type) bool { return !r.generic || hasNoTypeParams(typ) }
 
-func newGenerator(pkgs []*packages.Package) *generator {
+func newGenerator(pkgs []*packages.Package, inLibrary func(path string) bool) *generator {
 	gen := &generator{
 		pkgs:      pkgs,
 		pkg:       nil,
-		needs:     "",
 		types:     types.NewPackage(userTypes, userTypes),
 		calls:     map[token.Pos]generated{},
+		shows:     shower{},
+		shown:     0,
+		inLibrary: inLibrary,
 		ignored:   map[*ast.CallExpr]bool{},
 		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}},
 		redirects: slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return imports(pkg.Types, pathSlog) }),
@@ -224,38 +228,51 @@ func (g *generator) source(pkg string) string {
 
 func (g *generator) call(call *ast.CallExpr, generic bool) {
 	method, ok := typeutil.Callee(g.pkg.TypesInfo, call).(*types.Func)
-	if !ok {
+	if !ok || isPoolUse(method) && !g.inLibrary(g.pkg.PkgPath) {
 		return
 	}
 
 	req := &request{call: call, name: fmt.Sprintf("call%d", len(g.calls)+1), generic: generic, format: false, slice: false}
-	pkg := pathErrors
-	g.needs = ""
 
-	var why string
-
-	switch method.FullName() {
-	case "errors.As":
-		why = g.callAs(req)
-	case "errors.AsType":
-		why = g.callAsType(req)
-	case "sync.OnceValue", "sync.OnceValues":
-		pkg = pathSync
-		why = g.callOnce(req)
-	default:
-		form, ok := formatOf(method)
-		if !ok || form.takesSlice(call) {
-			return
-		}
-
-		why = g.callFormat(req, form)
-	}
-
+	pkg, why := g.callKnown(req, method)
 	if why != "" {
 		why = method.FullName() + " with " + why
 	}
 
-	g.calls[call.Lparen] = generated{pkg, req.name, why, g.needs, req.format, req.slice}
+	if pkg != "" {
+		g.calls[call.Lparen] = generated{pkg, req.name, why, req.format, req.slice}
+	}
+}
+
+// callKnown writes the function for a call of method, if that needs one. It returns the package
+// that this is in, and why there can be none.
+func (g *generator) callKnown(req *request, method *types.Func) (string, string) {
+	switch method.FullName() {
+	case "errors.As":
+		return pathErrors, g.callAs(req)
+	case "errors.AsType":
+		return pathErrors, g.callAsType(req)
+	case "(*sync.Pool).Get", "(*sync.Pool).Put":
+		req.name = map[string]string{"Get": "fresh", "Put": "drop"}[method.Name()]
+
+		return pathSync, ""
+	case "sync.OnceValue", "sync.OnceValues":
+		return pathSync, g.callOnce(req)
+	}
+
+	form, ok := formatOf(method)
+	if !ok || form.takesSlice(req.call) {
+		return "", ""
+	}
+
+	g.callFormat(req, form)
+
+	return pathErrors, ""
+}
+
+// isPoolUse reports whether method is Get or Put of a sync.Pool.
+func isPoolUse(method *types.Func) bool {
+	return strings.HasPrefix(method.FullName(), "(*sync.Pool).")
 }
 
 // builtinPrefix starts the names of the functions that only call a builtin.
@@ -282,7 +299,7 @@ func (g *generator) goBuiltin(call *ast.CallExpr, generic bool) {
 		typ := sig.Params().At(index).Type()
 		if !req.knows(typ) {
 			why := "go " + builtin.Name() + " with " + dependent
-			g.calls[call.Lparen] = generated{pathErrors, req.name, why, "", false, false}
+			g.calls[call.Lparen] = generated{pathErrors, req.name, why, false, false}
 
 			return
 		}
@@ -294,7 +311,7 @@ func (g *generator) goBuiltin(call *ast.CallExpr, generic bool) {
 	fmt.Fprintf(g.src[pathErrors], "func %s(%s) { %s(%s) }\n\n",
 		req.name, strings.Join(params, ", "), builtin.Name(), strings.Join(vars, ", "))
 
-	g.calls[call.Lparen] = generated{pathErrors, req.name, "", "", false, false}
+	g.calls[call.Lparen] = generated{pathErrors, req.name, "", false, false}
 }
 
 // alias returns a name for typ in the generated file.
@@ -387,21 +404,67 @@ type formatted struct {
 
 // format returns how the generated code formats a value val of type typ, if it can.
 // Unlike in Go, a panic in the method of an argument ends the program.
-func (g *generator) format(verb rune, typ types.Type, val string) (formatted, bool) {
+func (g *generator) format(verb string, typ types.Type, val string) (formatted, bool) {
 	switch {
-	case verb == 'd':
-		return formatted{g.alias(typ), digits(val, typ), false}, isNumber(typ)
-	case verb == 't':
-		return formatted{g.alias(typ), val, false}, isBool(typ)
-	case isError(typ):
-		return formatted{"error", val + ".Error()", true}, g.known(typ, "Error")
-	case verb == 'w' || types.IsInterface(typ):
+	case formatsAlone(typ):
 		return formatted{"", "", false}, false
+	case isPointer(typ):
+		return g.formatPointer(verb, typ, val)
+	case !showsText(verb):
+		return g.formatExactly(verb, typ, val)
+	case isError(typ):
+		return formatted{"error", val + ".Error()", true}, true
 	case hasMethod(typ, stringMethod, types.Typ[types.String]):
-		return formatted{"interface{ String() string }", val + ".String()", true}, g.known(typ, stringMethod)
+		return formatted{"interface{ String() string }", val + ".String()", true}, true
 	default:
-		return g.formatBasic(verb, typ, val)
+		return g.formatPlain(verb, typ, val)
 	}
+}
+
+// showsText reports whether fmt uses the methods of a value for verb, of those that the
+// generated code can format.
+func showsText(verb string) bool { return verb == "v" || verb == "+v" || verb == "s" }
+
+// formatExactly does it for the verbs that are for only one kind of value.
+func (g *generator) formatExactly(verb string, typ types.Type, val string) (formatted, bool) {
+	switch verb {
+	case "d":
+		return formatted{g.alias(typ), digits(val, typ), false}, isNumber(typ)
+	case "t":
+		return formatted{g.alias(typ), val, false}, isBool(typ)
+	default:
+		return formatted{"", "", false}, false
+	}
+}
+
+// formatPointer does it for a pointer. fmt follows it if it is to something that consists of
+// others, unless it has a method for that.
+func (g *generator) formatPointer(verb string, typ types.Type, val string) (formatted, bool) {
+	target := elem(typ)
+	if verb != "v" && verb != "+v" || hasText(typ) || !aggregate(target) && !isSlice(target) {
+		return formatted{"", "", false}, false
+	}
+
+	name, ok := g.show(target, showing{hidden: false, inside: false, plus: verb == "+v"})
+
+	return formatted{g.alias(typ), fmt.Sprintf("showTarget(%s, %s)", val, name), false}, ok
+}
+
+// hasText reports whether values of type typ have a method for their text.
+func hasText(typ types.Type) bool {
+	return isError(typ) || hasMethod(typ, stringMethod, types.Typ[types.String])
+}
+
+// formatPlain does it for a value without a method for that.
+func (g *generator) formatPlain(verb string, typ types.Type, val string) (formatted, bool) {
+	form, isBasic := g.formatBasic(rune(verb[len(verb)-1]), typ, val)
+	if isBasic || verb == "s" {
+		return form, isBasic
+	}
+
+	name, canShow := g.show(typ, showing{hidden: false, inside: false, plus: verb == "+v"})
+
+	return formatted{g.alias(typ), name + "(" + val + ")", false}, canShow
 }
 
 // formatBasic does it for v or s and a value that has no method for that.
@@ -425,47 +488,6 @@ func bytesType() *types.Slice { return types.NewSlice(types.Typ[types.Byte]) }
 
 func isBytes(typ types.Type) bool {
 	return isSlice(typ) && types.Identical(sliceType(typ).Elem(), types.Typ[types.Byte])
-}
-
-// known reports whether formatting a value of type typ only runs its method name,
-// and that is a method of a followed package.
-func (g *generator) known(typ types.Type, name string) bool {
-	method, _, _ := types.LookupFieldOrMethod(typ, false, g.pkg.Types, name)
-
-	pkg := method.Pkg()
-	if pkg != nil && !slices.ContainsFunc(g.pkgs, func(p *packages.Package) bool { return p.Types == pkg }) {
-		g.needs = pkg.Path()
-
-		return false
-	}
-
-	return !g.hasFormatter()
-}
-
-// hasFormatter reports whether there is a type with a Format method. Its values,
-// which any interface may hold, format themselves.
-func (g *generator) hasFormatter() bool {
-	for _, pkg := range g.pkgs {
-		format := pkg.Imports["fmt"]
-		if format == nil { // whose types the method has in its signature
-			continue
-		}
-
-		formatter := interfaceType(format.Types.Scope().Lookup("Formatter").Type())
-
-		for _, obj := range pkg.TypesInfo.Defs {
-			name, ok := obj.(*types.TypeName)
-			if !ok || types.IsInterface(name.Type()) {
-				continue
-			}
-
-			if types.Implements(name.Type(), formatter) || types.Implements(types.NewPointer(name.Type()), formatter) {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 func isError(typ types.Type) bool {

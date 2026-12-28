@@ -144,7 +144,7 @@ func (a *ahead) callee(call *ssa.Call) *ssa.Function {
 	}
 
 	function, _ := a.c.pkg.callee(&call.Call)
-	if function == nil || len(function.Blocks) == 0 || function.Recover != nil || len(deferSites(function)) > 0 {
+	if function == nil || !hasBody(function) || function.Recover != nil || len(deferSites(function)) > 0 {
 		return nil
 	}
 
@@ -271,11 +271,13 @@ func (a *ahead) compute(val ssa.Value) bool {
 func worksOut(call *ssa.Call) bool {
 	function := call.Call.StaticCallee()
 
-	return typeArgument(&call.Call) != nil || function != nil && isShim(function) && len(function.Blocks) == 0 &&
-		slices.Contains([]string{
-			dateCall, eraCall, "offset", "timeAt", "mark", typeInCall, numberOfCall, asTypeCall,
-			"typeInt", "typeBool", "typeText", "typeOther", "partInt", "partBool", "partText", "partOther",
-		}, function.Name())
+	return typeArgument(&call.Call) != nil || isCast(&call.Call) || isField(&call.Call) ||
+		function != nil && isShim(function) && len(function.Blocks) == 0 &&
+			slices.Contains([]string{
+				dateCall, eraCall, "offset", "timeAt", "mark", typeInCall, numberOfCall, asTypeCall,
+				"typeInt", "typeBool", "typeText", "typeOther", "partInt", "partBool", "partText", "partOther",
+				"unboxed", "boxed", "shift", "cut", "pick", "numberOfCell",
+			}, function.Name())
 }
 
 // runsAhead reports whether instr is one of those that exec knows.

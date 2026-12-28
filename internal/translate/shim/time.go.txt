@@ -363,6 +363,7 @@ func Date(year int, month time.Month, day, hour, min, sec, nsec int, loc *time.L
 	if loc == nil {
 		panic("time: missing Location in call to Date")
 	}
+	inZone(loc)
 	return marked(date(year, int(month), day, hour, min, sec, nsec))
 }
 
@@ -373,10 +374,37 @@ func UnixMicro(usec int64) time.Time { return Unix(usec/1_000_000, usec%1_000_00
 // Times are the same in all time zones, as nothing here shows the date or hour.
 var UTC, Local = new(time.Location), new(time.Location)
 
+// moved is whether a moment was in another zone, which it does not know.
+var moved bool
+
+// noModel stops the check.
+func noModel(what string)
+
+func inZone(loc *time.Location) {
+	if loc != UTC && loc != Local {
+		moved = true
+	}
+}
+
+func FixedZone(name string, offset int) *time.Location {
+	if offset != 0 {
+		noModel("time zones other than UTC")
+	}
+	return new(time.Location)
+}
+
+func Time_Zone(t time.Time) (string, int) {
+	if moved {
+		noModel("the zone of a time once the program has used another one")
+	}
+	return "UTC", 0
+}
+
 func Time_In(t time.Time, loc *time.Location) time.Time {
 	if loc == nil {
 		panic("time: missing Location in call to Time.In")
 	}
+	inZone(loc)
 	return t
 }
 
@@ -407,3 +435,49 @@ func inUnits(d, unit time.Duration, whole, rest float64) float64 {
 }
 
 func Duration_Milliseconds(d time.Duration) int64 { return int64(d / time.Millisecond) }
+
+func Duration_String(d time.Duration) string {
+	switch {
+	case d == farthest(true):
+		return "2562047h47m16.854775807s"
+	case d == farthest(false):
+		return "-2562047h47m16.854775808s"
+	case d < 0:
+		return "-" + Duration_String(-d)
+	case d == 0:
+		return "0s"
+	case d < time.Microsecond:
+		return itoa(int(d)) + "ns"
+	case d < time.Millisecond:
+		return decimals(d, time.Microsecond, 3) + "µs"
+	case d < time.Second:
+		return decimals(d, time.Millisecond, 6) + "ms"
+	}
+	text := decimals(d%time.Minute, time.Second, 9) + "s"
+	if d >= time.Minute {
+		text = itoa(int(d%time.Hour/time.Minute)) + "m" + text
+	}
+	if d >= time.Hour {
+		text = itoa(int(d/time.Hour)) + "h" + text
+	}
+	return text
+}
+
+// decimals returns the text of d in units, with up to a number of digits after the point.
+func decimals(d, unit time.Duration, digits int) string {
+	whole, rest := itoa(int(d/unit)), int(d%unit)
+	if rest == 0 {
+		return whole
+	}
+	for ; rest%10 == 0; digits-- {
+		rest /= 10
+	}
+	text := itoa(rest)
+	for len(text) < digits {
+		text = "0" + text
+	}
+	return whole + "." + text
+}
+
+// itoa returns n in decimal. The translator knows it.
+func itoa(n int) string

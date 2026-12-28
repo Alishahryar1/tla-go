@@ -1,0 +1,107 @@
+Package fmt shows values of any type, with any verb and flag, as Go does. Each function has
+several cases, as these share most of the code that the model needs.
+Functions: composites targetsAndMaps textsAndNumbers floatsAndSyntax methods inVariables wrongAndGeneric
+-- programs --
+type point struct{ X, Y int }
+type line struct{ From, To point; Name string; ok bool }
+type color int
+func (c color) String() string { return [...]string{"red", "green"}[c] }
+type failure struct{ Code int }
+func (f *failure) Error() string { return "failure " + fmt.Sprint(f.Code) }
+type shape struct{ Sides int }
+func (s shape) Format(f fmt.State, verb rune) { w, ok := f.Width(); fmt.Fprintf(f, "<%c %d %d %v>", verb, s.Sides, w, ok) }
+type secret struct{ Text string }
+func (s secret) GoString() string { return "secret" }
+type ids []int
+type tree struct{ Left, Right *tree; V int }
+type base struct{ ID int }
+type derived struct{ base; *point; Any any }
+type buf struct{ b []byte }
+func (w *buf) Write(p []byte) (int, error) { w.b = append(w.b, p...); return len(p), nil }
+
+type hiding struct{ c color; S color; e error; any any; in struct{ C color }; n [2]color }
+type lower struct{ C color; n color }
+type Upper struct{ C color }
+type outer struct{ lower; Upper; list []lower; List []Upper }
+type loop struct{ Next []loop; N int }
+type level float64
+type flags struct{ On bool; Name word; Rate level; Raw []byte; none struct{} }
+type word string
+type holder struct{ V any; W any; S fmt.Stringer; E error; p *int; f func(); m map[string]int }
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+
+func show[T any](v T) string { return fmt.Sprintf("%v|%+v|%6v|%T", v, v, v, v) }
+func b(x bool) int { if x { return 1 }; return 0 }
+func structs() int { return hash(fmt.Sprintf("%v %v", point{1, -2}, line{point{1, 2}, point{3, 4}, "a b", true})) }
+func plus() int { return hash(fmt.Sprintf("%+v %+v", line{Name: "n"}, struct{ A any; B error }{})) }
+func goSyntax() int { return hash(strings.ReplaceAll(fmt.Sprintf("%#v %#v %#v %#v", point{1, 2}, []string{"a"}, map[string]int{"k": 1}, uint8(3)), "main.", "p.")) }
+func nested() int { return hash(fmt.Sprint([][]int{{1, 2}, nil, {3}}, map[string][]point{"a": {{1, 2}}})) }
+func slices() int { var none []int; return hash(fmt.Sprintf("%v %d %v %v %x", []int{1, 2}, []int{3, 4}, none, []string{"a", "b c"}, []int{10, 11})) }
+func arrays() int { return hash(fmt.Sprintf("%v %v %v", [3]bool{true}, [0]int{}, [2][2]int8{{1, 2}, {3, 4}})) }
+func maps() int { var none map[int]int; return hash(fmt.Sprintf("%v %v %v", map[string]int{"b": 2, "a": 1}, none, map[bool]string{true: "t", false: "f"})) }
+func mapOrder() int { return hash(fmt.Sprintf("%v %+v", map[point]int{{1, 5}: 1, {1, 2}: 2}, map[any]int{3: 2, 1: 3})) }
+func pointers() int { return hash(fmt.Sprintf("%v %+v %v %v", &point{1, 2}, &line{}, &[]int{1}, &map[int]int{1: 2})) }
+func bytes() int { return hash(fmt.Sprintf("%v %s %x %X %q %d % x", []byte("ab"), []byte("cd"), []byte("ef"), []byte("jk"), []byte("g\n"), []byte("hi"), []byte("lm"))) }
+func strs() int { return hash(fmt.Sprintf("%s|%5s|%-5s|%.2s|%x|%X|% x|%#x", "abc", "abc", "abc", "abc", "abc", "xyz", "abc", "abc")) }
+func quotes() int { return hash(fmt.Sprintf("%q %q %+q %#q %q", "a\n\"b\"", []string{"x", "y z"}, "é", "back", 'x')) }
+func hexes() int { return hash(fmt.Sprintf("%x %X %#x %08b %o %O %#o", 255, 255, 255, 5, 8, 8, 8)) }
+func floats() int { return hash(fmt.Sprintf("%v %v %v", 1.5, float32(0.25), []float64{0.5, 100})) }
+func floatVerbs() int { return hash(fmt.Sprintf("%.2f|%8.3f|%e|%g|%-8.1f|%+.1f|%08.2f", 3.14159, 2.5, 1500.0, 0.5, 1.25, 2.0, -1.5)) }
+func widths() int { return hash(fmt.Sprintf("%5d|%-5d|%05d|%+d|% d|%3c|%-10v|%10v", 42, 42, 42, 42, 42, 'x', []int{1}, "r")) }
+func stars() int { return hash(fmt.Sprintf("%*d|%-*d|%.*f", 5, 42, 4, 7, 1, 2.25)) }
+func indexes() int { return hash(fmt.Sprintf("%[2]d %[1]d %d %[1]v", 1, 2)) }
+func integers() int { return hash(fmt.Sprintf("%d %d %d %v %d", int8(-128), uint8(255), int64(-5), uint16(65535), [2]uint32{1, 2})) }
+func runes() int { return hash(fmt.Sprintf("%c %q %U %#U %d", 'a', 'b', 'c', 'd', 'e')) }
+func bools() int { return hash(fmt.Sprintf("%t %v %5t %d", true, false, true, true)) }
+func errs() int { return hash(fmt.Sprintf("%v %s %q %+v %x", &failure{1}, &failure{2}, &failure{3}, []error{&failure{4}, nil}, errors.New("e"))) }
+func stringers() int { return hash(fmt.Sprintf("%v %s %d %q %5v %v %x", color(1), color(0), color(1), color(0), color(0), []color{0, 1}, color(1))) }
+func formatters() int { return hash(fmt.Sprintf("%v %s %5d %v", shape{3}, shape{4}, shape{5}, []any{shape{6}})) }
+func goStringers() int { return hash(strings.ReplaceAll(fmt.Sprintf("%#v %v %#v", secret{"a"}, secret{"b"}, []secret{{"c"}}), "main.", "p.")) }
+func nils() int { var e error; var p *point; var f func(); return hash(fmt.Sprintf("%v %v %+v %v %s %d %t", nil, e, p, f == nil, nil, nil, nil)) }
+func nilReceivers() int { var f *failure; var c *color; return hash(fmt.Sprintf("%v %v %s", f, c, f)) }
+func durations() int { return hash(fmt.Sprintf("%v %s %v %d %v", 1500*time.Millisecond, time.Hour+time.Second, time.Duration(0), time.Microsecond, []time.Duration{time.Minute, -5})) }
+func mixed() int { return hash(fmt.Sprint(1, 2, "a", "b", 3, point{1, 2}, 'c', nil, nil)) }
+func sprints() int { return hash(fmt.Sprint(point{1, 2}, point{3, 4}) + fmt.Sprint([]int{1}, "x", []int{2}) + fmt.Sprint()) }
+func sprintlns() int { return hash(fmt.Sprintln(point{1, 2}, "a", []int{1}, nil, 2.5)) }
+func whole() int { f := "%v %+v %5.1f %q"; if len(f) > 3 { f += "!" }; args := []any{point{1, 2}, point{3, 4}, 2.25, "q"}; return hash(fmt.Sprintf(f, args...)) }
+func wholeErrors() int { f := "a %[1]w"; if len(f) > 3 { f += "!" }; inner := errors.New("in"); err := fmt.Errorf(f, inner); return hash(err.Error())*2 + b(errors.Is(err, inner)) }
+func wraps() int { inner := &failure{7}; err := fmt.Errorf("%v: %w", point{1, 2}, inner); var f *failure; return hash(err.Error()) + b(errors.As(err, &f))*200000 }
+func badVerbs() int { return hash(fmt.Sprintf("%z %!", 5) + fmt.Sprintf("%d", "text") + fmt.Sprintf("%s", 5) + fmt.Sprintf("%t", point{1, 2}) + fmt.Sprintf("%")) }
+func mismatches() int { return hash(fmt.Sprintf("%d %d", 1) + fmt.Sprintf("%d", 1, 2, "x") + fmt.Sprintf("x", nil)) }
+func generics() int { return hash(strings.ReplaceAll(show(point{1, 2}) + show(5) + show([]string{"a"}) + show(color(1)), "main.", "p.")) }
+func boxed() int { n := 0; for _, v := range []any{1, "a", point{1, 2}, []int{3}, color(1), &failure{3}, nil, 2.5, map[string]int{"a": 1}} { n = n*7%100003 + hash(fmt.Sprint(v)) + hash(fmt.Sprintf("%+v", v)) }; return n }
+func types() int { return hash(strings.ReplaceAll(fmt.Sprintf("%T %T %T %T", point{}, []any{}, &failure{}, map[string]color{}), "main.", "p.")) }
+func interfaces() int { var s fmt.Stringer = color(1); var e error = &failure{1}; return hash(fmt.Sprintf("%v %v %v", s, e, struct{ S fmt.Stringer; E error }{s, e})) }
+func complexTypes() int { return hash(fmt.Sprintf("%v", struct{ F []func(); C chan int; T *tree }{})) }
+func writes() int { w := &buf{}; n, _ := fmt.Fprintf(w, "%v-%+v", point{1, 2}, point{3, 4}); m, _ := fmt.Fprintln(w, []int{5}); return hash(string(w.b)) + n + m }
+func unused() int { x := &tree{V: 3}; fmt.Println(x, tree{Left: x}, []any{point{1, 2}, x}); fmt.Printf("%08.3f %[1]v %x\n", 2.5, []string{"a"}); return 1 }
+func invalid() int { return hash(fmt.Sprintf("%v %s", "\xff\xfe", []byte{0xff}) + fmt.Sprintf("%q", "\xff\x00\u200b")) }
+func embedded() int { return hash(fmt.Sprintf("%v %+v", derived{base: base{1}}, derived{base{2}, nil, point{1, 2}})) }
+func named() int { return hash(strings.ReplaceAll(fmt.Sprintf("%v %d %#v %v", ids{1, 2}, ids{3}, ids{4}, struct{ I ids }{ids{5}}), "main.", "p.")) }
+func reflected() int { return hash(strings.ReplaceAll(fmt.Sprint(reflect.ValueOf(point{1, 2}), reflect.TypeOf(point{}), reflect.ValueOf(5)), "main.", "p.")) }
+func hiddenFields() int { n := 5; _ = n; return hash(fmt.Sprintf("%v %+v", hiding{c: 1, S: 1, e: nil, in: struct{ C color }{1}}, hiding{n: [2]color{1, 0}})) }
+func embeddedFields() int { o := outer{lower{1, 1}, Upper{1}, []lower{{1, 0}}, []Upper{{1}, {0}}}; return hash(fmt.Sprintf("%v %+v", o, o)) }
+func recursive() int { return hash(fmt.Sprintf("%v %+v", loop{N: 1, Next: []loop{{N: 2}}}, []loop{{N: 3}})) }
+func kinds() int { return hash(fmt.Sprintf("%v %+v", flags{true, "a", 0.5, []byte{1, 2}, struct{}{}}, flags{})) }
+func holders() int { return hash(fmt.Sprintf("%v %+v", holder{V: 1, W: "a", S: color(1), E: &failure{2}}, holder{V: point{1, 2}, W: []any{nil, color(0)}})) }
+func targets() int { var none *flags; l := []color{1, 0}; return hash(fmt.Sprintf("%v %+v %v %v %v", &outer{}, &hiding{}, none, &l, &[2]point{})) }
+func errorLists() int { return hash(fmt.Sprintf("%v %+v", []error{errors.New("a"), nil, &failure{1}}, [2]fmt.Stringer{color(1), nil})) }
+func structsAndMore() int { return structs() + plus()*2 + nested()*3 + arrays()*4 + embedded()*5 + hiddenFields()*6 + embeddedFields()*7 + kinds()*8 }
+func lists() int { return slices() + bytes()*2 + integers()*3 + named()*4 + recursive()*5 + errorLists()*6 + bools()*7 }
+func references() int { return pointers() + targets()*2 + nils()*3 + nilReceivers()*4 + complexTypes()*5 }
+func mapsOfAll() int { return maps() + mapOrder()*2 }
+func texts() int { return strs() + quotes()*2 + invalid()*3 + runes()*4 }
+func numbers() int { return hexes() + widths()*2 + stars()*3 + indexes()*4 }
+func floatsAll() int { return floats() + floatVerbs()*2 }
+func methods() int { return errs() + stringers()*2 + formatters()*3 + goStringers()*4 + durations()*5 + interfaces()*6 + holders()*7 }
+func syntax() int { return goSyntax() + types()*2 + reflected()*3 }
+func withoutFormat() int { return mixed() + sprints()*2 + sprintlns()*3 + boxed()*4 }
+func variable() int { return whole() + wholeErrors()*2 + wraps()*3 + writes()*4 + unused()*5 }
+func wrong() int { return badVerbs() + mismatches()*2 }
+func genericCode() int { return generics() }
+func composites() int { return structsAndMore() + lists()*2 }
+func targetsAndMaps() int { return references() + mapsOfAll()*2 }
+func textsAndNumbers() int { return texts() + numbers()*2 }
+func floatsAndSyntax() int { return floatsAll() + syntax()*2 }
+func inVariables() int { return withoutFormat() + variable()*2 }
+func wrongAndGeneric() int { return wrong() + genericCode()*2 }

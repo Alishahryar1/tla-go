@@ -62,3 +62,15 @@ func model() {
 //want ok
 //tla:model
 func model() { ctx, cancel := context.WithDeadline(context.Background(), time.Date(1900, 1, 1, 0, 0, 0, 0, time.UTC)); defer cancel(); if ctx.Err() == nil { x = 1 } }
+-- another time zone --
+//want unsupported: time zones other than UTC
+//tla:model
+func model() { _ = time.Now().In(time.FixedZone("a", 3600)) }
+-- the name of another zone --
+//want unsupported: the zone of a time once the program has used another one
+//tla:model
+func model() { name, _ := time.Now().In(time.FixedZone("a", 0)).Zone(); if name == "a" { x = 1 } }
+-- local time --
+//want ok
+//tla:model
+func model() { name, offset := time.Now().Zone(); if name != "UTC" || offset != 0 { x = 1 } }

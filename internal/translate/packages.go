@@ -290,12 +290,16 @@ type loadError struct{ error }
 
 // needsBody makes sure that function can be translated.
 func (c *compiler) needsBody(function *ssa.Function, pos token.Pos) {
-	if len(function.Blocks) > 0 {
+	if hasBody(function) {
 		return
 	}
 
 	if obj := function.Object(); obj != nil && obj.Pkg() != nil {
 		c.require(obj.Pkg().Path())
+	}
+
+	if ofFmt(function) != "" { // the program imports only packages that use fmt
+		c.require(pathFmt)
 	}
 
 	name := function.String()

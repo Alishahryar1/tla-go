@@ -331,7 +331,7 @@ func (u *usage) hasFloats(typ types.Type) bool {
 // boxesFloats reports whether an interface can hold a value with such a number.
 func (u *usage) boxesFloats() bool {
 	for index, typ := range u.types {
-		if u.boxed[index+1] && anyCell(typ, isFloat) {
+		if u.isBoxed(index+1) && anyCell(typ, isFloat) {
 			return true
 		}
 	}
@@ -393,7 +393,7 @@ func (u *usage) floatRules() string {
 	var cases strings.Builder
 
 	for index, typ := range u.types {
-		if u.boxed[index+1] && types.Comparable(typ) && !types.IsInterface(typ) && u.hasFloats(typ) {
+		if u.isBoxed(index+1) && types.Comparable(typ) && !types.IsInterface(typ) && u.hasFloats(typ) {
 			fmt.Fprintf(&cases, "IF x[1] = %d THEN %s\n    ELSE ", index+1, u.equal(typ, "x[2]", "y[2]"))
 		}
 	}

@@ -107,15 +107,44 @@ func model() { var none *bytes.Buffer; fmt.Fprintln(none, x) }
 //want unsupported: calling (*os.File).Close, which has no model
 //tla:model
 func model() { out := os.Stdout; mu.Lock(); mu.Unlock(); out.Close() }
--- wrong number of printed arguments --
-//want unsupported: fmt.Printf with arguments that do not match the format
-//tla:model
-func model() { mu.Lock(); mu.Unlock(); fmt.Printf("%d %d\n", x) }
--- struct in a text --
-//want unsupported: fmt.Sprint with %v for a value of type pair
-//tla:model
-func model() { x = len(fmt.Sprint(*p)) }
 -- printed struct with a lock --
 //want unsupported
 //tla:model
 func model() { v := &struct{ mu sync.Mutex; n int }{n: 1}; fmt.Println(v) }
+-- the text of a pointer --
+//want unsupported: the text of a pointer
+//tla:model
+func model() { p := &pair{}; s := fmt.Sprintf("%p", p); if s == "" { panic("none") } }
+-- a pointer in a struct --
+//want unsupported: the text of a pointer
+type node struct { next *node }
+//tla:model
+func model() { err := fmt.Errorf("bad %v", node{&node{}}); if err == nil { panic("none") } }
+-- a pointer that nobody sees --
+//want ok
+type node struct { next *node; any any }
+//tla:model
+func model() { p := &node{}; fmt.Println(p, any(node{p, p}), []any{p}); fmt.Printf("%p %[1]v %x", p, []*node{p}) }
+-- a pointer that a method shows --
+//want unsupported: the text of a pointer
+type seen struct{ p *int }
+var last string
+func (s seen) String() string { last = fmt.Sprintf("%p", s.p); return last }
+//tla:model
+func model() { fmt.Println([]any{seen{new(int)}}) }
+-- a race behind a pointer --
+//want data race: read what package fmt shows
+type node struct { a, b int }
+//tla:model
+func model() { n := &node{}; go func() { n.b = 3 }(); _ = fmt.Sprintf("%v", n) }
+-- a race of a nested value --
+//want data race: read what package fmt shows
+type node struct { list []int }
+var n = node{[]int{1, 2}}
+//tla:model
+func model() { go func() { n.list[1] = 3 }(); _ = fmt.Sprint(n) }
+-- a race of a boxed value --
+//want data race
+type node struct { list []int }
+//tla:model
+func model() { n := node{[]int{1, 2}}; go func() { n.list[1] = 3 }(); fmt.Printf("%q", []any{n}) }

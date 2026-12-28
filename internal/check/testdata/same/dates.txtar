@@ -1,5 +1,5 @@
 Dates of any year, also with numbers that do not fit, are the same moments as in Go.
-Functions: known given eras odd between
+Functions: known given eras odd between zones
 -- programs --
 func mix(times ...time.Time) (n int) {
 	for i, t := range times { n = n*31 + int(t.Unix()%1_000_003) + t.Nanosecond()%1009 + i }
@@ -46,3 +46,5 @@ func between() (n int) {
 	}
 	return n
 }
+var none = time.FixedZone("none", 0)
+func zones() int { name, offset := time.Unix(5, 0).UTC().Zone(); return len(name)*10 + offset + int(time.Unix(7, 0).In(none).Unix()) }

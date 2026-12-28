@@ -38,6 +38,7 @@ type usage struct {
 	onlyInTables int // how many of the types only the tables for package reflect have
 
 	boxed map[int]bool // the numbers of types that are put in interfaces
+	open  openTypes
 	funcs []*ssa.Function
 	clock clockUse
 
@@ -48,6 +49,8 @@ type usage struct {
 	floats    bool                        // whether the module needs floatOperators
 	early     bool                        // whether initialization can start a goroutine
 	shared    bool                        // whether texts share bytes, see unsafe.go
+	unseen    bool                        // whether the module needs NobodySees, see fmtshow.go
+	anyKind   bool                        // whether a cell can hold values of different kinds
 	random    bool                        // whether the program may calculate with random numbers of any size
 	runes     map[string]bool             // the functions of package unicode that it needs
 	visible   map[*ssa.Parameter]bool     // see private.go
@@ -65,7 +68,8 @@ func (u *usage) size() int {
 		}
 	}
 
-	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + len(u.funcs) + len(u.missing) + len(u.visible)
+	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + u.open.size()
+	num += len(u.funcs) + len(u.missing) + len(u.visible)
 
 	return num + u.clock.size()
 }
@@ -103,7 +107,7 @@ func (u *usage) implementers(typ types.Type) []int {
 	var out []int
 
 	for i, boxed := range u.types {
-		if u.boxed[i+1] && types.Implements(boxed, interfaceType(typ)) {
+		if u.isBoxed(i+1) && types.Implements(boxed, interfaceType(typ)) {
 			out = append(out, i+1)
 		}
 	}
@@ -156,6 +160,10 @@ func (c *compiler) originalType(path, name string, pos token.Pos) types.Type {
 // typeAssert translates x.(T), returning the text before the rest of the step.
 func (c *compiler) typeAssert(cur *run, here spot, inst *ssa.TypeAssert) string {
 	expr, typ := c.operand(cur, inst.X, c.pos(inst)), inst.AssertedType
+	if inst.CommaOk && isBasic(typ, types.IsComplex) { // no interface can hold what has no model
+		return c.bind(cur, inst, cur.assemble([]string{"0", boolean(false)}))
+	}
+
 	c.checkType(typ, c.pos(inst))
 
 	if known, ok := c.assertKnown(cur, inst, expr); ok {
@@ -193,7 +201,7 @@ func (u *usage) uncomparable() []string {
 	var numbers []string
 
 	for i, typ := range u.types {
-		if u.boxed[i+1] && !types.Comparable(typ) {
+		if u.isBoxed(i+1) && !types.Comparable(typ) {
 			numbers = append(numbers, strconv.Itoa(i+1))
 		}
 	}
@@ -233,7 +241,6 @@ func (c *compiler) evaluate(cur *run, call ssa.CallInstruction) (string, []strin
 
 	function, why := c.pkg.callee(common)
 	if why != "" {
-		c.require(c.pkg.calls[common.Pos()].needs)
 		c.unsupportedf(pos, "%s", why)
 	}
 
@@ -347,7 +354,7 @@ func (u *usage) typeNameOf(val string) string {
 	fmt.Fprintf(&out, `IF %s[1] = 0 THEN "<nil>" ELSE `, val)
 
 	for i, typ := range u.types {
-		if name := typeName(typ); u.boxed[i+1] && name != "" {
+		if name := typeName(typ); u.isBoxed(i+1) && name != "" {
 			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, i+1, quote(name))
 		}
 	}
@@ -360,15 +367,12 @@ func (u *usage) typeNameOf(val string) string {
 // textOf returns the text of the interface value val as the function called name in the
 // replacement of package errors does. The check fails for values of other types.
 func (u *usage) textOf(val, name string) string {
-	shows := map[string]func(types.Type) bool{
-		"basicText": isBasicText, "stringText": isString, "plainText": isPlainText,
-		"numberText": isInt, "boolText": isBool,
-	}[name]
+	shows := shownTypes(name)
 
 	var out strings.Builder
 
 	for index, typ := range u.types {
-		if u.boxed[index+1] && shows(typ) {
+		if u.isBoxed(index+1) && shows(typ) {
 			fmt.Fprintf(&out, "IF %s[1] = %d THEN %s ELSE ", val, index+1, u.basicText(val+"[2]", typ))
 		}
 	}
@@ -376,17 +380,53 @@ func (u *usage) textOf(val, name string) string {
 	return fmt.Sprintf("%sAssert(FALSE, %q)", out.String(), FormatError)
 }
 
-// holdsText returns whether the interface value val holds a string.
-func (u *usage) holdsText(val string) string {
+// shownTypes returns which types a function of that replacement is about.
+func shownTypes(name string) func(types.Type) bool {
+	switch name {
+	case "basicText", "hasText":
+		return isBasicText
+	case "stringText", "isText":
+		return isString
+	case "plainText", "isPlain":
+		return isPlainText
+	case "numberText", "isInteger":
+		return isInt
+	default:
+		return isBool
+	}
+}
+
+// holds returns whether the interface value val holds a value of such a type.
+func (u *usage) holds(val string, is func(types.Type) bool) string {
 	var numbers []string
 
 	for index, typ := range u.types {
-		if u.boxed[index+1] && isString(typ) {
+		if u.isBoxed(index+1) && is(typ) {
 			numbers = append(numbers, strconv.Itoa(index+1))
 		}
 	}
 
 	return fmt.Sprintf("%s[1] \\in {%s}", val, strings.Join(numbers, ", "))
+}
+
+// isSpecial returns whether the interface value val holds a value that fmt does not show as others
+// of its kind, or a nil pointer.
+func (u *usage) isSpecial(val string) string {
+	pointers := func(typ types.Type) bool { return isPointer(typ) && !formatsAlone(typ) }
+
+	return fmt.Sprintf(`(%s \/ (%s /\ %s[2] = 0))`, u.holds(val, formatsAlone), u.holds(val, pointers), val)
+}
+
+// hasFormat reports whether values of type typ have the method of a fmt.Formatter.
+func hasFormat(typ types.Type) bool {
+	method := types.NewMethodSet(typ).Lookup(nil, "Format")
+	if method == nil {
+		return false
+	}
+
+	params := as[types.Signature](method.Type()).Params()
+
+	return params.Len() == 2 && isNamed(params.At(0).Type(), pathFmt, "State")
 }
 
 // basicText returns the text of val, a string, number or boolean of type typ.
@@ -477,6 +517,7 @@ func (p *Package) describeCall(call *ssa.CallCommon) string {
 
 func newUsage(opts Options) *usage {
 	uses := new(usage)
+	uses.open.numbers = map[int]bool{}
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
 	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
 	uses.made = map[int]bool{}

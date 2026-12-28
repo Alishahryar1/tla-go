@@ -45,6 +45,10 @@ func (u *usage) format(mem Memory, cells []tlc.Value, typ types.Type, depth int)
 		return u.formatElems(mem, cells, array.Elem(), int(array.Len()), depth)
 	}
 
+	if isReflectType(typ, "held") { // nothing here tells its type
+		return ""
+	}
+
 	if inner := atomicElem(typ); inner != nil {
 		return u.format(mem, cells, inner, depth)
 	}
@@ -65,6 +69,10 @@ func (u *usage) formatStruct(
 ) string {
 	if text, ok := formatContext(cells, typ); ok {
 		return text
+	}
+
+	if isReflectType(typ, "Value") {
+		return u.formatReflected(mem, cells, depth)
 	}
 
 	if isPool(typ) {

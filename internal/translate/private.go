@@ -222,7 +222,7 @@ func (c *compiler) ordinary(call *ssa.Call) *ssa.Function {
 	}
 
 	function := c.variant(c.pkg.function(call.Call.StaticCallee()))
-	if len(function.Blocks) == 0 || len(function.Params) != len(call.Call.Args) {
+	if !hasBody(function) || len(function.Params) != len(call.Call.Args) {
 		return nil
 	}
 

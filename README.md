@@ -163,15 +163,15 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `math/rand`       | Everything, as in `math/rand/v2`. Also `Read`, `Reader` and `Text` of `crypto/rand`                                                                                                                             |                                                 |
 | `bytes`           | Everything, including `Buffer` and `Reader`                                                                                                                                                                     |                                                 |
 | Hashes            | `crypto/md5`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512`, `crypto/hmac`, `hash/crc32` and `hash/fnv`                                                                                                       | Everything else                                 |
-| `encoding/binary` | Numbers and varints                                                                                                                                                                                             | Structs                                         |
+| `encoding/binary` | Everything                                                                                                                                                                                                      |                                                 |
 | `errors`          | Everything                                                                                                                                                                                                      |                                                 |
-| `reflect`         | Types: `TypeOf`, `TypeFor`, `PointerTo`, `SliceOf`, and all of `Type` but `Method` and `MethodByName`                                                                                                           | Values, making other types                      |
-| `fmt`             | Printing to the terminal; texts, also for other writers, with `%v`, `%#v`, `%d`, `%s`, `%t`, `%T`, and `%w` in `Errorf`, also if the format or the arguments are in variables, and `Sscan`                      | Everything else                                 |
+| `reflect`         | All but what the next column has: types, reading and setting values, `DeepEqual`                                                                                                                                | `Call`, methods, `Select`, `TypeAssert`         |
+| `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
 | `os`              | `Exit`, environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux, if they are terminals  | Everything else                                 |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
-| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Date`, comparing times                                                                 | Formatting, parts of dates such as `Year`, `==` |
+| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, comparing times                                                         | Formatting, parts of dates such as `Year`, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -267,11 +267,13 @@ left out. In invariants, unsupported code is always an error.
   one to run is missed.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only
   where `go vet` allows it: when the value is new.
-- **Formatting an interface**, such as an `any` with `%v`, works if it holds a
-  number, string or boolean, or has an `Error` or `String` method. With `%#v`, it must
-  hold a boolean, a signed integer or a `[]byte`. For other values the check stops with an error.
+- **The text of a pointer** is another one each time a Go program runs, so a check stops
+  with an error if the program makes one, unless it only prints it. What `%v` shows of
+  a pointer to a struct, slice, array or map is no address, and works.
+- **Printing a map** sorts its keys, but a check tries each order in which Go may read
+  them first. That is slow for maps with many keys.
 - **Panics while formatting:** if the `Error` or `String` method of an argument of
-  a function of `fmt` panics, that is reported as a panic. Go puts it in the text
+  a function of `fmt` panics, that can be reported as a panic. Go puts it in the text
   instead.
 - **Floating-point numbers** have exactly the values that they have in Go on amd64.
   On processors where Go fuses a product and a sum, such as arm64, the last bit can

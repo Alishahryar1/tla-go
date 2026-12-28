@@ -1,0 +1,256 @@
+Functions: kinds numbers sets setsElsewhere narrow structs tags nestedSets embeddedFields unexported pointers news slicesOf growing slicing copies arrays mapsOf mapSets mapOrder mapOfAny mapOfFloats iterates interfaces boxes methodsOfBoxed converts convertsText zeros isZero isNil overflows deepEqual deepCycles equal swaps chans durations moments funcsOf misuse notAssignable unaddressable decodes walks clears setsFromIter
+-- programs --
+type point struct{ X, Y int }
+type inner struct{ Name string; At point }
+type outer struct{ ID int64 `key:"id"`; In inner `key:"in"`; hidden int; Tags []string; M map[string]int; P *point; Any any }
+type celsius float64
+type speaks interface{ Speak() int }
+type dog struct{ age int }
+func (d dog) Speak() int { return d.age * 2 }
+type cat struct{ lives int }
+func (c *cat) Speak() int { return c.lives }
+
+func b(x bool) int { if x { return 1 }; return 0 }
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func try(f func()) (n int) { defer func() { if r := recover(); r != nil { if s, ok := r.(string); ok { n = hash(s) } else if err, ok := r.(error); ok { n = hash(err.Error()) } } }(); f(); return 0 }
+
+func kinds() int {
+	n := 0
+	for _, v := range []any{1, int8(2), "a", 1.5, true, point{}, &point{}, []int{1}, [2]int{}, map[int]int{}, make(chan int), func() {}, uint8(3), celsius(1), nil} { n = (n*29 + int(reflect.ValueOf(v).Kind())) % 100003 }
+	return n
+}
+func numbers() int {
+	v := reflect.ValueOf(int8(-5)); u := reflect.ValueOf(uint16(9)); f := reflect.ValueOf(celsius(2.5)); s := reflect.ValueOf("abc")
+	return int(v.Int())*1000 + int(u.Uint())*100 + int(f.Float()*4) + s.Len() + b(reflect.ValueOf(true).Bool()) + len(s.String()) + b(v.CanInt()) + b(v.CanUint()) + b(f.CanFloat())
+}
+func sets() int {
+	x, s, f, ok, u := 1, "a", float32(1), false, uint8(1)
+	reflect.ValueOf(&x).Elem().SetInt(7); reflect.ValueOf(&s).Elem().SetString("hey"); reflect.ValueOf(&f).Elem().SetFloat(2.5)
+	reflect.ValueOf(&ok).Elem().SetBool(true); reflect.ValueOf(&u).Elem().SetUint(200)
+	return x*100000 + len(s)*10000 + int(f*2)*1000 + b(ok)*500 + int(u)
+}
+var global = point{1, 2}
+func setsElsewhere() int { v := reflect.ValueOf(&global).Elem(); v.Field(1).SetInt(8); v.Field(0).Set(reflect.ValueOf(3)); return global.X*10 + global.Y }
+func narrow() int { x := int8(0); y := uint8(0); reflect.ValueOf(&x).Elem().SetInt(300); reflect.ValueOf(&y).Elem().SetUint(511); return int(x)*1000 + int(y) }
+func structs() int {
+	v := reflect.ValueOf(outer{ID: 5, In: inner{"bo", point{3, 4}}, Tags: []string{"x"}})
+	return v.NumField()*10000 + int(v.Field(0).Int())*1000 + int(v.Field(1).Field(1).Field(1).Int())*100 + v.FieldByName("In").Field(0).Len()*10 + int(v.FieldByIndex([]int{1, 1, 0}).Int()) + b(v.FieldByName("No").IsValid())
+}
+func tags() int { t := reflect.TypeOf(outer{}); n := 0; for i := range t.NumField() { n = n*7 + len(t.Field(i).Tag.Get("key")) }; return n }
+func nestedSets() int {
+	o := outer{In: inner{At: point{1, 2}}}
+	v := reflect.ValueOf(&o).Elem()
+	v.FieldByName("In").FieldByName("At").Set(reflect.ValueOf(point{5, 6}))
+	v.FieldByName("In").Field(0).SetString("xyz")
+	v.FieldByName("P").Set(reflect.New(reflect.TypeOf(point{}))); v.FieldByName("P").Elem().Field(0).SetInt(9)
+	return o.In.At.X*1000 + o.In.At.Y*100 + len(o.In.Name)*10 + o.P.X
+}
+type base struct{ N int }
+type derived struct{ base; *inner; Z int }
+func embeddedFields() int {
+	d := derived{base{4}, &inner{At: point{7, 8}}, 1}
+	v := reflect.ValueOf(d)
+	return int(v.FieldByName("N").Int())*100 + int(v.FieldByName("At").Field(0).Int())*10 + int(v.FieldByName("Z").Int()) + try(func() { reflect.ValueOf(derived{}).FieldByName("At") })
+}
+func unexported() int {
+	o := outer{hidden: 6}
+	v := reflect.ValueOf(&o).Elem().Field(2)
+	return int(v.Int())*100 + b(v.CanSet())*10 + b(v.CanInterface()) + b(v.CanAddr())*2 + try(func() { v.SetInt(1) }) + 2*try(func() { v.Interface() })
+}
+func pointers() int {
+	x := 5; p := &x; v := reflect.ValueOf(&p).Elem()
+	y := 8
+	v.Set(reflect.ValueOf(&y)); *p = 9
+	var none *int
+	return x*100 + y*10 + b(reflect.ValueOf(none).Elem().IsValid()) + b(v.Elem().Addr().Interface().(*int) == &y)*2 + b(reflect.Indirect(v).Int() == 9)*4
+}
+func news() int {
+	v := reflect.New(reflect.TypeOf(outer{})); v.Elem().Field(0).SetInt(3)
+	o := v.Interface().(*outer)
+	w := reflect.New(reflect.TypeOf(0)); w.Elem().SetInt(4)
+	return int(o.ID)*100 + *w.Interface().(*int)*10 + len(o.Tags) + b(o.M == nil)
+}
+func slicesOf() int {
+	s := []point{{1, 2}, {3, 4}, {5, 6}}
+	v := reflect.ValueOf(s)
+	v.Index(1).Field(0).SetInt(9)
+	v.Index(2).Set(v.Index(0))
+	return v.Len()*10000 + s[1].X*1000 + s[2].Y*100 + v.Cap() + try(func() { v.Index(3) })
+}
+func growing() int {
+	var s []point
+	v := reflect.ValueOf(&s).Elem()
+	for i := range 5 { v.Set(reflect.Append(v, reflect.ValueOf(point{i, i * 2}))) }
+	w := reflect.MakeSlice(reflect.TypeOf([]int8{}), 2, 5); w = reflect.AppendSlice(w, reflect.ValueOf([]int8{4, 5, 6, 7}))
+	n := len(s)*10000 + cap(s)*1000 + s[4].Y*100 + w.Len()*10 + w.Cap()
+	v.SetLen(2); v.Grow(20); return n + len(s) + cap(s)*3 + int(w.Index(4).Int())
+}
+func slicing() int {
+	s := []point{{1, 2}, {3, 4}, {5, 6}, {7, 8}}
+	v := reflect.ValueOf(s).Slice(1, 3); w := reflect.ValueOf(s).Slice3(0, 1, 2)
+	return v.Len()*1000 + v.Cap()*100 + int(v.Index(1).Field(1).Int())*10 + w.Cap() + len(reflect.ValueOf("hello").Slice(1, 3).String()) + try(func() { v.Slice(2, 9) })
+}
+func copies() int { a, c := []int{1, 2, 3}, []int{7, 8}; n := reflect.Copy(reflect.ValueOf(a), reflect.ValueOf(c)); d := make([]byte, 3); m := reflect.Copy(reflect.ValueOf(d), reflect.ValueOf("xy")); return n*1000 + a[0]*100 + a[2]*10 + m + int(d[1]) }
+func arrays() int {
+	a := [3]point{{1, 2}}
+	v := reflect.ValueOf(&a).Elem(); v.Index(2).Field(1).SetInt(5)
+	w := reflect.ValueOf(a)
+	return w.Len()*1000 + int(w.Index(2).Field(1).Int())*100 + int(w.Index(0).Field(0).Int())*10 + b(w.Index(0).CanAddr()) + b(v.Index(0).CanAddr())*2
+}
+func mapsOf() int {
+	m := map[string]point{"a": {1, 2}, "b": {3, 4}}
+	v := reflect.ValueOf(m)
+	return v.Len()*1000 + int(v.MapIndex(reflect.ValueOf("b")).Field(1).Int())*100 + b(v.MapIndex(reflect.ValueOf("c")).IsValid()) + len(v.MapKeys())
+}
+func mapSets() int {
+	m := map[point]string{{1, 2}: "x"}
+	v := reflect.ValueOf(m)
+	v.SetMapIndex(reflect.ValueOf(point{3, 4}), reflect.ValueOf("yes")); v.SetMapIndex(reflect.ValueOf(point{1, 2}), reflect.Value{})
+	w := reflect.MakeMap(reflect.TypeOf(map[string][]int{})); w.SetMapIndex(reflect.ValueOf("k"), reflect.ValueOf([]int{1, 2}))
+	var none map[int]int
+	return len(m)*1000 + len(m[point{3, 4}])*100 + len(w.Interface().(map[string][]int)["k"])*10 + try(func() { reflect.ValueOf(none).SetMapIndex(reflect.ValueOf(1), reflect.ValueOf(1)) })
+}
+func mapOrder() int { n := 0; for _, k := range reflect.ValueOf(map[int]int{1: 2, 3: 4, 5: 6}).MapKeys() { n += int(k.Int()) }; return n }
+func mapOfAny() int {
+	m := map[any]int{1: 10, "a": 20, 1.5: 30}
+	v := reflect.ValueOf(m)
+	v.SetMapIndex(reflect.ValueOf(int8(1)), reflect.ValueOf(5))
+	return len(m)*1000 + int(v.MapIndex(reflect.ValueOf(1)).Int()) + int(v.MapIndex(reflect.ValueOf("a")).Int()) + int(v.MapIndex(reflect.ValueOf(1.5)).Int()) + b(try(func() { v.SetMapIndex(reflect.ValueOf([]int{1}), reflect.ValueOf(5)) }) > 0)
+}
+func mapOfFloats() int { m := map[float64]int{0: 1, 2.5: 2}; v := reflect.ValueOf(m); return int(v.MapIndex(reflect.ValueOf(2.5)).Int())*10 + int(v.MapIndex(reflect.ValueOf(0.0)).Int()) + v.Len()*100 }
+func iterates() int {
+	m := map[string]int{"a": 1, "bb": 2, "ccc": 3}
+	n := 0
+	it := reflect.ValueOf(m).MapRange()
+	for it.Next() { n += it.Key().Len() * int(it.Value().Int()) }
+	return n + try(func() { it.Next() }) + try(func() { reflect.ValueOf(m).MapRange().Key() })
+}
+func interfaces() int {
+	o := outer{Any: point{1, 2}}
+	v := reflect.ValueOf(&o).Elem().FieldByName("Any")
+	n := int(v.Kind())*1000 + int(v.Elem().Kind())*10 + int(v.Elem().Field(1).Int()) + b(v.Elem().CanSet())
+	v.Set(reflect.ValueOf("text")); n += len(o.Any.(string)) * 100000
+	v.Set(reflect.Zero(v.Type())); return n + b(o.Any == nil)*7
+}
+func boxes() int {
+	n := 0
+	v := reflect.ValueOf(outer{ID: 4, In: inner{Name: "q", At: point{5, 6}}, Tags: []string{"r", "s"}})
+	for i := range v.NumField() {
+		f := v.Field(i)
+		if !f.CanInterface() { continue }
+		switch x := f.Interface().(type) {
+		case int64: n += int(x)
+		case inner: n += x.At.Y * 10
+		case []string: n += len(x) * 100
+		case map[string]int: n += 1000
+		case *point: n += 2000
+		case nil: n += 4000
+		}
+	}
+	return n
+}
+func methodsOfBoxed() int {
+	type both struct{ D dog; C cat; I speaks }
+	x := both{dog{3}, cat{9}, dog{5}}
+	v := reflect.ValueOf(&x).Elem()
+	n := v.Field(0).Interface().(speaks).Speak()*1000 + v.Field(1).Addr().Interface().(speaks).Speak()*10 + v.Field(2).Interface().(speaks).Speak()*100
+	_, ok := v.Field(1).Interface().(speaks)
+	return n + b(ok)
+}
+func converts() int {
+	v := reflect.ValueOf(300)
+	n := int(v.Convert(reflect.TypeOf(uint8(0))).Uint())*1000 + int(v.Convert(reflect.TypeOf(celsius(0))).Float()) + int(reflect.ValueOf(2.9).Convert(reflect.TypeOf(int8(0))).Int())
+	s := reflect.ValueOf(dog{3}).Convert(reflect.TypeOf((*speaks)(nil)).Elem())
+	return n + s.Interface().(speaks).Speak() + b(v.CanConvert(reflect.TypeOf([]int{}))) + try(func() { v.Convert(reflect.TypeOf([]int{})) })
+}
+func convertsText() int {
+	type word string
+	v := reflect.ValueOf("héy")
+	return v.Convert(reflect.TypeOf([]byte{})).Len()*1000 + v.Convert(reflect.TypeOf([]rune{})).Len()*100 + len(reflect.ValueOf([]byte("abc")).Convert(reflect.TypeOf(word(""))).Interface().(word))*10 + len(reflect.ValueOf(65).Convert(reflect.TypeOf("")).String()) + int(reflect.ValueOf([]byte("abc")).Bytes()[1])
+}
+func zeros() int {
+	v := reflect.Zero(reflect.TypeOf(outer{})); o := v.Interface().(outer)
+	x := 5; reflect.ValueOf(&x).Elem().SetZero()
+	return b(o.ID == 0)*100 + b(o.Tags == nil)*10 + b(v.CanAddr()) + x + b(o.In.Name == "")*1000
+}
+func isZero() int {
+	n := 0
+	for _, v := range []any{0, 1, "", "a", 0.0, math.Copysign(0, -1), point{}, point{0, 1}, [2]int{}, []int{}, []int(nil), (*int)(nil), outer{}, outer{Tags: []string{}}} { n = n*2 + b(reflect.ValueOf(v).IsZero()) }
+	return n
+}
+func isNil() int {
+	n := 0
+	for _, v := range []any{(*int)(nil), []int(nil), []int{}, map[int]int(nil), map[int]int{}, (chan int)(nil), (func())(nil), func() {}} { n = n*2 + b(reflect.ValueOf(v).IsNil()) }
+	return n*1000 + try(func() { reflect.ValueOf(1).IsNil() }) + b(reflect.ValueOf(&outer{}).Elem().FieldByName("Any").IsNil())
+}
+func overflows() int { v := reflect.ValueOf(int8(0)); u := reflect.ValueOf(uint16(0)); f := reflect.ValueOf(float32(0)); return b(v.OverflowInt(127)) + b(v.OverflowInt(128))*2 + b(u.OverflowUint(65535))*4 + b(u.OverflowUint(65536))*8 + b(f.OverflowFloat(1e30))*16 + b(f.OverflowFloat(1e39))*32 }
+func deepEqual() int {
+	a := outer{ID: 1, In: inner{"n", point{1, 2}}, Tags: []string{"a"}, M: map[string]int{"k": 1}, P: &point{3, 4}, Any: []int{1}}
+	c := outer{ID: 1, In: inner{"n", point{1, 2}}, Tags: []string{"a"}, M: map[string]int{"k": 1}, P: &point{3, 4}, Any: []int{1}}
+	n := b(reflect.DeepEqual(a, c))
+	c.M["k"] = 2; n = n*2 + b(reflect.DeepEqual(a, c)); c.M["k"] = 1; c.P.X = 0; n = n*2 + b(reflect.DeepEqual(a, c))
+	n = n*2 + b(reflect.DeepEqual([]int(nil), []int{})); n = n*2 + b(reflect.DeepEqual(nil, nil)); n = n*2 + b(reflect.DeepEqual(1, int64(1)))
+	n = n*2 + b(reflect.DeepEqual(math.NaN(), math.NaN())); n = n*2 + b(reflect.DeepEqual([]byte("ab"), []byte("ab")))
+	n = n*2 + b(reflect.DeepEqual(errors.New("a"), errors.New("a"))); n = n*2 + b(reflect.DeepEqual([]any{1, "a", nil}, []any{1, "a", nil}))
+	return n
+}
+type node struct{ v int; next *node }
+func deepCycles() int { a, c := &node{v: 1}, &node{v: 1}; a.next, c.next = a, c; n := b(reflect.DeepEqual(a, c)); c.next = &node{v: 2}; return n*2 + b(reflect.DeepEqual(a, c)) }
+func equal() int { p, q := reflect.ValueOf(point{1, 2}), reflect.ValueOf(point{1, 3}); return b(p.Equal(p))*4 + b(p.Equal(q))*2 + b(p.Comparable()) + try(func() { reflect.ValueOf([]int{}).Equal(reflect.ValueOf([]int{})) }) }
+func swaps() int { s := []point{{1, 2}, {3, 4}, {5, 6}}; f := reflect.Swapper(s); f(0, 2); return s[0].X*100 + s[2].Y*10 + s[1].X + try(func() { f(0, 3) }) }
+func chans() int {
+	c := make(chan point, 2); v := reflect.ValueOf(c)
+	v.Send(reflect.ValueOf(point{4, 5})); n := v.Len()*1000 + v.Cap()*100
+	x, ok := v.Recv(); n += int(x.Field(1).Int())*10 + b(ok)
+	_, got := v.TryRecv(); n += b(got) * 5
+	v.Close(); y, open := v.Recv(); return n + int(y.Field(0).Int()) + b(open)*3
+}
+func durations() int { d := 3 * time.Millisecond; v := reflect.ValueOf(&d).Elem(); n := int(v.Int() / 1000); v.SetInt(int64(5 * time.Microsecond)); return n*10 + int(d/time.Microsecond) + b(v.Interface().(time.Duration) == d) + int(v.Convert(reflect.TypeOf(int64(0))).Int()) }
+func moments() int { type entry struct{ At time.Time; For time.Duration }; e := entry{time.Unix(100, 0), time.Second}; v := reflect.ValueOf(e); return int(v.Field(0).Interface().(time.Time).Unix()) + int(v.Field(1).Interface().(time.Duration)/time.Second)*1000 }
+func funcsOf() int { f := func(x int) int { return x + 1 }; v := reflect.ValueOf(f); return v.Interface().(func(int) int)(4)*10 + b(v.IsNil()) + int(v.Kind())*100 }
+func misuse() int {
+	v := reflect.ValueOf(1)
+	return (try(func() { v.Len() }) + 3*try(func() { v.Field(0) }) + 5*try(func() { reflect.ValueOf("a").Int() }) + 7*try(func() { reflect.Value{}.Type() }) + 11*try(func() { reflect.ValueOf(point{}).Field(2) }) + 13*try(func() { v.Elem() })) % 100003
+}
+func notAssignable() int { x := 1; v := reflect.ValueOf(&x).Elem(); return try(func() { v.Set(reflect.ValueOf("a")) }) + 2*try(func() { v.SetString("a") }) + x }
+func unaddressable() int { v := reflect.ValueOf(point{1, 2}); return try(func() { v.Field(0).SetInt(1) }) + 2*try(func() { v.Addr() }) + b(v.Field(0).CanSet()) }
+func set(v reflect.Value, text string) {
+	switch v.Kind() {
+	case reflect.String: v.SetString(text)
+	case reflect.Int, reflect.Int64: n := 0; for _, c := range text { n = n*10 + int(c-'0') }; v.SetInt(int64(n))
+	case reflect.Slice: e := reflect.New(v.Type().Elem()).Elem(); set(e, text); v.Set(reflect.Append(v, e))
+	case reflect.Pointer: if v.IsNil() { v.Set(reflect.New(v.Type().Elem())) }; set(v.Elem(), text)
+	}
+}
+func decodes() int {
+	type config struct{ Age int; Name string; Tags []string; Level *int64 }
+	var c config
+	v := reflect.ValueOf(&c).Elem()
+	for _, line := range []string{"Age=25", "Name=bob", "Tags=x", "Tags=yz", "Level=3"} { k, val, _ := strings.Cut(line, "="); set(v.FieldByName(k), val) }
+	return c.Age*1000 + len(c.Name)*100 + len(c.Tags)*10 + len(c.Tags[1]) + int(*c.Level)
+}
+func size(v reflect.Value) int {
+	n := 1
+	switch v.Kind() {
+	case reflect.Struct: for i := range v.NumField() { n += size(v.Field(i)) }
+	case reflect.Slice, reflect.Array: for i := range v.Len() { n += size(v.Index(i)) }
+	case reflect.Map: for _, k := range v.MapKeys() { n += size(k) + size(v.MapIndex(k)) }
+	case reflect.Pointer, reflect.Interface: if !v.IsNil() { n += size(v.Elem()) }
+	case reflect.String: n += v.Len()
+	}
+	return n
+}
+func walks() int { return size(reflect.ValueOf(outer{In: inner{Name: "abc"}, Tags: []string{"d", "ef"}, M: map[string]int{"g": 1}, P: &point{}, Any: []any{1, point{}}})) }
+
+func clears() int {
+	s, m := []int{1, 2, 3}, map[string]int{"a": 1, "b": 2}
+	reflect.ValueOf(s[1:]).Clear(); reflect.ValueOf(m).Clear()
+	return s[0]*100 + s[1]*10 + s[2] + len(m) + 1000*b(try(func() { reflect.ValueOf(5).Clear() }) > 0)
+}
+func setsFromIter() int {
+	m := map[string]int{"abc": 40}
+	var k string; var e any
+	i := reflect.ValueOf(m).MapRange(); i.Next()
+	reflect.ValueOf(&k).Elem().SetIterKey(i); reflect.ValueOf(&e).Elem().SetIterValue(i)
+	return len(k) + e.(int) + 100*b(try(func() { reflect.ValueOf(&k).Elem().SetIterValue(i) }) > 0)
+}

@@ -145,6 +145,10 @@ func isTextOfSlice(inst *ssa.Convert) bool { return isString(inst.Type()) && isS
 func (c *compiler) convertText(cur *run, inst *ssa.Convert) (string, bool) {
 	from, target, pos := inst.X.Type(), inst.Type(), c.pos(inst)
 
+	if isUnsafePointer(from) && isInt(target) && inPackage(inst.Parent(), pathFmt) {
+		return c.showAddress(cur, inst), true
+	}
+
 	if isString(target) && isInt(from) {
 		text := c.text("RuneText(%s)", c.toInt(c.operand(cur, inst.X, pos), from))
 

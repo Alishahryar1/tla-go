@@ -322,10 +322,8 @@ func (c *compiler) bulk(cur *run, instr ssa.Instruction) (string, []string) {
 	call := as[ssa.Call](instr)
 	pos, args := c.pos(call), call.Call.Args
 
-	if function := call.Call.StaticCallee(); function != nil && isLook(function) {
-		from := c.operand(cur, args[0], pos)
-
-		return "", []string{elemAccess(from+"[1]", from+"[2]", sliceType(args[0].Type()).Elem(), false)}
+	if function := call.Call.StaticCallee(); function != nil {
+		return c.useCells(cur, call, function)
 	}
 
 	for _, arg := range args {
@@ -350,6 +348,23 @@ func (c *compiler) bulk(cur *run, instr ssa.Instruction) (string, []string) {
 	text += cur.setMem(fmt.Sprintf("Store(%s, %s[1], Zeros(%s[2], %s))", cur.mem, target, target, tuple(zeros(elemType))))
 
 	return text, []string{elemAccess(target+"[1]", target+"[2]", elemType, true)}
+}
+
+// useCells does so for a call of a replacement that reads or writes all elements of a slice.
+func (c *compiler) useCells(cur *run, call *ssa.Call, function *ssa.Function) (string, []string) {
+	args, pos := call.Call.Args, c.pos(call)
+	target, typ := c.operand(cur, args[0], pos), sliceType(args[0].Type()).Elem()
+	accesses := []string{elemAccess(target+"[1]", target+"[2]", typ, !isLook(function))}
+
+	switch {
+	case isReflectCall(function, readCellsCall):
+		return c.bind(cur, call, fmt.Sprintf("Cells(%s, %s[1], %s[2])", cur.mem, target, target)), accesses
+	case isReflectCall(function, writeCellsCall):
+		return cur.ownWriteTo(target, target+"[2] > 0") +
+			cur.setMem(fmt.Sprintf("Store(%s, %s[1], %s)", cur.mem, target, c.operand(cur, args[1], pos))), accesses
+	default:
+		return "", accesses
+	}
 }
 
 // elemAccess returns an access to num elements from addr on.
