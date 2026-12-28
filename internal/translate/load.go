@@ -284,7 +284,8 @@ func (e *DirectiveError) Error() string { return fmt.Sprintf("%s: %s", e.Pos, e.
 
 // Reasons why a package cannot be loaded.
 var (
-	errNoModel  = errors.New("has no //tla:model function")
-	errNoSSA    = errors.New("could not build SSA")
-	errPackages = errors.New("found another number of packages than expected")
+	errNoModel   = errors.New("has no //tla:model function")
+	errNoneFound = errors.New("no package has a //tla:model function")
+	errNoSSA     = errors.New("could not build SSA")
+	errPackages  = errors.New("found another number of packages than expected")
 )

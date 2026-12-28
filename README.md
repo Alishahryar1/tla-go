@@ -98,21 +98,24 @@ Install `tla-go`:
 go install github.com/Alishahryar1/tla-go/cmd/tla-go@latest
 ```
 
-Check a package:
+Check all packages that have models:
 
 ```shell
-tla-go check -tlc path/to/tla2tools.jar ./your/package
+tla-go check -tlc path/to/tla2tools.jar ./...
 ```
+
+You can also name one or more packages by their directories, such as `./your/package`.
+Models have to be outside of `_test.go` files.
 
 | Flag       | Meaning                                                                | Default          |
 | ---------- | ---------------------------------------------------------------------- | ---------------- |
 | `-tlc`     | Path to `tla2tools.jar`                                                | `$TLA2TOOLS_JAR` |
-| `-timeout` | Give up after this long                                                | `10m`            |
+| `-timeout` | Give up on a package after this long                                   | `10m`            |
 | `-workers` | TLC threads. With more than one, the steps shown may not be the fewest | `1`              |
-| `-spec`    | Keep the generated TLA+ in this directory                              |                  |
+| `-spec`    | Keep the generated TLA+ of one package in this directory               |                  |
 
-The exit status is 0 if there are no violations, 1 if there is one, and 2 if the
-package could not be checked.
+The exit status is 0 if there are no violations, 1 if there is one, and 2 if
+something could not be checked.
 
 ## What it supports
 

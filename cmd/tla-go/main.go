@@ -21,11 +21,12 @@ import (
 	"github.com/Alishahryar1/tla-go/internal/check"
 )
 
-const usage = `usage: tla-go check [flags] [dir]
+const usage = `usage: tla-go check [flags] [packages]
 
-Checks every //tla:model function of the Go package in dir (default ".")
-against its //tla:invariant functions. It also looks for data races, deadlocks,
-panics and unlocks of unlocked mutexes.
+Checks every //tla:model function of Go packages against the //tla:invariant
+functions of its package. It also looks for data races, deadlocks, panics and
+unlocks of unlocked mutexes. The packages are directories (default "."), or
+patterns such as ./... for all that have models.
 
 Exit status: 0 no violations, 1 violation found, 2 could not check.
 
@@ -46,6 +47,7 @@ const defaultTimeout = 10 * time.Minute
 
 var (
 	errUsage = errors.New("wrong arguments") // which usage explains
+	errSpecs = errors.New("-spec is for one package")
 	errNoTLC = errors.New("TLC not found. Download tla2tools.jar from " +
 		"https://github.com/tlaplus/tlaplus/releases and pass it with -tlc or $TLA2TOOLS_JAR")
 )
@@ -70,45 +72,66 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	context.AfterFunc(ctx, stop) // so that a second signal ends the program at once
 
+	status := exitOK
+
+	for _, dir := range opts.dirs {
+		if len(opts.dirs) > 1 {
+			_, err = fmt.Fprintf(stdout, "# %s\n", dir)
+		}
+
+		found, failure := checkPackage(ctx, dir, opts, stdout)
+		status = max(status, found)
+
+		err = errors.Join(failure, err)
+		if err != nil {
+			logger.Print(err)
+
+			status = exitFailed
+		}
+
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	return status
+}
+
+// checkPackage checks the package in dir and reports the results. It returns the exit status
+// for those, and what could not be checked.
+func checkPackage(ctx context.Context, dir string, opts *options, stdout io.Writer) (int, error) {
 	ctx, cancel := context.WithTimeout(ctx, opts.timeout)
 	defer cancel()
 
-	results, failure := check.Check(ctx, opts.dir, opts.check)
+	results, failure := check.Check(ctx, dir, opts.check)
 
 	status := exitOK
 
 	var out strings.Builder
 
 	for _, result := range results {
-		report(&out, result, opts.dir)
+		report(&out, result, dir)
 
 		if result.Violation != nil {
 			status = exitViolation
 		}
 	}
 
-	_, err = io.WriteString(stdout, out.String())
+	_, err := io.WriteString(stdout, out.String())
 
-	err = errors.Join(failure, err)
-	if err != nil {
-		logger.Print(err)
-
-		return exitFailed
-	}
-
-	return status
+	return status, errors.Join(failure, err)
 }
 
 // options is what the arguments ask for.
 type options struct {
-	dir     string
-	timeout time.Duration
+	dirs    []string      // of the packages
+	timeout time.Duration // for each package
 	check   check.Options
 }
 
 // parse reads the arguments. If they are wrong, it writes why and returns errUsage.
 func parse(args []string, stderr io.Writer) (*options, error) {
-	opts := &options{dir: ".", timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false}}
+	opts := &options{dirs: nil, timeout: 0, check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false}}
 
 	flags := flag.NewFlagSet("tla-go "+checkCommand, flag.ContinueOnError)
 	flags.SetOutput(stderr)
@@ -120,7 +143,7 @@ func parse(args []string, stderr io.Writer) (*options, error) {
 		"path to tla2tools.jar (default $TLA2TOOLS_JAR)")
 	flags.StringVar(&opts.check.SpecDir, "spec", "", "keep the generated TLA+ in this directory")
 	flags.IntVar(&opts.check.Workers, "workers", 1, "TLC threads; with more than 1 the trace may not be the shortest")
-	flags.DurationVar(&opts.timeout, "timeout", defaultTimeout, "give up after this long")
+	flags.DurationVar(&opts.timeout, "timeout", defaultTimeout, "give up on a package after this long")
 
 	if len(args) == 0 || args[0] != checkCommand {
 		flags.Usage()
@@ -133,18 +156,22 @@ func parse(args []string, stderr io.Writer) (*options, error) {
 		return nil, fmt.Errorf("%w: %w", errUsage, err)
 	}
 
-	if flags.NArg() > 1 {
-		flags.Usage()
-
-		return nil, errUsage
-	}
-
-	if flags.NArg() == 1 {
-		opts.dir = flags.Arg(0)
-	}
-
 	if opts.check.Jar == "" {
 		return nil, errNoTLC
+	}
+
+	args = flags.Args()
+	if len(args) == 0 {
+		args = []string{"."}
+	}
+
+	opts.dirs, err = check.Find(args)
+	if err != nil {
+		return nil, fmt.Errorf("%w", err)
+	}
+
+	if len(opts.dirs) > 1 && opts.check.SpecDir != "" {
+		return nil, errSpecs
 	}
 
 	return opts, nil
