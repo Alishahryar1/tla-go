@@ -21,7 +21,8 @@ var errNoVersion = errors.New("unknown version of Go")
 
 // settings are those of the go command for a module.
 type settings struct {
-	language string // the version of Go that the standard library is written in
+	version  string // the version of Go
+	language string // that of the language, in which the standard library is written
 	tags     string // the build tags
 }
 
@@ -41,7 +42,9 @@ func settingsIn(ctx context.Context, dir string) (settings, error) {
 
 	version, flags, _ := strings.Cut(string(out), "\n")
 
+	found.version = strings.TrimSpace(version)
 	found.language, found.tags = language.FindString(version), tagsIn(flags)
+
 	if found.language == "" {
 		return found, fmt.Errorf("%w: %q", errNoVersion, version)
 	}

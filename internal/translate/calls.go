@@ -6,6 +6,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"path"
 	"slices"
 	"strings"
 
@@ -218,7 +219,7 @@ func (g *generator) skipUnread(call *ast.CallExpr) {
 
 // source returns the generated file of a package.
 func (g *generator) source(pkg string) string {
-	head := "package " + pkg + "\n\n"
+	head := "package " + path.Base(pkg) + "\n\n"
 	if g.types.Scope().Len() > 0 {
 		head += fmt.Sprintf("import %q\n\nvar _ %s.T1\n\n", userTypes, userTypes)
 	}

@@ -37,6 +37,22 @@ func File_Write(f *os.File, b []byte) (n int, err error) {
 
 func File_WriteString(f *os.File, s string) (n int, err error) { return len(s), nil }
 
+// Args has only the name of the program. Models set it if they need more.
+var Args = []string{program()}
+
+func program() string {
+	if isWindows {
+		return `C:\program.exe`
+	}
+	return "/program"
+}
+
+func Executable() (string, error) { return program(), nil }
+
+func Hostname() (name string, err error) { return "localhost", nil }
+
+func IsPathSeparator(c uint8) bool { return c == '/' || isWindows && c == '\\' }
+
 func Exit(code int) { errors.Exit(code) }
 
 const isWindows = os.PathSeparator == '\\'

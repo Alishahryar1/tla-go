@@ -137,7 +137,10 @@ func (p *Package) load(paths []string) error {
 		}
 	}
 
-	err = p.addShims(imports, newGenerator(pkgs, p.graph.standard))
+	gen := newGenerator(pkgs, p.graph.standard)
+	p.describeBuild(gen)
+
+	err = p.addShims(imports, gen)
 	if err != nil {
 		return err
 	}

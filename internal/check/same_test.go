@@ -69,7 +69,7 @@ func (f *functions) findImports() {
 	packages := []string{
 		"bytes", "container/list", "container/ring", "context", "crypto/hmac", "crypto/md5", "crypto/sha1",
 		"crypto/sha256", "crypto/sha512", "crypto/subtle",
-		"encoding/binary", "encoding/hex", "errors", "fmt", "hash/crc32", "hash/fnv",
+		"encoding/binary", "encoding/hex", "errors", "flag", "fmt", "hash/crc32", "hash/fnv",
 		"io", "log/slog", "maps",
 		"math", "math/bits", "net/url", "os", "path", "reflect", "runtime", "runtime/debug",
 		"slices", "sort", "strconv", "strings", "sync", "sync/atomic", "time",
