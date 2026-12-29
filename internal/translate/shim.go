@@ -131,20 +131,31 @@ func structIn(pkg *types.Package, name string) *types.Struct {
 
 // parseShim returns the files of the replacement of the package at path.
 func (p *Package) parseShim(path, name string, gen *generator) ([]*ast.File, error) {
-	name = "shim/" + name + ".go.txt"
-
-	src, err := shimFiles.ReadFile(name)
-	if err != nil {
-		return nil, fmt.Errorf("reading the model of package %s: %w", path, err)
+	names := []string{name}
+	if path == pathTime {
+		names = append(names, "time_text")
 	}
 
-	file, err := parser.ParseFile(p.fset, name, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil, fmt.Errorf("parsing the model of package %s: %w", path, err)
+	files := make([]*ast.File, 0, len(names)+1)
+
+	for _, name := range names {
+		name = "shim/" + name + ".go.txt"
+
+		src, err := shimFiles.ReadFile(name)
+		if err != nil {
+			return nil, fmt.Errorf("reading the model of package %s: %w", path, err)
+		}
+
+		file, err := parser.ParseFile(p.fset, name, src, parser.SkipObjectResolution)
+		if err != nil {
+			return nil, fmt.Errorf("parsing the model of package %s: %w", path, err)
+		}
+
+		files = append(files, file)
 	}
 
 	if gen.src[path] == nil {
-		return []*ast.File{file}, nil
+		return files, nil
 	}
 
 	calls, err := parser.ParseFile(p.fset, "shim/calls.go", gen.source(path), parser.SkipObjectResolution)
@@ -152,7 +163,7 @@ func (p *Package) parseShim(path, name string, gen *generator) ([]*ast.File, err
 		return nil, fmt.Errorf("parsing the calls of package %s: %w", path, err)
 	}
 
-	return []*ast.File{file, calls}, nil
+	return append(files, calls), nil
 }
 
 // isShared reports whether the program needs the replacement of the package at path

@@ -37,10 +37,13 @@ Times(d, n) ==
        IN IF n % 2 = 0 THEN twice ELSE AddDuration(twice, d)
 \* One of the two is short, unless the result is out of range.
 MulDuration(x, y) == IF x[1] \in -2..1 THEN Times(y, Nanoseconds(x)) ELSE Times(x, Nanoseconds(y))
-\* The quotient and the remainder of durations that are not negative.
+\* The quotient and the remainder of durations that are not negative. Twice y is at most x
+\* where it is needed, so it is in range.
 RECURSIVE Divide(_, _)
 Divide(x, y) ==
   IF Longer(y, x) THEN <<<<0, 0>>, x>>
+  ELSE IF Longer(y, AddDuration(x, NegDuration(y)))
+       THEN <<<<0, 1>>, AddDuration(x, NegDuration(y))>>
   ELSE LET half == Divide(x, AddDuration(y, y))
            twice == AddDuration(half[1], half[1])
        IN IF Longer(y, half[2]) THEN <<twice, half[2]>>

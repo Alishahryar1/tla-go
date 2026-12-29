@@ -172,7 +172,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, writing to `Stdout` and `Stderr`, `Stdin` if nothing reads it. On Linux, if they are terminals         | Everything else                                 |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
-| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, `ParseDuration`, comparing times                                        | Formatting, parts of dates such as `Year`, `==` |
+| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, `Format`, `Parse`, `ParseDuration`, comparing times                     | Parts of dates such as `Year`, `==`             |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
@@ -223,6 +223,11 @@ left out. In invariants, unsupported code is always an error.
 - **Dates** made with `time.Date` or `time.Unix` are moments that the clock can get to as
   well, if they are at most a few hundred years away. A date that is worked out from
   values that the program only knows after it has read the clock may not be tried.
+- **Texts of times** are as in Go for a program that starts on 14 November 2023 at
+  22:13:20 UTC. The clock also gets to where such a text changes, such as the next day.
+  But it does not look for a certain one: a program that waits until the text is `03:00`
+  may never see it. Texts in other time zones are not supported, and that of a time from
+  `time.Now` is without the reading of the monotonic clock, `m=`.
 - **Deadlines of contexts** make a check much slower if several contexts with
   timeouts are nested, so they are kept only if the program calls `Deadline` or
   `WithDeadline`.
@@ -233,7 +238,8 @@ left out. In invariants, unsupported code is always an error.
   back to an earlier state. It never does if the program can tell how long ago
   something was, however long. That is so if it stores or prints the result of
   `time.Since` instead of comparing it with a duration, keeps adding to an old time,
-  uses fixed dates, or does more with `Unix` times than add, subtract and compare.
+  uses fixed dates, looks at the text of a time instead of only printing it, or does more
+  with `Unix` times than add, subtract and compare.
 - **The version of Go** is the one that `go` uses in the module, even if another one is
   installed. The one that `tla-go` was built with must be at least as new. If it is not,
   update Go and install `tla-go` again.

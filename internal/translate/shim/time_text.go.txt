@@ -1,0 +1,795 @@
+package time
+
+import "time"
+
+// Times as text. A layout consists of elements such as "Jan" and "-07:00", and other text.
+
+var months = [...]string{"January", "February", "March", "April", "May", "June", "July",
+	"August", "September", "October", "November", "December"}
+
+var weekdays = [...]string{"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"}
+
+func Month_String(m time.Month) string {
+	if time.January <= m && m <= time.December {
+		return months[m-1]
+	}
+	return "%!Month(" + unsigned(int(m)) + ")"
+}
+
+func Weekday_String(d time.Weekday) string {
+	if time.Sunday <= d && d <= time.Saturday {
+		return weekdays[d]
+	}
+	return "%!Weekday(" + unsigned(int(d)) + ")"
+}
+
+func unsigned(n int) string {
+	if n < 0 {
+		noModel("the name of a negative month or weekday")
+	}
+	return itoa(n)
+}
+
+// civil is a moment in UTC as people write it.
+type civil struct {
+	year, month, day, hour, min, sec, nsec int
+	weekday, yearDay                       int
+}
+
+// daysOf returns the days since 1970, the seconds after them and the nanoseconds after those.
+// An era has 2493578 parts of 1600 seconds, and a day has 54 of them.
+func daysOf(t time.Time) (days, secs, nsec int) {
+	d := offset(t)
+	secs, nsec = int(d/time.Second), int(d%time.Second)
+	if nsec < 0 {
+		secs--
+		nsec += giga
+	}
+	parts := floor(secs, 1600)
+	secs -= parts * 1600
+	parts += started/1600 + int(era(t))*2493578
+	days = floor(parts, 54)
+	return days, secs + (parts-days*54)*1600, nsec
+}
+
+// floor returns n divided by by, rounded down.
+func floor(n, by int) int {
+	if n < 0 {
+		return (n+1)/by - 1
+	}
+	return n / by
+}
+
+func civilOf(t time.Time) civil {
+	if moved {
+		noModel("the date or hour of a time once the program has used another zone")
+	}
+	days, secs, nsec := daysOf(t)
+	c := civil{hour: secs / 3600, min: secs / 60 % 60, sec: secs % 60, nsec: nsec}
+	c.weekday = days + 4 - floor(days+4, 7)*7
+
+	// Years that start with March have their leap day at the end.
+	days += 719468
+	cycle := floor(days, 146097)
+	day := days - cycle*146097
+	year := (day - day/1460 + day/36524 - day/146096) / 365
+	day -= year*365 + year/4 - year/100
+	month := (5*day + 2) / 153
+	c.day = day - (153*month+2)/5 + 1
+	c.month = month + 3
+	c.year = year + cycle*400
+	if c.month > 12 {
+		c.month -= 12
+		c.year++
+	}
+	c.yearDay = daysBefore(c.month, c.year) + c.day
+	return c
+}
+
+func isLeap(year int) bool { return year%4 == 0 && (year%100 != 0 || year%400 == 0) }
+
+// daysBefore returns how many days of the year come before month, which can be 13.
+func daysBefore(month, year int) int {
+	if month < 3 {
+		return (month - 1) * 31
+	}
+	days := (153*(month-3)+2)/5 + 59
+	if isLeap(year) {
+		days++
+	}
+	return days
+}
+
+func hasPrefix(s, prefix string) bool { return len(s) >= len(prefix) && s[:len(prefix)] == prefix }
+
+func startsLower(s string) bool { return s != "" && 'a' <= s[0] && s[0] <= 'z' }
+
+func digitAt(s string, i int) bool { return i < len(s) && isDigit(s[i]) }
+
+// zoneElements are the longest first.
+var zoneElements = [...]string{"070000", "07:00:00", "0700", "07:00", "07"}
+
+// elementAt returns the length of the element that layout starts with, or 0, and how much text
+// is before it.
+func elementAt(layout string) (int, int) {
+	switch c := layout[0]; c {
+	case 'J':
+		if hasPrefix(layout, "January") {
+			return 7, 0
+		}
+		if hasPrefix(layout, "Jan") && !startsLower(layout[3:]) {
+			return 3, 0
+		}
+	case 'M':
+		if hasPrefix(layout, "Monday") {
+			return 6, 0
+		}
+		if hasPrefix(layout, "Mon") && !startsLower(layout[3:]) || hasPrefix(layout, "MST") {
+			return 3, 0
+		}
+	case '0':
+		if len(layout) >= 2 && '1' <= layout[1] && layout[1] <= '6' {
+			return 2, 0
+		}
+		if hasPrefix(layout, "002") {
+			return 3, 0
+		}
+	case '1':
+		if hasPrefix(layout, "15") {
+			return 2, 0
+		}
+		return 1, 0
+	case '2':
+		if hasPrefix(layout, "2006") {
+			return 4, 0
+		}
+		return 1, 0
+	case '_':
+		if hasPrefix(layout, "_2006") {
+			return 4, 1
+		}
+		if hasPrefix(layout, "_2") {
+			return 2, 0
+		}
+		if hasPrefix(layout, "__2") {
+			return 3, 0
+		}
+	case '3', '4', '5':
+		return 1, 0
+	case 'P', 'p':
+		if hasPrefix(layout, "PM") || hasPrefix(layout, "pm") {
+			return 2, 0
+		}
+	case '-', 'Z':
+		for _, zone := range zoneElements {
+			if hasPrefix(layout[1:], zone) {
+				return 1 + len(zone), 0
+			}
+		}
+	case '.', ',':
+		if len(layout) >= 2 && (layout[1] == '0' || layout[1] == '9') {
+			n := 2
+			for n < len(layout) && layout[n] == layout[1] {
+				n++
+			}
+			if !digitAt(layout, n) {
+				return n, 0
+			}
+		}
+	}
+	return 0, 0
+}
+
+// nextElement returns the first element of layout and the text before and after it.
+func nextElement(layout string) (before, element, after string) {
+	for i := 0; i < len(layout); i++ {
+		if n, skip := elementAt(layout[i:]); n > 0 {
+			i += skip
+			return layout[:i], layout[i : i+n], layout[i+n:]
+		}
+	}
+	return layout, "", ""
+}
+
+func isFraction(element string) bool { return element[0] == '.' || element[0] == ',' }
+
+func isZone(element string) bool { return element[0] == '-' || element[0] == 'Z' }
+
+// padded returns n with zeros before it, up to width digits.
+func padded(n, width int) string {
+	text, sign := "", ""
+	if n < 0 {
+		n, sign = -n, "-"
+	}
+	text = itoa(n)
+	for len(text) < width {
+		text = "0" + text
+	}
+	return sign + text
+}
+
+func hour12(hour int) int {
+	if hour %= 12; hour != 0 {
+		return hour
+	}
+	return 12
+}
+
+// half returns one of the texts, for before or after noon.
+func half(hour int, am, pm string) string {
+	if hour < 12 {
+		return am
+	}
+	return pm
+}
+
+func fraction(nsec int, element string) string {
+	digits := padded(nsec, 9)
+	if n := len(element) - 1; n < 9 {
+		digits = digits[:n]
+	} else {
+		for range n - 9 {
+			digits += "0"
+		}
+	}
+	if element[1] == '9' {
+		for digits != "" && digits[len(digits)-1] == '0' {
+			digits = digits[:len(digits)-1]
+		}
+		if digits == "" {
+			return ""
+		}
+	}
+	return element[:1] + digits
+}
+
+func spaces(n, width int) string {
+	text := itoa(n)
+	for len(text) < width {
+		text = " " + text
+	}
+	return text
+}
+
+func (c *civil) text(element string) string {
+	switch element {
+	case "January":
+		return months[c.month-1]
+	case "Jan":
+		return months[c.month-1][:3]
+	case "1":
+		return itoa(c.month)
+	case "01":
+		return padded(c.month, 2)
+	case "Monday":
+		return weekdays[c.weekday]
+	case "Mon":
+		return weekdays[c.weekday][:3]
+	case "2":
+		return itoa(c.day)
+	case "_2":
+		return spaces(c.day, 2)
+	case "02":
+		return padded(c.day, 2)
+	case "__2":
+		return spaces(c.yearDay, 3)
+	case "002":
+		return padded(c.yearDay, 3)
+	case "15":
+		return padded(c.hour, 2)
+	case "3":
+		return itoa(hour12(c.hour))
+	case "03":
+		return padded(hour12(c.hour), 2)
+	case "4":
+		return itoa(c.min)
+	case "04":
+		return padded(c.min, 2)
+	case "5":
+		return itoa(c.sec)
+	case "05":
+		return padded(c.sec, 2)
+	case "2006":
+		return padded(c.year, 4)
+	case "06":
+		year := c.year % 100
+		if year < 0 {
+			year = -year
+		}
+		return padded(year, 2)
+	case "PM":
+		return half(c.hour, "AM", "PM")
+	case "pm":
+		return half(c.hour, "am", "pm")
+	case "MST":
+		return "UTC"
+	}
+	switch {
+	case isFraction(element):
+		return fraction(c.nsec, element)
+	case element[0] == 'Z':
+		return "Z"
+	}
+	text := "+" // the offset is 0
+	for i := 1; i < len(element); i++ {
+		if element[i] == ':' {
+			text += ":"
+		} else {
+			text += "0"
+		}
+	}
+	return text
+}
+
+// partOf returns which part of a time element shows: 1 for the year, up to 6 for the second and
+// one more for each digit after that.
+func partOf(element string) int {
+	switch element {
+	case "2006", "06":
+		return 1
+	case "January", "Jan", "1", "01":
+		return 2
+	case "Monday", "Mon", "2", "_2", "02", "__2", "002":
+		return 3
+	case "15", "3", "03", "PM", "pm":
+		return 4
+	case "4", "04":
+		return 5
+	case "5", "05":
+		return 6
+	}
+	if isFraction(element) {
+		return 5 + min(len(element), 10)
+	}
+	return 0
+}
+
+// changes makes the clock stop when a part of t that the program has seen is another one.
+func (c *civil) changes(t time.Time, part int) {
+	if part == 0 || !isRunning(t) {
+		return
+	}
+	if part > 6 {
+		unit := giga
+		for range part - 6 {
+			unit /= 10
+		}
+		marked(date(c.year, c.month, c.day, c.hour, c.min, c.sec, (c.nsec/unit+1)*unit))
+		return
+	}
+	next := [...]int{c.year, c.month, c.day, c.hour, c.min, c.sec}
+	next[part-1]++
+	for i := part; i < len(next); i++ {
+		next[i] = 0
+		if i < 3 {
+			next[i] = 1
+		}
+	}
+	marked(date(next[0], next[1], next[2], next[3], next[4], next[5], 0))
+}
+
+func Time_Format(t time.Time, layout string) string {
+	c := civilOf(t)
+	text, finest := "", 0
+	for layout != "" {
+		before, element, after := nextElement(layout)
+		text += before
+		if element != "" {
+			text += c.text(element)
+			finest = max(finest, partOf(element))
+		}
+		layout = after
+	}
+	c.changes(t, finest)
+	return text
+}
+
+func Time_AppendFormat(t time.Time, b []byte, layout string) []byte {
+	return append(b, Time_Format(t, layout)...)
+}
+
+func Time_String(t time.Time) string { return Time_Format(t, "2006-01-02 15:04:05.999999999 -0700 MST") }
+
+func ParseError_Error(e *time.ParseError) string {
+	if e.Message != "" {
+		return "parsing time " + quote(e.Value) + e.Message
+	}
+	return "parsing time " + quote(e.Value) + " as " + quote(e.Layout) + ": cannot parse " +
+		quote(e.ValueElem) + " as " + quote(e.LayoutElem)
+}
+
+func cutSpaces(s string) string {
+	for s != "" && s[0] == ' ' {
+		s = s[1:]
+	}
+	return s
+}
+
+// skip removes prefix from s, where any number of spaces stands for others.
+func skip(s, prefix string) (string, bool) {
+	for prefix != "" {
+		if prefix[0] == ' ' {
+			if s != "" && s[0] != ' ' {
+				return s, false
+			}
+			prefix, s = cutSpaces(prefix), cutSpaces(s)
+			continue
+		}
+		if s == "" || s[0] != prefix[0] {
+			return s, false
+		}
+		prefix, s = prefix[1:], s[1:]
+	}
+	return s, true
+}
+
+// number returns the number that s consists of, which can have a sign.
+func number(s string) (int, bool) {
+	negative := s != "" && s[0] == '-'
+	if negative || s != "" && s[0] == '+' {
+		s = s[1:]
+	}
+	n := 0
+	for i := 0; i < len(s); i++ {
+		if !isDigit(s[i]) {
+			return 0, false
+		}
+		n = n*10 + int(s[i]-'0')
+	}
+	if negative {
+		n = -n
+	}
+	return n, true
+}
+
+func lower(c byte) byte {
+	if 'A' <= c && c <= 'Z' {
+		return c + 'a' - 'A'
+	}
+	return c
+}
+
+// nameAt returns which name of table s starts with, or that name shortened to three letters, and
+// the rest of s.
+func nameAt(table []string, short bool, s string) (int, string, bool) {
+	for i, name := range table {
+		if short {
+			name = name[:3]
+		}
+		n := 0
+		for n < len(name) && n < len(s) && lower(name[n]) == lower(s[n]) {
+			n++
+		}
+		if n == len(name) {
+			return i, s[n:], true
+		}
+	}
+	return -1, s, false
+}
+
+// upTo returns the number of at most width digits that s starts with, and the rest. If fixed, it
+// has to have that many.
+func upTo(s string, width int, fixed bool) (int, string, bool) {
+	n, i := 0, 0
+	for i < width && digitAt(s, i) {
+		n = n*10 + int(s[i]-'0')
+		i++
+	}
+	if i == 0 || fixed && i != width {
+		return 0, s, false
+	}
+	return n, s[i:], true
+}
+
+// nanos returns the fraction of a second that s is.
+func nanos(s string) (nsec int, inRange, ok bool) {
+	if s[0] != '.' && s[0] != ',' {
+		return 0, true, false
+	}
+	s = s[1:min(len(s), 10)]
+	nsec, ok = number(s)
+	for range 9 - len(s) {
+		nsec *= 10
+	}
+	return nsec, nsec >= 0, ok
+}
+
+// signedHours returns the length of an offset such as +3 that s starts with, or 0.
+func signedHours(s string) int {
+	if s == "" || s[0] != '-' && s[0] != '+' {
+		return 0
+	}
+	n := digits(s[1:])
+	hours, _ := number(s[1 : 1+min(n, 9)])
+	if n == 0 || hours > 23 {
+		return 0
+	}
+	return 1 + n
+}
+
+// zoneName returns the length of the name of a zone that s starts with, or 0.
+func zoneName(s string) int {
+	if len(s) < 3 {
+		return 0
+	}
+	if hasPrefix(s, "ChST") || hasPrefix(s, "MeST") {
+		return 4
+	}
+	if hasPrefix(s, "GMT") {
+		return 3 + signedHours(s[3:])
+	}
+	if s[0] == '+' || s[0] == '-' {
+		return signedHours(s)
+	}
+	n := 0
+	for n < 6 && n < len(s) && 'A' <= s[n] && s[n] <= 'Z' {
+		n++
+	}
+	if n == 3 || n == 4 && (s[3] == 'T' || s[:4] == "WITA") || n == 5 && s[4] == 'T' {
+		return n
+	}
+	return 0
+}
+
+// parsed is what a text has told about a time.
+type parsed struct {
+	civil
+	am, pm bool
+	zone   string // the name of one other than UTC
+	utc    bool
+	offset int // of the zone, in seconds
+	shifts bool // whether the text has an offset
+}
+
+// offsetAt reads the offset of a zone. It returns the rest of s and what is out of range.
+func (p *parsed) offsetAt(element, s string) (rest, wrong string, ok bool) {
+	if len(s) < len(element) {
+		return s, "", false
+	}
+	var parts [3]int
+	i, ok := 1, true
+	for k := range parts {
+		if i >= len(element) {
+			break
+		}
+		if element[i] == ':' {
+			if s[i] != ':' {
+				return s, "", false
+			}
+			i++
+		}
+		if ok {
+			parts[k], _, ok = upTo(s[i:i+2], 2, true)
+		}
+		i += 2
+	}
+	if parts[0] > 24 {
+		wrong = "time zone offset hour"
+	}
+	if parts[1] > 60 {
+		wrong = "time zone offset minute"
+	}
+	if parts[2] > 60 {
+		wrong = "time zone offset second"
+	}
+	p.offset, p.shifts = (parts[0]*60+parts[1])*60+parts[2], true
+	if s[0] == '-' {
+		p.offset = -p.offset
+	} else if s[0] != '+' {
+		ok = false
+	}
+	return s[len(element):], wrong, ok
+}
+
+func outside(what string, n, least, most int) string {
+	if n < least || n > most {
+		return what
+	}
+	return ""
+}
+
+// read reads what stands for element at the start of s, with after in the layout after it. It
+// returns the rest of s and what is out of range.
+func (p *parsed) read(element, after, s string) (rest, wrong string, ok bool) {
+	switch element {
+	case "06":
+		if len(s) < 2 {
+			return s, "", false
+		}
+		p.year, ok = number(s[:2])
+		if p.year >= 69 {
+			p.year += 1900
+		} else {
+			p.year += 2000
+		}
+		return s[2:], "", ok
+	case "2006":
+		if len(s) < 4 || !isDigit(s[0]) {
+			return s, "", false
+		}
+		p.year, ok = number(s[:4])
+		return s[4:], "", ok
+	case "Jan", "January":
+		p.month, rest, ok = nameAt(months[:], element == "Jan", s)
+		p.month++
+		return rest, "", ok
+	case "1", "01":
+		p.month, rest, ok = upTo(s, 2, element == "01")
+		if ok {
+			wrong = outside("month", p.month, 1, 12)
+		}
+		return rest, wrong, ok
+	case "Mon", "Monday":
+		_, rest, ok = nameAt(weekdays[:], element == "Mon", s)
+		return rest, "", ok
+	case "2", "_2", "02":
+		if element == "_2" && s != "" && s[0] == ' ' {
+			s = s[1:]
+		}
+		p.day, rest, ok = upTo(s, 2, element == "02")
+		return rest, "", ok
+	case "__2", "002":
+		for range 2 {
+			if element == "__2" && s != "" && s[0] == ' ' {
+				s = s[1:]
+			}
+		}
+		p.yearDay, rest, ok = upTo(s, 3, element == "002")
+		return rest, "", ok
+	case "15":
+		p.hour, rest, ok = upTo(s, 2, false)
+		return rest, outside("hour", p.hour, 0, 23), ok
+	case "3", "03":
+		p.hour, rest, ok = upTo(s, 2, element == "03")
+		return rest, outside("hour", p.hour, 0, 12), ok
+	case "4", "04":
+		p.min, rest, ok = upTo(s, 2, element == "04")
+		return rest, outside("minute", p.min, 0, 59), ok
+	case "5", "05":
+		p.sec, rest, ok = upTo(s, 2, element == "05")
+		wrong = outside("second", p.sec, 0, 59)
+		if ok && wrong == "" {
+			return p.extraFraction(after, rest)
+		}
+		return rest, wrong, ok
+	case "PM", "pm":
+		if len(s) < 2 {
+			return s, "", false
+		}
+		p.pm = p.pm || s[:2] == element
+		isAM := s[:2] == "AM" && element == "PM" || s[:2] == "am" && element == "pm"
+		p.am = p.am || isAM
+		return s[2:], "", isAM || s[:2] == element
+	case "MST":
+		if hasPrefix(s, "UTC") {
+			p.utc = true
+			return s[3:], "", true
+		}
+		n := zoneName(s)
+		p.zone = s[:n]
+		return s[n:], "", n > 0
+	}
+	if isZone(element) {
+		if element[0] == 'Z' && s != "" && s[0] == 'Z' {
+			p.utc = true
+			return s[1:], "", true
+		}
+		return p.offsetAt(element, s)
+	}
+	n := len(element)
+	if element[1] == '9' {
+		if len(s) < 2 || s[0] != '.' && s[0] != ',' || !isDigit(s[1]) {
+			return s, "", true // it can be left out
+		}
+		n = 1 + digits(s[1:])
+	}
+	if len(s) < n {
+		return s, "", false
+	}
+	return p.fraction(s, n)
+}
+
+func (p *parsed) fraction(s string, n int) (rest, wrong string, ok bool) {
+	nsec, inRange, ok := nanos(s[:n])
+	p.nsec = nsec
+	if ok && !inRange {
+		wrong = "fractional second"
+	}
+	return s[n:], wrong, ok
+}
+
+// extraFraction reads a fraction after the seconds that the layout does not have.
+func (p *parsed) extraFraction(layout, s string) (rest, wrong string, ok bool) {
+	if len(s) < 2 || s[0] != '.' && s[0] != ',' || !isDigit(s[1]) {
+		return s, "", true
+	}
+	if _, element, _ := nextElement(layout); element != "" && isFraction(element) {
+		return s, "", true
+	}
+	return p.fraction(s, 1+digits(s[1:]))
+}
+
+// findDay sets the month and day, and returns what is wrong with them.
+func (p *parsed) findDay() string {
+	if p.yearDay >= 0 {
+		most := 365
+		if isLeap(p.year) {
+			most++
+		}
+		if p.yearDay < 1 || p.yearDay > most {
+			return ": day-of-year out of range"
+		}
+		month := 1
+		for daysBefore(month+1, p.year) < p.yearDay {
+			month++
+		}
+		day := p.yearDay - daysBefore(month, p.year)
+		if p.month >= 0 && p.month != month {
+			return ": day-of-year does not match month"
+		}
+		if p.day >= 0 && p.day != day {
+			return ": day-of-year does not match day"
+		}
+		p.month, p.day = month, day
+	}
+	if p.month < 0 {
+		p.month = 1
+	}
+	if p.day < 0 {
+		p.day = 1
+	}
+	if p.day < 1 || p.day > daysBefore(p.month+1, p.year)-daysBefore(p.month, p.year) {
+		return ": day out of range"
+	}
+	return ""
+}
+
+func Parse(layout, value string) (time.Time, error) { return ParseInLocation(layout, value, UTC) }
+
+func ParseInLocation(layout, value string, loc *time.Location) (time.Time, error) {
+	p := parsed{civil: civil{month: -1, day: -1, yearDay: -1}}
+	rest, s := layout, value
+	for {
+		before, element, after := nextElement(rest)
+		left, ok := skip(s, before)
+		if !ok {
+			return time.Time{}, &time.ParseError{Layout: layout, Value: value, LayoutElem: before, ValueElem: left}
+		}
+		if element == "" {
+			if left != "" {
+				return time.Time{}, wrongTime(layout, value, "", left, ": extra text: "+quote(left))
+			}
+			break
+		}
+		var wrong string
+		s, wrong, ok = p.read(element, after, left)
+		if wrong != "" {
+			return time.Time{}, wrongTime(layout, value, element, s, ": "+wrong+" out of range")
+		}
+		if !ok {
+			return time.Time{}, wrongTime(layout, value, element, left, "")
+		}
+		rest = after
+	}
+	if p.pm && p.hour < 12 {
+		p.hour += 12
+	} else if p.am && !p.pm && p.hour == 12 {
+		p.hour = 0
+	}
+	if wrong := p.findDay(); wrong != "" {
+		return time.Time{}, wrongTime(layout, value, "", s, wrong)
+	}
+	switch {
+	case p.utc:
+		loc, p.offset = UTC, 0
+	case p.shifts && (p.offset != 0 || p.zone != ""), p.zone != "":
+		moved = true
+	case p.shifts:
+		loc = Local
+	}
+	return Date(p.year, time.Month(p.month), p.day, p.hour, p.min, p.sec-p.offset, p.nsec, loc), nil
+}
+
+func wrongTime(layout, value, element, rest, message string) *time.ParseError {
+	return &time.ParseError{Layout: layout, Value: value, LayoutElem: element, ValueElem: rest, Message: message}
+}

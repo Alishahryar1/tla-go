@@ -448,18 +448,20 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 	return c.perform(cur, here, &inst.Call, callee, args), true
 }
 
-// callBuiltin translates the call of a builtin that is not an operation, or of reflect.TypeFor or a cast.
+// callBuiltin translates the call of a builtin that is not an operation, or of reflect.TypeFor or a
+// cast, or one that makes a text that nobody sees.
 func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, bool) {
 	if typ := typeArgument(&inst.Call); typ != nil {
 		return c.asType(cur, inst, strconv.Itoa(c.uses.typeNumber(typ))), true
 	}
 
-	if isField(&inst.Call) {
+	switch {
+	case isField(&inst.Call):
 		return c.callField(cur, inst), true
-	}
-
-	if isCast(&inst.Call) {
+	case isCast(&inst.Call):
 		return c.cast(cur, inst), true
+	case c.pkg.isPrintedTime(inst):
+		return c.bind(cur, inst, `""`), true
 	}
 
 	builtin, ok := inst.Call.Value.(*ssa.Builtin)
@@ -478,6 +480,15 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 		return c.recovered(cur, inst), true
 	}
 
+	if text, ok := c.callNumber(cur, inst); ok {
+		return text, true
+	}
+
+	return c.callUnsafe(cur, here, inst)
+}
+
+// callNumber translates the call of a builtin that returns a number, or min or max.
+func (c *compiler) callNumber(cur *run, inst *ssa.Call) (string, bool) {
 	if length, ok := c.length(cur, inst); ok {
 		return c.bind(cur, inst, c.fromInt(length)), true
 	}
@@ -492,7 +503,7 @@ func (c *compiler) callBuiltin(cur *run, here spot, inst *ssa.Call) (string, boo
 		return c.bind(cur, inst, c.fromInt(strconv.FormatInt(size, decimal))), true
 	}
 
-	return c.callUnsafe(cur, here, inst)
+	return "", false
 }
 
 // callShim translates the call of a function without a body in a replacement, if it

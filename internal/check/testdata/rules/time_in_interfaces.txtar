@@ -76,7 +76,7 @@ func model() {
 	if time.Since(v.(time.Time)) < 0 { panic("in the future") }
 }
 -- text of it --
-//want unsupported: String, which has no model
+//want ok
 //tla:model
 func model() { var v any = time.Now(); if fmt.Sprintf("%v", v) == "" { x = 1 } }
 -- a server that logs --

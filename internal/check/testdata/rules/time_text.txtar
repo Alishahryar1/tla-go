@@ -1,0 +1,85 @@
+The text of the running clock changes.
+-- header --
+package p
+
+import (
+	"fmt"
+	"log"
+	"os"
+	"strings"
+	"time"
+)
+
+var x int
+var _, _, _, _ = time.Now, fmt.Sprint, os.Stderr, log.Print
+var _ strings.Builder
+//tla:invariant
+func zero() bool { return x == 0 }
+-- the same second --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format(time.DateTime); if time.Now().Format(time.DateTime) == a { x = 1 } }
+-- the next second --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format(time.DateTime); if time.Now().Format(time.DateTime) != a { x = 1 } }
+-- the next day --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format(time.DateOnly); if time.Now().Format(time.DateOnly) != a { x = 1 } }
+-- the next year --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format("2006"); if time.Now().Format("2006") != a { x = 1 } }
+-- the next millisecond --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format(time.StampMilli); if time.Now().Format(time.StampMilli) != a { x = 1 } }
+-- two files with one name --
+//want panic: exists
+//tla:model
+func model() {
+	names := map[string]bool{}
+	for range 2 {
+		name := "log-" + time.Now().Format("20060102-150405")
+		if names[name] { panic("exists") }
+		names[name] = true
+		time.Sleep(time.Millisecond)
+	}
+}
+-- far enough apart --
+//want ok
+//tla:model
+func model() { a := time.Now().Format(time.TimeOnly); time.Sleep(time.Second); if time.Now().Format(time.TimeOnly) == a { x = 1 } }
+-- printed in a loop --
+//want ok
+//tla:model
+func model() { for { time.Sleep(time.Second); fmt.Println("at "+time.Now().Format(time.RFC3339)+":", "still here"); log.Printf("%s", time.Now().Format(time.Kitchen)) } }
+-- printed as it is in a loop --
+//want ok
+//tla:model
+func model() { for { time.Sleep(time.Second); fmt.Fprintf(os.Stderr, "%v %s\n", time.Now(), time.Now()) } }
+-- after another zone --
+//want unsupported: the date or hour of a time once the program has used another zone
+//tla:model
+func model() { t, _ := time.Parse(time.RFC3339, "2024-01-01T00:00:00+02:00"); if t.Format("15") == "00" { x = 1 } }
+-- parsed and compared with now --
+//want invariant
+//tla:model
+func model() { t, err := time.Parse(time.DateOnly, "2030-01-01"); if err != nil { panic(err) }; if time.Now().After(t) { x = 1 } }
+-- printed where the program can see it --
+//want panic: once
+//tla:model
+func model() {
+	var text strings.Builder
+	fmt.Fprint(&text, time.Now().Format(time.TimeOnly))
+	if text.String() != "22:13:20" { panic("once") }
+}
+-- the next day in a loop --
+//want invariant
+//tla:model
+func model() { a := time.Now().Format(time.DateOnly); for { time.Sleep(30*time.Minute); if time.Now().Format(time.DateOnly) != a { x = 1 } } }
+-- only the text changes in a loop --
+//want invariant
+//tla:model
+func model() { for { time.Sleep(time.Minute); if time.Now().Format(time.TimeOnly) == "22:20:20" { x = 1 } } }
