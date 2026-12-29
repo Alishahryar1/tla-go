@@ -357,7 +357,7 @@ func (c *compiler) requireCode(function *ssa.Function) {
 		return
 	}
 
-	if path := obj.Pkg().Path(); !c.pkg.imports().standard(path) {
+	if path := obj.Pkg().Path(); !c.pkg.graph.standard(path) {
 		c.require(path)
 	}
 }

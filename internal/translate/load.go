@@ -13,7 +13,9 @@ import (
 	"go/ast"
 	"go/token"
 	"go/types"
+	"go/version"
 	"os"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -25,6 +27,7 @@ import (
 // Package is a loaded Go package and its //tla: functions.
 type Package struct {
 	dir        string
+	path       string // the import path
 	fset       *token.FileSet
 	ssa        *ssa.Package
 	Models     []*ssa.Function
@@ -62,7 +65,7 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 	pkg.setBy = map[string][]string{}
 
 	// Most of the time, those that go env shows are the same.
-	pkg.settings.tags = tagsIn(os.Getenv("GOFLAGS"))
+	tags := tagsIn(os.Getenv("GOFLAGS"))
 
 	var (
 		found      settings
@@ -77,7 +80,7 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 		found, noSettings = settingsIn(ctx, dir)
 	}()
 
-	err := pkg.load(nil)
+	err := pkg.list(tags)
 
 	<-done
 
@@ -85,15 +88,16 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 		return pkg, errors.Join(err, noSettings)
 	}
 
-	again := found.tags != pkg.settings.tags
-
 	pkg.settings = found
-	if again {
-		pkg.graph, pkg.setBy = nil, map[string][]string{}
-		err = pkg.load(nil)
+	if found.tags != tags {
+		err = pkg.list(found.tags)
 	}
 
-	return pkg, err
+	if err != nil {
+		return pkg, err
+	}
+
+	return pkg, pkg.load(nil)
 }
 
 // load loads the package from its directory, and the packages at paths, which
@@ -110,25 +114,7 @@ func (p *Package) load(paths []string) error {
 		return fmt.Errorf("loading %s: %w", p.dir, errNoSSA)
 	}
 
-	*p = Package{
-		dir:        p.dir,
-		fset:       prog.Fset,
-		ssa:        ssaPkgs[0],
-		Models:     nil,
-		Invariants: nil,
-		shims:      nil,
-		calls:      nil,
-		graph:      p.graph,
-		settings:   p.settings,
-		setBy:      p.setBy,
-		jumps:      map[symbol]symbol{},
-		followed:   map[string]*ssa.Package{},
-		library:    map[string]bool{},
-		set:        map[types.Object]string{},
-		oldTimers:  hasOldTimers(pkgs[0].Module),
-		redirects:  false,
-		facts:      newFacts(),
-	}
+	p.reset(ssaPkgs[0], pkgs[0].Module)
 
 	imports := map[string]*types.Package{}
 
@@ -162,25 +148,33 @@ func (p *Package) load(paths []string) error {
 	return p.findDirectives(pkgs[0])
 }
 
+// reset forgets what was known of the code, for pkg as the package in the directory.
+func (p *Package) reset(pkg *ssa.Package, mod *packages.Module) {
+	*p = Package{
+		dir:        p.dir,
+		path:       p.path,
+		fset:       pkg.Prog.Fset,
+		ssa:        pkg,
+		Models:     nil,
+		Invariants: nil,
+		shims:      nil,
+		calls:      nil,
+		graph:      p.graph,
+		settings:   p.settings,
+		setBy:      p.setBy,
+		jumps:      map[symbol]symbol{},
+		followed:   map[string]*ssa.Package{},
+		library:    map[string]bool{},
+		set:        map[types.Object]string{},
+		oldTimers:  hasOldTimers(mod),
+		redirects:  false,
+		facts:      newFacts(),
+	}
+}
+
 // loadSyntax returns the package in the directory and then those at paths.
 func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
-	cfg := new(packages.Config)
-	cfg.Mode = packages.LoadSyntax | packages.NeedModule
-	cfg.Dir = p.dir
-	cfg.BuildFlags = p.settings.buildFlags()
-	p.markStandard(cfg)
-
-	pkgs, err := packages.Load(cfg, append([]string{"."}, paths...)...)
-	if err != nil {
-		return nil, fmt.Errorf("loading %s: %w", p.dir, err)
-	}
-
-	if len(pkgs) != 1+len(paths) {
-		return nil, fmt.Errorf("loading %s: %w: %d instead of %d", p.dir, errPackages, len(pkgs), 1+len(paths))
-	}
-
-	main := slices.IndexFunc(pkgs, func(pkg *packages.Package) bool { return !slices.Contains(paths, pkg.PkgPath) })
-	pkgs[0], pkgs[main] = pkgs[main], pkgs[0]
+	pkgs := p.graph.read(append([]string{p.path}, paths...), p.settings.language)
 
 	var errs []error
 
@@ -191,6 +185,11 @@ func (p *Package) loadSyntax(paths []string) ([]*packages.Package, error) {
 			}
 		}
 	})
+
+	if len(errs) > 0 && version.Compare(version.Lang(runtime.Version()), p.settings.language) < 0 {
+		errs = append(errs, fmt.Errorf("%w: it was built with %s, and the program needs %s",
+			errOldTool, version.Lang(runtime.Version()), p.settings.language))
+	}
 
 	return pkgs, errors.Join(errs...)
 }
@@ -343,4 +342,5 @@ var (
 	errNoneFound = errors.New("no package has a //tla:model function")
 	errNoSSA     = errors.New("could not build SSA")
 	errPackages  = errors.New("found another number of packages than expected")
+	errOldTool   = errors.New("this tla-go may be too old for the code")
 )

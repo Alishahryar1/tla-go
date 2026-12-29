@@ -751,10 +751,10 @@ func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
 		}
 		// Any package that can reach the variable may change it when it is
 		// initialized.
-		if imports := c.pkg.imports(); imports.standard(path) {
+		if c.pkg.graph.standard(path) {
 			c.require(c.pkg.setters(path, global.Name())...)
 		} else {
-			c.require(imports.importers(path)...)
+			c.require(c.pkg.graph.importers(path)...)
 		}
 	}
 
