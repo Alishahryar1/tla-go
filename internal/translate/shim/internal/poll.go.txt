@@ -1,0 +1,5 @@
+// Package poll stands in for a part of the internal package in models: for what package net
+// calls when it is initialized on Windows.
+package poll
+
+var InitWSA = func() {}

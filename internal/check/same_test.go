@@ -70,10 +70,10 @@ func (f *functions) findImports() {
 		"bytes", "container/list", "container/ring", "context", "crypto/hmac", "crypto/md5", "crypto/sha1",
 		"crypto/sha256", "crypto/sha512", "crypto/subtle",
 		"encoding/binary", "encoding/hex", "errors", "flag", "fmt", "hash/crc32", "hash/fnv",
-		"io", "log/slog", "maps",
+		"io", "io/fs", "log/slog", "maps",
 		"math", "math/bits", "net/url", "os", "os/signal", "path", "reflect", "runtime", "runtime/debug",
-		"slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall", "time",
-		"unicode", "unicode/utf8", "unsafe",
+		"net", "net/netip", "slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall", "time",
+		"unicode", "unicode/utf8", "unique", "unsafe",
 	}
 
 	others := make([]string, 0, len(f.others))

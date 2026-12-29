@@ -739,30 +739,40 @@ func compareValues(a, b ssa.Value) int {
 	return cmp.Or(strings.Compare(a.Name(), b.Name()), cmp.Compare(a.Pos(), b.Pos()))
 }
 
+// requireSource makes sure that the package of global is read, and those that can change it.
+func (c *compiler) requireSource(global *ssa.Global, pos token.Pos) {
+	path := global.Pkg.Pkg.Path()
+	if global.Pkg == c.pkg.ssa || strings.HasPrefix(path, shimPath) {
+		return
+	}
+
+	c.require(path)
+
+	if c.pkg.followed[path] == nil {
+		c.unsupportedf(pos, "%s, a variable that has no model", global)
+	}
+	// Any package that can reach the variable may change it when it is
+	// initialized.
+	if c.pkg.graph.standard(path) {
+		c.require(c.pkg.setters(path, global.Name())...)
+	} else {
+		c.require(c.pkg.graph.importers(path)...)
+	}
+}
+
 // global notes that a variable is in use, so that it gets a place in memory, and
 // returns the one that stands for it.
 func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
+	c.require(homeOf(global))
+
 	global = c.pkg.variable(global)
 	if why, unset := c.uses.unset[global.String()]; unset {
 		panic(&why)
 	}
 
-	if path := global.Pkg.Pkg.Path(); global.Pkg != c.pkg.ssa && !strings.HasPrefix(path, shimPath) {
-		c.require(path)
+	c.requireSource(global, pos)
 
-		if c.pkg.followed[path] == nil {
-			c.unsupportedf(pos, "%s, a variable that has no model", global)
-		}
-		// Any package that can reach the variable may change it when it is
-		// initialized.
-		if c.pkg.graph.standard(path) {
-			c.require(c.pkg.setters(path, global.Name())...)
-		} else {
-			c.require(c.pkg.graph.importers(path)...)
-		}
-	}
-
-	if by := c.pkg.set[global.Object()]; by != "" {
+	if by := c.pkg.setterOf(global); by != "" {
 		c.unsupportedf(pos, "%s, a variable that is set by %s", c.pkg.qualified(global.Pkg, global.Name()), by)
 	}
 

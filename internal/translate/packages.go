@@ -114,7 +114,8 @@ func parsed(file string, how parser.Mode) *ast.File {
 func readable() []string {
 	return []string{
 		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
-		pathSlog, pathReflect, pathCPU, "hash/crc32", "crypto/internal/fips140hash", "crypto/internal/fips140/subtle",
+		pathSlog, pathReflect, pathCPU, pathUnique, pathNet, pathPoll, "hash/crc32",
+		"crypto/internal/fips140hash", "crypto/internal/fips140/subtle",
 	}
 }
 
@@ -148,6 +149,60 @@ func (g graph) importers(path string) []string {
 	}
 
 	return out
+}
+
+// setterOf returns the directive that gives global its value, or nothing if the code does.
+func (p *Package) setterOf(global *ssa.Global) string {
+	if p.offered[global.Object()] && !p.isTaken(global) {
+		return ""
+	}
+
+	return p.set[global.Object()]
+}
+
+// isTaken reports whether a package uses global, a variable of another one, by a directive that
+// names it, or whether its own package has code in assembly.
+func (p *Package) isTaken(global *ssa.Global) bool {
+	name := global.String()
+
+	taken, known := p.linked[name]
+	if !known {
+		taken = len(p.graph[global.Pkg.Pkg.Path()].OtherFiles) > 0 || p.graph.links(name)
+		p.linked[name] = taken
+	}
+
+	return taken
+}
+
+// links reports whether a directive in one of the packages names what is called name.
+func (g graph) links(name string) bool {
+	for _, pkg := range g {
+		if pkg.Imports[pathUnsafe] != nil && slices.ContainsFunc(pkg.GoFiles, func(file string) bool {
+			return slices.ContainsFunc(linksIn(file), func(words []string) bool { return len(words) > 2 && words[2] == name })
+		}) {
+			return true
+		}
+	}
+
+	return false
+}
+
+// linksIn returns the words of each such directive in file.
+func linksIn(file string) [][]string {
+	src, err := fs.ReadFile(os.DirFS(filepath.Dir(file)), filepath.Base(file))
+	if err != nil {
+		panic(loadError{err})
+	}
+
+	var found [][]string
+
+	for line := range strings.Lines(string(src)) {
+		if strings.HasPrefix(line, "//go:linkname ") {
+			found = append(found, strings.Fields(line))
+		}
+	}
+
+	return found
 }
 
 // setters returns what those of the graph do. It looks only once, as that reads much code.

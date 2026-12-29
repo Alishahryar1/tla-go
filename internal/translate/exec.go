@@ -560,7 +560,7 @@ func (c *compiler) execShared(cur *run, here spot, oper Op, args []ssa.Value) (s
 		c.started(args[1], c.pos(here.instr))
 	}
 
-	return c.execAccess(cur, here, oper, args[0])
+	return c.execAddress(cur, here, oper, args[0])
 }
 
 // execComm translates an operation on channels, a go statement or the end of the program.
@@ -610,10 +610,20 @@ func (c *compiler) execBulk(cur *run, here spot, args []ssa.Value) (string, bool
 	return text, false
 }
 
+// execAddress translates an operation on what is at addr, if it does anything.
+func (c *compiler) execAddress(cur *run, here spot, oper Op, addr ssa.Value) (string, bool) {
+	if c.hasOtherStart(addr, here) {
+		return "", false
+	}
+
+	return c.execAccess(cur, here, oper, addr)
+}
+
 // execAccess translates an operation on what is at addr.
 func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (string, bool) {
 	instr := here.instr
 	pos := c.pos(instr)
+
 	expr := c.operand(cur, addr, pos)
 	text := c.nilCheck(cur, here, addr, expr)
 
@@ -642,6 +652,15 @@ func (c *compiler) execAccess(cur *run, here spot, oper Op, addr ssa.Value) (str
 	c.onlyInSteps(cur, pos)
 
 	return text + c.stop(cur, shared, here), true
+}
+
+// hasOtherStart reports whether the initialization of a package stores a value in one of its
+// variables, at addr, that has a replacement. That starts with another one.
+func (c *compiler) hasOtherStart(addr ssa.Value, here spot) bool {
+	global, ok := addr.(*ssa.Global)
+	_, stores := here.instr.(*ssa.Store)
+
+	return ok && stores && here.block.Parent() == global.Pkg.Func("init") && c.pkg.variable(global) != global
 }
 
 // hidden reports whether no other goroutine can notice a read or write of what is
