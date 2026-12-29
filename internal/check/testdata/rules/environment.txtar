@@ -58,7 +58,7 @@ var from reader = input
 //tla:model
 func model() { if input != os.Stdin || from != reader(os.Stdin) || input == os.Stdout { panic("another file") } }
 -- input that is read --
-//want unsupported: calling (*os.File).Read, which has no model
+//want unsupported: calling os.readTerminal, which has no model
 //tla:model
 func model() { _, _ = input.Read(make([]byte, 1)) }
 -- directories --

@@ -1,11 +1,12 @@
 // Package log stands in for parts of the standard package in models. Loggers write only
-// to the terminal or nowhere, so that nobody in the program sees their text. Direct calls
-// that print get functions of their own, like those of package fmt.
+// to the terminal or nowhere, and not to files, so that nobody in the program sees their
+// text. Direct calls that print get functions of their own, like those of package fmt.
 package log
 
 import (
 	"errors"
 	"log"
+	"os"
 )
 
 // writer is an io.Writer.
@@ -27,6 +28,25 @@ func loggerOf(l *log.Logger) *Logger
 // typeName returns the name of the type of what v holds. The translator knows it.
 func typeName(v any) string
 
+// nowhere is the kind of a writer whose text nobody in the program sees.
+const nowhere = "io.discard"
+
+// kindOf returns the name of the type of w, or nowhere if w is the terminal, for example.
+func kindOf(w writer) string {
+	file, ok := w.(*os.File)
+	if !ok {
+		return typeName(w)
+	}
+	if file == nil {
+		return nowhere
+	}
+	switch file.Name() {
+	case "/dev/stdin", "/dev/stdout", "/dev/stderr", os.DevNull:
+		return nowhere
+	}
+	return "file"
+}
+
 // refuse stops the check, as nothing here knows the time that is in the text, once
 // the program looks at its result.
 func refuse() bool
@@ -36,22 +56,22 @@ func refuse() bool
 func redirects() bool
 
 func Logger_SetOutput(l *log.Logger, w writer) {
-	name := typeName(w)
+	kind := kindOf(w)
 	if redirects() {
-		redirect(l, name)
+		redirect(l, kind)
 		loggerOf(l).out = w
 		return
 	}
-	if name != "*os.File" && name != "io.discard" && refuse() {
+	if kind != nowhere && refuse() {
 		return
 	}
 	loggerOf(l).out = w
 }
 
-// redirect notes whether l prints to a handler of log/slog, given the type of its writer.
-func redirect(l *log.Logger, name string) {
-	switch name {
-	case "*os.File", "io.discard":
+// redirect notes whether l prints to a handler of log/slog, given the kind of its writer.
+func redirect(l *log.Logger, kind string) {
+	switch kind {
+	case nowhere:
 		if l == log.Default() {
 			errors.Redirect(nil)
 		}

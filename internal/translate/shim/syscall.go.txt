@@ -2,7 +2,11 @@
 // a terminal there, as they do in tests, so asking the system about one fails.
 package syscall
 
-import "syscall"
+import (
+	"errors"
+	"internal/oserror"
+	"syscall"
+)
 
 // otherSystemCalls stands for all that a model does not have.
 func otherSystemCalls()
@@ -32,12 +36,29 @@ func Signal_Signal(s syscall.Signal) {}
 
 func Signal_String(s syscall.Signal) string { return signalText(int(s)) }
 
-// otherErrors stands for the texts of errors that these calls do not return.
-func otherErrors()
+func Errno_Error(e syscall.Errno) string { return errnoText(int(e)) }
 
-func Errno_Error(e syscall.Errno) string {
-	if e != syscall.ENOTTY {
-		otherErrors()
+// systemText returns the text of an error that is not in the table of the package.
+func systemText(num int) string { return "errno " + itoa(num) }
+
+func Errno_Is(e syscall.Errno, target error) bool {
+	switch target {
+	case oserror.ErrPermission:
+		return e == syscall.EACCES || e == syscall.EPERM
+	case oserror.ErrExist:
+		return e == syscall.EEXIST || e == syscall.ENOTEMPTY
+	case oserror.ErrNotExist:
+		return e == syscall.ENOENT
+	case errors.ErrUnsupported:
+		return e == syscall.ENOSYS || e == syscall.ENOTSUP || e == syscall.EOPNOTSUPP
 	}
-	return "inappropriate ioctl for device"
+	return false
+}
+
+func Errno_Temporary(e syscall.Errno) bool {
+	return e == syscall.EINTR || e == syscall.EMFILE || e == syscall.ENFILE || Errno_Timeout(e)
+}
+
+func Errno_Timeout(e syscall.Errno) bool {
+	return e == syscall.EAGAIN || e == syscall.EWOULDBLOCK || e == syscall.ETIMEDOUT
 }

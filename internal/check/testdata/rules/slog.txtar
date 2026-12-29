@@ -113,3 +113,7 @@ func model() { l := slog.Default(); slog.SetDefault(slog.New(quiet{})); l.Info("
 //want ErrLog
 //tla:model
 func model() { slog.NewLogLogger(quiet{}, slog.LevelInfo).Print("a") }
+-- a file --
+//want error: a logger is supported only if it writes to
+//tla:model
+func model() { f, err := os.Create("a"); if err != nil { panic(err) }; slog.New(slog.NewTextHandler(f, nil)).Info("a") }

@@ -104,7 +104,7 @@ func model() { var none *counter; var err *os.PathError; mu.Lock(); mu.Unlock();
 //tla:model
 func model() { var none *bytes.Buffer; fmt.Fprintln(none, x) }
 -- terminal in a variable --
-//want unsupported: calling (*os.File).Close, which has no model
+//want unsupported: calling os.closeTerminal, which has no model
 //tla:model
 func model() { out := os.Stdout; mu.Lock(); mu.Unlock(); out.Close() }
 -- printed struct with a lock --

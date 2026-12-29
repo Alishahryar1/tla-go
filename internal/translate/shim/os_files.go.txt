@@ -1,0 +1,920 @@
+package os
+
+import (
+	"errors"
+	"io"
+	"os"
+	"syscall"
+	"time"
+)
+
+// The disk of a model is in memory. It has only the root and the directory for temporary
+// files at the start. What a program does with it never touches the real one.
+
+// node is a file or directory on the disk, or the null device if it has neither
+// a mode nor text.
+type node struct {
+	mode os.FileMode
+	text string
+}
+
+// The paths of what is on the disk, without a volume and with slashes, so the root is empty.
+var paths = []string{"", temporary()}
+var nodes = []*node{{mode: os.ModeDir | 0o755}, {mode: os.ModeDir | 0o777}}
+
+func temporary() string {
+	if isWindows {
+		return "/Windows"
+	}
+	return "/tmp"
+}
+
+// file is what the copies of an os.File share.
+type file struct {
+	name   string
+	node   *node // nil for the terminal
+	at     int   // where the next read or write starts
+	flag   int
+	number uintptr // 0 if nobody has asked for it
+	closed bool
+}
+
+const access = os.O_RDONLY | os.O_WRONLY | os.O_RDWR
+
+func (f *file) reads() bool  { return f.flag&access != os.O_WRONLY }
+func (f *file) writes() bool { return f.flag&access != os.O_RDONLY }
+
+// number returns the number of an error, which is another one on Windows.
+func number(unix, windows syscall.Errno) syscall.Errno {
+	if isWindows {
+		return windows
+	}
+	return unix
+}
+
+const (
+	windowsFunction  = 1
+	windowsNoFile    = 2
+	windowsNoPath    = 3
+	windowsDenied    = 5
+	windowsHandle    = 6
+	windowsExists    = 80
+	windowsParameter = 87
+	windowsSeek      = 131
+	windowsDirectory = 267
+)
+
+// samePath reports whether two paths are the same, which on Windows does not depend on case.
+func samePath(a, b string) bool {
+	if a == b || !isWindows || len(a) != len(b) {
+		return a == b
+	}
+	for i := 0; i < len(a); i++ {
+		if lower(a[i]) != lower(b[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func lower(char byte) byte {
+	if 'A' <= char && char <= 'Z' {
+		return char + 'a' - 'A'
+	}
+	return char
+}
+
+func find(path string) *node {
+	for i, other := range paths {
+		if samePath(path, other) {
+			return nodes[i]
+		}
+	}
+	return nil
+}
+
+func parent(path string) string {
+	for i := len(path) - 1; i > 0; i-- {
+		if path[i] == '/' {
+			return path[:i]
+		}
+	}
+	return ""
+}
+
+// base returns what filepath.Base does, for names of files that exist.
+func base(name string) string {
+	if isWindows && len(name) > 1 && name[1] == ':' {
+		name = name[2:]
+	}
+	end := len(name)
+	for end > 0 && IsPathSeparator(name[end-1]) {
+		end--
+	}
+	if end == 0 {
+		if name == "" {
+			return "."
+		}
+		return string(rune(os.PathSeparator))
+	}
+	start := end
+	for start > 0 && !IsPathSeparator(name[start-1]) {
+		start--
+	}
+	return name[start:end]
+}
+
+// place returns the path of name on the disk, and whether only a directory can have that name.
+func place(name string) (path string, directory bool, err syscall.Errno) {
+	if name == "" {
+		return "", false, number(syscall.ENOENT, windowsNoFile)
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] == 0 {
+			return "", false, syscall.EINVAL
+		}
+	}
+	if isWindows && len(name) > 1 && name[1] == ':' {
+		if name[0] != 'C' && name[0] != 'c' {
+			return "", false, windowsNoPath
+		}
+		name = name[2:]
+	}
+	start := 0
+	for end := 0; end <= len(name); end++ {
+		if end < len(name) && !IsPathSeparator(name[end]) {
+			continue
+		}
+		part := name[start:end]
+		start = end + 1
+		directory = part == "" || !isWindows && (part == "." || part == "..")
+		if part == "" || part == "." {
+			continue
+		}
+		if !isWindows { // Windows only looks at what is left at the end
+			if err := enter(path); err != 0 {
+				return "", false, err
+			}
+		}
+		if part == ".." {
+			path = parent(path)
+		} else {
+			path += "/" + part
+		}
+	}
+	if path != "" {
+		err = enter(parent(path))
+	}
+	return path, directory, err
+}
+
+// enter returns the error for names in the directory at path.
+func enter(path string) syscall.Errno {
+	dir := find(path)
+	switch {
+	case dir == nil:
+		return number(syscall.ENOENT, windowsNoPath)
+	case dir.mode&os.ModeDir == 0:
+		return number(syscall.ENOTDIR, windowsNoPath)
+	}
+	return 0
+}
+
+func isTerminal(name string) bool {
+	return name == "/dev/stdin" || name == "/dev/stdout" || name == "/dev/stderr"
+}
+
+func isNull(name string) bool { return samePath(name, os.DevNull) }
+
+// lookUp returns what is on the disk at name.
+func lookUp(name string) (*node, syscall.Errno) {
+	if isNull(name) {
+		return &node{}, 0
+	}
+	path, directory, err := place(name)
+	if err != 0 {
+		return nil, err
+	}
+	found := find(path)
+	switch {
+	case found == nil:
+		return nil, number(syscall.ENOENT, windowsNoFile)
+	case directory && found.mode&os.ModeDir == 0:
+		return nil, number(syscall.ENOTDIR, windowsDirectory)
+	}
+	return found, 0
+}
+
+func atomicStat(name string) (node, syscall.Errno, *node) {
+	found, err := lookUp(name)
+	if err != 0 {
+		return node{}, err, nil
+	}
+	return *found, 0, found
+}
+
+// allowed reports whether the program, which owns all files, can use one in this way.
+func allowed(mode os.FileMode, flag int) bool {
+	if isWindows {
+		return mode&0o200 != 0 || flag&access == os.O_RDONLY
+	}
+	return (mode&0o400 != 0 || flag&access == os.O_WRONLY) && (mode&0o200 != 0 || flag&access == os.O_RDONLY)
+}
+
+// newMode returns the mode of a new file.
+func newMode(perm os.FileMode) os.FileMode {
+	const mask = 0o022
+	switch {
+	case !isWindows:
+		return perm & os.ModePerm &^ mask
+	case perm&0o200 == 0:
+		return 0o444
+	}
+	return 0o666
+}
+
+// atomicOpen opens the file called name. The size of the file is there too.
+func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err syscall.Errno) {
+	if isNull(name) {
+		return &file{name: name, node: &node{}, flag: flag}, 0, 0
+	}
+	if !isWindows && isTerminal(name) {
+		return &file{name: name, flag: flag}, 0, 0
+	}
+	path, directory, err := place(name)
+	if err != 0 {
+		return nil, 0, err
+	}
+	found := find(path)
+	if found == nil {
+		switch {
+		case flag&os.O_CREATE == 0:
+			return nil, 0, number(syscall.ENOENT, windowsNoFile)
+		case directory:
+			return nil, 0, number(syscall.EISDIR, windowsDirectory)
+		}
+		found = &node{mode: newMode(perm)}
+		paths, nodes = append(paths, path), append(nodes, found)
+		return &file{name: name, node: found, flag: flag}, 0, 0
+	}
+	isDir := found.mode&os.ModeDir != 0
+	switch {
+	case flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL:
+		return nil, 0, number(syscall.EEXIST, windowsExists)
+	case directory && !isDir:
+		return nil, 0, number(syscall.ENOTDIR, windowsDirectory)
+	case isDir && (flag&access != os.O_RDONLY || flag&os.O_CREATE != 0):
+		return nil, 0, syscall.EISDIR
+	case !isDir && !allowed(found.mode, flag):
+		return nil, 0, number(syscall.EACCES, windowsDenied)
+	}
+	if flag&os.O_TRUNC != 0 && !isDir {
+		if isWindows && flag&access == os.O_RDONLY || !allowed(found.mode, os.O_WRONLY) {
+			return nil, 0, number(syscall.EACCES, windowsDenied)
+		}
+		found.text = ""
+	}
+	return &file{name: name, node: found, flag: flag}, len(found.text), 0
+}
+
+func OpenFile(name string, flag int, perm os.FileMode) (*os.File, error) {
+	opened, _, err := atomicOpen(name, flag, perm)
+	if err != 0 {
+		return nil, failed("open", name, err)
+	}
+	return asFile(&File{opened}), nil
+}
+
+func failed(op, name string, err error) error { return &os.PathError{Op: op, Path: name, Err: err} }
+
+func Open(name string) (*os.File, error) { return OpenFile(name, os.O_RDONLY, 0) }
+
+func Create(name string) (*os.File, error) {
+	return OpenFile(name, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0o666)
+}
+
+// readTerminal stands for reading what somebody types.
+func readTerminal()
+
+// opened returns the file of f, or an error if f is nil.
+func opened(f *os.File) (*file, error) {
+	if f == nil {
+		return nil, os.ErrInvalid
+	}
+	own := fileOf(f).file
+	if own == nil {
+		var none *int
+		_ = *none
+	}
+	return own, nil
+}
+
+// These say how a call of the system ended, besides the numbers of its errors.
+const (
+	isClosed = -1
+	noErrors = 0
+)
+
+// errorOf returns the error of an operation on f.
+func errorOf(f *file, op string, code int) error {
+	switch code {
+	case noErrors:
+		return nil
+	case isClosed:
+		return failed(op, f.name, os.ErrClosed)
+	}
+	return failed(op, f.name, syscall.Errno(code))
+}
+
+// atomicRead returns up to limit bytes from at, or from where the last read ended if that is
+// negative.
+func atomicRead(f *file, at, limit int) (text string, code int) {
+	if f.closed {
+		return "", isClosed
+	}
+	if limit == 0 {
+		return "", noErrors
+	}
+	switch {
+	case f.node.mode&os.ModeDir != 0:
+		return "", int(number(syscall.EISDIR, windowsFunction))
+	case !f.reads():
+		return "", int(number(syscall.EBADF, windowsDenied))
+	}
+	all, start := f.node.text, at
+	if at < 0 {
+		start = f.at
+	}
+	if start >= len(all) {
+		return "", noErrors
+	}
+	end := len(all)
+	if limit < end-start {
+		end = start + limit
+	}
+	if at < 0 {
+		f.at = end
+	}
+	return all[start:end], noErrors
+}
+
+// fill puts text into b, which belongs to the caller.
+func fill(b []byte, text string) { copy(b, text) }
+
+func File_Read(f *os.File, b []byte) (n int, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		readTerminal()
+	}
+	text, code := atomicRead(own, -1, len(b))
+	if code != noErrors {
+		return 0, errorOf(own, "read", code)
+	}
+	if text == "" && len(b) > 0 {
+		return 0, io.EOF
+	}
+	fill(b, text)
+	return len(text), nil
+}
+
+func File_ReadAt(f *os.File, b []byte, off int64) (n int, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		readTerminal()
+	}
+	if off < 0 {
+		return 0, failed("readat", own.name, errors.New("negative offset"))
+	}
+	for n < len(b) {
+		text, code := atomicRead(own, int(off)+n, len(b)-n)
+		if code != noErrors {
+			return n, errorOf(own, "read", code)
+		}
+		if text == "" {
+			return n, io.EOF
+		}
+		fill(b[n:], text)
+		n += len(text)
+	}
+	return n, nil
+}
+
+// zeros returns so many of them.
+func zeros(n int) string {
+	text := ""
+	for range n {
+		text += "\x00"
+	}
+	return text
+}
+
+// atomicWrite writes text at a place, or where the last write ended if that is negative.
+func atomicWrite(f *file, at int, text string) (code int) {
+	switch {
+	case f.closed:
+		return isClosed
+	case !f.writes():
+		return int(number(syscall.EBADF, windowsDenied))
+	case text == "" || f.node.mode == 0 && isNull(f.name):
+		return noErrors
+	}
+	all, start := f.node.text, at
+	if f.flag&os.O_APPEND != 0 {
+		start = len(all)
+	} else if at < 0 {
+		start = f.at
+	}
+	if start > len(all) {
+		all += zeros(start - len(all))
+	}
+	end := start + len(text)
+	if end < len(all) {
+		text += all[end:]
+	}
+	f.node.text = all[:start] + text
+	if at < 0 {
+		f.at = end
+	}
+	return noErrors
+}
+
+func File_Write(f *os.File, b []byte) (n int, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		errors.Read(b)
+		return len(b), nil
+	}
+	if code := atomicWrite(own, -1, errors.Text(b)); code != noErrors {
+		return 0, errorOf(own, "write", code)
+	}
+	return len(b), nil
+}
+
+func File_WriteString(f *os.File, s string) (n int, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		return len(s), nil
+	}
+	if code := atomicWrite(own, -1, s); code != noErrors {
+		return 0, errorOf(own, "write", code)
+	}
+	return len(s), nil
+}
+
+// noPlace stands for writes at a place on the terminal, which can fail.
+func noPlace()
+
+func File_WriteAt(f *os.File, b []byte, off int64) (n int, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		noPlace()
+	}
+	if own.flag&os.O_APPEND != 0 {
+		return 0, errors.New("os: invalid use of WriteAt on file opened with O_APPEND")
+	}
+	if off < 0 {
+		return 0, failed("writeat", own.name, errors.New("negative offset"))
+	}
+	if len(b) == 0 {
+		return 0, nil
+	}
+	if code := atomicWrite(own, int(off), errors.Text(b)); code != noErrors {
+		return 0, errorOf(own, "write", code)
+	}
+	return len(b), nil
+}
+
+// otherSeeks stands for those to holes in files.
+func otherSeeks()
+
+func atomicSeek(f *file, offset, whence int) (at, code int) {
+	switch {
+	case f.closed:
+		return 0, isClosed
+	case f.node.mode == 0 && isNull(f.name):
+		return 0, noErrors
+	case whence == 1:
+		offset += f.at
+	case whence == 2:
+		offset += len(f.node.text)
+	case whence != 0 && !isWindows:
+		return 0, int(syscall.EINVAL)
+	}
+	if offset < 0 {
+		return 0, int(number(syscall.EINVAL, windowsSeek))
+	}
+	f.at = offset
+	return offset, noErrors
+}
+
+func File_Seek(f *os.File, offset int64, whence int) (ret int64, err error) {
+	own, err := opened(f)
+	if err != nil {
+		return 0, err
+	}
+	if own.node == nil {
+		noPlace()
+	}
+	if own.node.mode&os.ModeDir != 0 || whence == 3 || whence == 4 {
+		otherSeeks()
+	}
+	at, code := atomicSeek(own, int(offset), whence)
+	return int64(at), errorOf(own, "seek", code)
+}
+
+func atomicTruncate(f *file, size int) (code int) {
+	switch {
+	case f.closed:
+		return isClosed
+	case !f.writes():
+		return int(number(syscall.EINVAL, windowsDenied))
+	case size < 0:
+		return int(number(syscall.EINVAL, windowsParameter))
+	}
+	return cut(f.node, size)
+}
+
+func cut(n *node, size int) (code int) {
+	if size <= len(n.text) {
+		n.text = n.text[:size]
+	} else {
+		n.text += zeros(size - len(n.text))
+	}
+	return noErrors
+}
+
+func File_Truncate(f *os.File, size int64) error {
+	own, err := opened(f)
+	if err != nil {
+		return err
+	}
+	if own.node == nil || own.node.mode == 0 && isNull(own.name) {
+		noPlace()
+	}
+	return errorOf(own, "truncate", atomicTruncate(own, int(size)))
+}
+
+func atomicTruncatePath(name string, size int) syscall.Errno {
+	found, err := lookUp(name)
+	switch {
+	case err != 0:
+		return err
+	case size < 0:
+		return syscall.EINVAL
+	case found.mode&os.ModeDir != 0:
+		return syscall.EISDIR
+	case !allowed(found.mode, os.O_WRONLY):
+		return syscall.EACCES
+	}
+	cut(found, size)
+	return 0
+}
+
+func Truncate(name string, size int64) error {
+	if isNull(name) {
+		noPlace()
+	}
+	if isWindows {
+		f, err := OpenFile(name, os.O_WRONLY, 0o666)
+		if err != nil {
+			return err
+		}
+		return File_Truncate(f, size)
+	}
+	if err := atomicTruncatePath(name, int(size)); err != 0 {
+		return failed("truncate", name, err)
+	}
+	return nil
+}
+
+func atomicSync(f *file) (code int) {
+	switch {
+	case f.closed:
+		return isClosed
+	case isWindows && !f.writes():
+		return windowsDenied
+	}
+	return noErrors
+}
+
+func File_Sync(f *os.File) error {
+	own, err := opened(f)
+	if err != nil {
+		return err
+	}
+	if own.node == nil {
+		noPlace()
+	}
+	return errorOf(own, "sync", atomicSync(own))
+}
+
+// closeTerminal stands for closing one of the files of the terminal.
+func closeTerminal()
+
+func atomicClose(f *file) (code int) {
+	if f.closed {
+		return isClosed
+	}
+	f.closed = true
+	return noErrors
+}
+
+func File_Close(f *os.File) error {
+	own, err := opened(f)
+	if err != nil {
+		return err
+	}
+	if own.node == nil {
+		closeTerminal()
+	}
+	return errorOf(own, "close", atomicClose(own))
+}
+
+func File_Name(f *os.File) string { return fileOf(f).file.name }
+
+// copyAll does what io.Copy does if neither side has a way of its own.
+func copyAll(to io.Writer, from io.Reader) (written int64, err error) {
+	size := 32 * 1024
+	if limited, ok := from.(*io.LimitedReader); ok && int64(size) > limited.N {
+		size = max(int(limited.N), 1)
+	}
+	buf := make([]byte, size)
+	for {
+		n, readErr := from.Read(buf)
+		if n > 0 {
+			wrote, err := to.Write(buf[:n])
+			if wrote < 0 || n < wrote {
+				wrote = 0
+				if err == nil {
+					err = errors.New("invalid write result")
+				}
+			}
+			written += int64(wrote)
+			if err != nil {
+				return written, err
+			}
+			if n != wrote {
+				return written, io.ErrShortWrite
+			}
+		}
+		if readErr == io.EOF {
+			return written, nil
+		}
+		if readErr != nil {
+			return written, readErr
+		}
+	}
+}
+
+// Only these methods of a file, so that a copy does not use the others.
+type onlyWriter struct{ f *os.File }
+type onlyReader struct{ f *os.File }
+
+func (w onlyWriter) Write(b []byte) (n int, err error) { return File_Write(w.f, b) }
+func (r onlyReader) Read(b []byte) (n int, err error)  { return File_Read(r.f, b) }
+
+func File_ReadFrom(f *os.File, r io.Reader) (n int64, err error) {
+	if _, err := opened(f); err != nil {
+		return 0, err
+	}
+	return copyAll(onlyWriter{f}, r)
+}
+
+func File_WriteTo(f *os.File, w io.Writer) (n int64, err error) {
+	if _, err := opened(f); err != nil {
+		return 0, err
+	}
+	if to, ok := w.(*os.File); ok {
+		return File_ReadFrom(to, onlyReader{f})
+	}
+	return copyAll(w, onlyReader{f})
+}
+
+var lastNumber uintptr = 2
+
+// atomicNumber gives f a number once somebody asks for it.
+func atomicNumber(f *file) uintptr {
+	if f.closed {
+		return ^uintptr(0)
+	}
+	if f.number == 0 {
+		lastNumber++
+		f.number = lastNumber
+	}
+	return f.number
+}
+
+func File_Fd(f *os.File) uintptr {
+	if f == nil {
+		return ^uintptr(0)
+	}
+	own, _ := opened(f)
+	if own.node == nil {
+		return own.number - 1
+	}
+	return atomicNumber(own)
+}
+
+func ReadFile(name string) ([]byte, error) {
+	const least = 512
+	f, limit, err := atomicOpen(name, os.O_RDONLY, 0)
+	if err != 0 {
+		return nil, failed("open", name, err)
+	}
+	if f.node == nil {
+		readTerminal()
+	}
+	limit++
+	if limit < least {
+		limit = least
+	}
+	all := ""
+	for {
+		text, code := atomicRead(f, -1, limit)
+		if code != noErrors {
+			return []byte(all), errorOf(f, "read", code)
+		}
+		if text == "" {
+			return []byte(all), nil
+		}
+		all += text
+	}
+}
+
+func WriteFile(name string, data []byte, perm os.FileMode) error {
+	f, _, err := atomicOpen(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	if err != 0 {
+		return failed("open", name, err)
+	}
+	text := errors.Text(data)
+	if f.node != nil {
+		atomicWrite(f, -1, text)
+	}
+	return nil
+}
+
+// fileStat is an os.FileInfo.
+type fileStat struct {
+	name string
+	size int
+	mode os.FileMode
+	node *node
+}
+
+func (s *fileStat) Name() string      { return s.name }
+func (s *fileStat) Size() int64       { return int64(s.size) }
+func (s *fileStat) Mode() os.FileMode { return s.mode }
+func (s *fileStat) IsDir() bool       { return s.mode&os.ModeDir != 0 }
+
+// fileTimes and systemInfo stand for what models do not have.
+func fileTimes()
+func systemInfo()
+
+func (s *fileStat) ModTime() time.Time {
+	fileTimes()
+	return time.Time{}
+}
+
+func (s *fileStat) Sys() any {
+	systemInfo()
+	return nil
+}
+
+func infoOf(name string, is node, at *node) os.FileInfo {
+	mode := is.mode
+	switch {
+	case isNull(name):
+		mode, at = os.ModeDevice|os.ModeCharDevice|0o666, nil
+	case isWindows && mode&os.ModeDir != 0:
+		mode = os.ModeDir | 0o777
+	}
+	size := len(is.text)
+	if mode&os.ModeDir != 0 && !isWindows {
+		size = 4096
+	}
+	return &fileStat{base(name), size, mode, at}
+}
+
+func stat(op, name string) (os.FileInfo, error) {
+	is, err, at := atomicStat(name)
+	if err == 0 {
+		return infoOf(name, is, at), nil
+	}
+	if isWindows {
+		switch {
+		case name == "" || err == syscall.EINVAL:
+			if name == "" {
+				err = windowsNoPath
+			}
+			if op == "stat" {
+				op = "Stat"
+			} else {
+				op = "Lstat"
+			}
+		case err == windowsDirectory:
+			op = "CreateFile"
+		default:
+			op = "GetFileAttributesEx"
+		}
+	}
+	return nil, failed(op, name, err)
+}
+
+func Stat(name string) (os.FileInfo, error)  { return stat("stat", name) }
+func Lstat(name string) (os.FileInfo, error) { return stat("lstat", name) }
+
+func atomicFileStat(f *file) (is node, closed bool) { return *f.node, f.closed }
+
+// terminalInfo stands for what the system knows about the terminal.
+func terminalInfo()
+
+func File_Stat(f *os.File) (os.FileInfo, error) {
+	own, err := opened(f)
+	if err != nil {
+		return nil, err
+	}
+	if own.node == nil {
+		terminalInfo()
+	}
+	is, closed := atomicFileStat(own)
+	if closed {
+		if isWindows {
+			return nil, failed("GetFileType", own.name, syscall.Errno(windowsHandle))
+		}
+		return nil, errorOf(own, "stat", isClosed)
+	}
+	return infoOf(own.name, is, own.node), nil
+}
+
+func SameFile(fi1, fi2 os.FileInfo) bool {
+	first, ok1 := fi1.(*fileStat)
+	second, ok2 := fi2.(*fileStat)
+	return ok1 && ok2 && first.node == second.node
+}
+
+// underlying returns the error in one of package os.
+func underlying(err error) error {
+	switch err := err.(type) {
+	case *os.PathError:
+		return err.Err
+	case *os.LinkError:
+		return err.Err
+	case *os.SyscallError:
+		return err.Err
+	}
+	return err
+}
+
+func isKind(err, target error) bool {
+	err = underlying(err)
+	if err == target {
+		return true
+	}
+	num, ok := err.(syscall.Errno)
+	return ok && num.Is(target)
+}
+
+func IsExist(err error) bool      { return isKind(err, os.ErrExist) }
+func IsNotExist(err error) bool   { return isKind(err, os.ErrNotExist) }
+func IsPermission(err error) bool { return isKind(err, os.ErrPermission) }
+
+func IsTimeout(err error) bool {
+	timeout, ok := underlying(err).(interface{ Timeout() bool })
+	return ok && timeout.Timeout()
+}
+
+func NewSyscallError(syscall string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &os.SyscallError{Syscall: syscall, Err: err}
+}
+
+func SyscallError_Error(e *os.SyscallError) string { return e.Syscall + ": " + e.Err.Error() }
+func SyscallError_Unwrap(e *os.SyscallError) error { return e.Err }
+
+func SyscallError_Timeout(e *os.SyscallError) bool {
+	timeout, ok := e.Err.(interface{ Timeout() bool })
+	return ok && timeout.Timeout()
+}
+
+func LinkError_Error(e *os.LinkError) string {
+	return e.Op + " " + e.Old + " " + e.New + ": " + e.Err.Error()
+}
+
+func LinkError_Unwrap(e *os.LinkError) error { return e.Err }

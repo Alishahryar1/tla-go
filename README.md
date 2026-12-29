@@ -171,7 +171,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
-| `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, errors, writing to `Stdout` and `Stderr`, `Stdin` if unread. On Linux, if they are terminals           | Everything else                                 |
+| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`. `Stdout` and `Stderr`, and `Stdin` if unread. On Linux, if they are terminals                            | Directories, renaming and deleting, `ModTime`   |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `net`             | Addresses, networks, `SplitHostPort`, `Pipe`, errors, and all of `net/netip` and `net/url`                                                                                                                      | Real connections, looking up names              |
@@ -204,6 +204,8 @@ the bug
   `len` of a channel,
 - is a panic in the initialization of a package, in code that the model does not use,
 - needs a finalizer to run, which Go does not promise,
+- needs a file that something else has made or changes, or a disk that is full: files are kept
+  in memory, there are none at the start, and only what the program does with them can fail,
 - or is behind a state that TLC takes for another one, as it tells them apart by 64-bit
   fingerprints. For a million states, the chance of that is less than one in ten million.
 
