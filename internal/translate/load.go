@@ -38,15 +38,16 @@ type Package struct {
 
 	graph     graph
 	settings  settings
-	setBy     map[string][]string     // the packages that set a variable of a standard one, by its name
-	jumps     map[symbol]symbol       // the functions in assembly that only jump to others
-	followed  map[string]*ssa.Package // other packages that are translated, by path
-	library   map[string]bool         // the files of those that are in the standard library
-	set       map[types.Object]string // variables that no Go code sets, and the directive that does
-	offered   map[types.Object]bool   // variables that another package can set with a directive
-	linked    map[string]bool         // whether one does, by their names
-	oldTimers bool                    // whether timers behave as before Go 1.23
-	redirects bool                    // whether a logger of package log can print to a handler of log/slog
+	setBy     map[string][]string        // the packages that set a variable of a standard one, by its name
+	jumps     map[symbol]symbol          // the functions in assembly that only jump to others
+	followed  map[string]*ssa.Package    // other packages that are translated, by path
+	library   map[string]bool            // the files of those that are in the standard library
+	set       map[types.Object]string    // variables that no Go code sets, and the directive that does
+	offered   map[types.Object]bool      // variables that another package can set with a directive
+	linked    map[string]bool            // whether one does, by their names
+	embedded  map[types.Object]*embedded // variables that hold files
+	oldTimers bool                       // whether timers behave as before Go 1.23
+	redirects bool                       // whether a logger of package log can print to a handler of log/slog
 	facts     facts
 }
 
@@ -145,6 +146,11 @@ func (p *Package) load(paths []string) error {
 	p.describeBuild(gen)
 	p.describeSignals(gen)
 
+	err = p.describeEmbedded(gen)
+	if err != nil {
+		return err
+	}
+
 	err = p.addShims(imports, gen)
 	if err != nil {
 		return err
@@ -176,6 +182,7 @@ func (p *Package) reset(pkg *ssa.Package, mod *packages.Module) {
 		set:        map[types.Object]string{},
 		offered:    map[types.Object]bool{},
 		linked:     map[string]bool{},
+		embedded:   map[types.Object]*embedded{},
 		oldTimers:  hasOldTimers(mod),
 		redirects:  false,
 		facts:      newFacts(),
@@ -228,9 +235,7 @@ func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
 					p.offered[variable] = words[1] == words[len(words)-1] // it names no other
 				}
 			case directive == "//go:embed":
-				for _, name := range nextVariables(file, comment.Pos()) {
-					p.set[pkg.TypesInfo.Defs[name]] = directive
-				}
+				p.addEmbedded(pkg, nextVariables(file, comment.Pos()), comment.Text[len(directive):])
 			}
 		}
 	}

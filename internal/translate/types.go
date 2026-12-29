@@ -62,6 +62,7 @@ const (
 	pathDebug   = "runtime/debug"
 	pathSignal  = "os/signal"
 	pathUnique  = "unique"
+	pathEmbed   = "embed"
 	pathNet     = "net"
 	pathPoll    = "internal/poll"
 	pathWindows = "internal/syscall/windows"

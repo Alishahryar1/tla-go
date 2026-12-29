@@ -30,6 +30,7 @@ func (p *Package) list(tags string) error {
 	cfg.Dir = p.dir
 	cfg.BuildFlags = buildFlags(tags)
 	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports |
+		packages.NeedEmbedFiles |
 		packages.NeedDeps | packages.NeedExportFile | packages.NeedTypes | packages.NeedTypesSizes | packages.NeedModule
 
 	pkgs, err := packages.Load(cfg, ".")

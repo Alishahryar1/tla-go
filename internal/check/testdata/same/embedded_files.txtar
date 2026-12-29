@@ -1,0 +1,47 @@
+Functions: texts data reads lists walks opens missing globs quotes named wholeTrees
+-- programs --
+//go:embed a.txt
+var text string
+//go:embed a.txt
+var raw []byte
+//go:embed a.txt web
+var site embed.FS
+//go:embed web/*.html
+//go:embed "web/sub/b c.txt"
+var pages embed.FS
+//go:embed all:web
+var all embed.FS
+//go:embed odd.txt
+var odd string
+type body string
+//go:embed `web/index.html`
+var index body
+var none embed.FS
+func sum(n int, s string) int { for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func texts() int { return sum(len(text), text) }
+func data() int { raw[0]++; return sum(len(raw), string(raw)) }
+func reads() int { n := 0; for _, name := range []string{"a.txt", "web/index.html", "web/sub/b c.txt"} { b, err := site.ReadFile(name); if err != nil { return -1 }; n = sum(n, string(b)) }; return n }
+func list(files embed.FS, dir string) string { found, err := files.ReadDir(dir); if err != nil { return err.Error() }; s := ""; for _, f := range found { s += f.Name() + ","; if f.IsDir() { s += "/" } }; return s }
+func lists() int { return sum(0, list(site, ".")+list(site, "web")+list(site, "web/sub")+list(pages, "web")+list(pages, "web/sub")+list(site, "a.txt")+list(none, ".")) }
+func walk(files embed.FS) string { s := ""; err := fs.WalkDir(files, ".", func(path string, d fs.DirEntry, err error) error { if err != nil { return err }; info, err := d.Info(); if err != nil { return err }; s += path + ":" + strconv.Itoa(int(info.Size())) + info.Mode().String() + ";"; return nil }); if err != nil { return err.Error() }; return s }
+func walks() int { return sum(0, walk(site)+walk(pages)) }
+func opens() int { f, err := site.Open("web/index.html"); if err != nil { return -1 }; b, err := io.ReadAll(f); if err != nil { return -1 }; info, _ := f.Stat(); return sum(int(info.Size()), string(b)+info.Name()) }
+func missing() int { _, err := site.ReadFile("b.txt"); if !errors.Is(err, fs.ErrNotExist) { return -1 }; _, bad := site.ReadFile("web"); return sum(0, err.Error()+bad.Error()) }
+func globs() int { found, err := fs.Glob(site, "web/*.html"); if err != nil { return -1 }; sub, err := fs.Sub(site, "web"); if err != nil { return -1 }; b, err := fs.ReadFile(sub, "index.html"); if err != nil { return -1 }; return sum(len(found), strings.Join(found, ",")+string(b)) }
+func quotes() int { return sum(len(odd), odd) }
+func named() int { return sum(0, string(index)) }
+func wholeTrees() int { return sum(0, walk(all)) }
+-- a.txt --
+first
+second
+-- web/index.html --
+<p>"hi" \ there</p>
+-- web/other.html --
+-- web/sub/b c.txt --
+b
+-- web/sub/_hidden.txt --
+c
+-- web/.hidden --
+d
+-- odd.txt --
+tab	`back` "quote" \n é 世 

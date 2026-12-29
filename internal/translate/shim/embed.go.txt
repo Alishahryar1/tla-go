@@ -1,0 +1,13 @@
+// Package embed stands in for a part of the standard package in models. The variables with
+// files are generated, see embedded.go.
+package embed
+
+//tla-go:mirror
+type FS struct{ files *[]file }
+
+//tla-go:mirror
+type file struct {
+	name string
+	data string
+	hash [16]byte
+}

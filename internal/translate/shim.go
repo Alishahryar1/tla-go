@@ -431,6 +431,10 @@ func homeOf(global *ssa.Global) string {
 
 // variable returns the variable to translate for g.
 func (p *Package) variable(global *ssa.Global) *ssa.Global {
+	if files := p.embedded[global.Object()]; files != nil {
+		return p.shims[pathEmbed].Var(files.name)
+	}
+
 	if home := p.followed[homeOf(global)]; home != nil {
 		return home.Var(global.Name())
 	}
@@ -449,13 +453,13 @@ func shimmed() []string {
 	return append(selfContained(),
 		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
 		pathRuntime, pathDebug, pathSignal, pathContext, pathUnique, pathPoll,
-		pathWindows)
+		pathWindows, pathEmbed)
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
 func shimmedInPart() []string {
-	return append(selfContained(), pathLog, pathSlog, pathReflect, pathUnique, pathPoll)
+	return append(selfContained(), pathLog, pathSlog, pathReflect, pathUnique, pathPoll, pathEmbed)
 }
 
 // selfContained returns those of them whose replacements need no other than that of strings.

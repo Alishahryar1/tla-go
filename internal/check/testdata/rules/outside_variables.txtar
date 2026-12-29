@@ -13,7 +13,7 @@ import _ "embed"
 //go:embed b.go
 var Text string
 -- embedded file --
-//want unsupported: text, a variable that is set by //go:embed
+//want ok
 //go:embed p.go
 
 var text string
@@ -21,7 +21,7 @@ var text string
 //tla:model
 func model() { if text == "" { panic("empty") } }
 -- embedded file in a group --
-//want unsupported: text, a variable that is set by //go:embed
+//want ok
 var (
 	x int
 	//go:embed p.go
@@ -48,7 +48,7 @@ var zeroVal [1024]byte
 //tla:model
 func model() { if zeroVal[0] == 0 { panic("zero") } }
 -- in another package --
-//want unsupported: b.Text, a variable that is set by //go:embed
+//want ok
 var x int
 
 //tla:model
@@ -80,3 +80,10 @@ import _ "unsafe"
 var taken int
 
 func init() { taken = 2 }
+-- a race on an embedded file --
+//want data race
+//go:embed p.go
+var text string
+
+//tla:model
+func model() { go func() { text = "" }(); _ = len(text) }

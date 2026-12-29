@@ -133,7 +133,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: Alishahryar1/tla-go@v0.15.0
+      - uses: Alishahryar1/tla-go@v0.16.0
 ```
 
 It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the
@@ -165,6 +165,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `bytes`           | Everything, including `Buffer` and `Reader`                                                                                                                                                                     |                                                 |
 | Hashes            | `crypto/md5`, `crypto/sha1`, `crypto/sha256`, `crypto/sha512`, `crypto/hmac`, `hash/crc32` and `hash/fnv`                                                                                                       | Everything else                                 |
 | `encoding/binary` | Everything                                                                                                                                                                                                      |                                                 |
+| `embed`           | Everything: files in strings, `[]byte` and `embed.FS`                                                                                                                                                           |                                                 |
 | `errors`          | Everything                                                                                                                                                                                                      |                                                 |
 | `reflect`         | All but what the next column has: types, reading and setting values, `DeepEqual`                                                                                                                                | `Call`, methods, `Select`, `TypeAssert`         |
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
