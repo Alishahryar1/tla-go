@@ -44,7 +44,8 @@ const maxDepth = 30
 type compiler struct {
 	pkg       *Package
 	points    map[pointKey]*point
-	from      *point // whose step is being translated, if any
+	reached   []*point // the same in the order in which they were reached
+	from      *point   // whose step is being translated, if any
 	endless   *endless
 	uses      *usage
 	guesses   bool // whether the program may never get to that step
@@ -58,12 +59,10 @@ type compiler struct {
 	sites     map[*ssa.Defer]int
 	callKinds []int // of the pending calls, by the number of their defer statement
 	receivers []receiver
-	live      map[*ssa.Function]liveness
-	pure      map[*ssa.Function]bool                    // the answers of isPure
-	privates  map[ssa.Value]bool                        // see private
-	choosing  map[any]bool                              // the calls that loop over a map, by the keys of separate
-	choices   int                                       // how many loops over maps there are in invariants so far
-	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
+	pure      map[*ssa.Function]bool // the answers of isPure
+	privates  map[ssa.Value]bool     // see private
+	choosing  map[any]bool           // the calls that loop over a map, by the keys of separate
+	choices   int                    // how many loops over maps there are in invariants so far
 	entries   []entry
 	recovers  bool            // whether a goroutine can unwind and the program goes on
 	exits     bool            // whether it can do so because of runtime.Goexit
@@ -83,6 +82,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 	return &compiler{
 		pkg:       pkg,
 		points:    map[pointKey]*point{},
+		reached:   nil,
 		from:      nil,
 		guesses:   false,
 		ran:       false,
@@ -97,12 +97,10 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		sites:     map[*ssa.Defer]int{},
 		callKinds: nil,
 		receivers: nil,
-		live:      map[*ssa.Function]liveness{},
 		pure:      map[*ssa.Function]bool{},
 		privates:  map[ssa.Value]bool{},
 		choosing:  map[any]bool{},
 		choices:   0,
-		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
 		entries:   nil,
 		recovers:  uses.recovers || uses.exits,
 		exits:     uses.exits,
@@ -382,12 +380,12 @@ func (c *compiler) walk(cur *run, here spot) string {
 		}
 
 		if c.splits(cur) && len(cur.defined) > maxDefined {
-			return out.String() + cur.release(here.instr) + c.stop(cur, local, here)
+			return out.String() + c.release(cur, here.instr) + c.stop(cur, local, here)
 		}
 
 		if c.passesOver(cur, here.instr) {
 			if _, branches := here.instr.(*ssa.If); branches { // neither way does anything relevant
-				return out.String() + cur.release(here.instr) + c.jump(cur, here.block, 0)
+				return out.String() + c.release(cur, here.instr) + c.jump(cur, here.block, 0)
 			}
 
 			continue
@@ -700,16 +698,17 @@ func zeroResult(results *types.Tuple) string {
 }
 
 func (c *compiler) liveness(function *ssa.Function) liveness {
-	if c.live[function] == nil {
+	live := c.pkg.facts.live[c.recovers]
+	if live[function] == nil {
 		var results valueSet
 		if c.recovers && function.Recover != nil { // a panic can lead there from anywhere
 			results = newLiveness(function, nil).at(function.Recover, 0)
 		}
 
-		c.live[function] = newLiveness(function, results)
+		live[function] = newLiveness(function, results)
 	}
 
-	return c.live[function]
+	return live[function]
 }
 
 // liveAt returns the local values that a frame stopped at place holds.
@@ -793,7 +792,7 @@ func (c *compiler) pos(instr ssa.Instruction) token.Pos {
 	}
 
 	block := instr.Block()
-	for _, next := range block.Instrs[slices.Index(block.Instrs, instr):] {
+	for _, next := range block.Instrs[c.pkg.facts.order.index(instr):] {
 		if next.Pos().IsValid() {
 			return next.Pos()
 		}
@@ -805,7 +804,7 @@ func (c *compiler) pos(instr ssa.Instruction) token.Pos {
 // debugPositions returns the first position at which the source of function uses
 // each value.
 func (c *compiler) debugPositions(function *ssa.Function) map[ssa.Value]token.Pos {
-	if known := c.positions[function]; known != nil {
+	if known := c.pkg.facts.positions[function]; known != nil {
 		return known
 	}
 
@@ -821,7 +820,7 @@ func (c *compiler) debugPositions(function *ssa.Function) map[ssa.Value]token.Po
 		}
 	}
 
-	c.positions[function] = positions
+	c.pkg.facts.positions[function] = positions
 
 	return positions
 }

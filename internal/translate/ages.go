@@ -738,7 +738,7 @@ func (c *compiler) ageRules() string {
 
 	var frames []string
 
-	for _, point := range c.allPoints() {
+	for _, point := range c.reached {
 		if !point.recorded {
 			continue
 		}

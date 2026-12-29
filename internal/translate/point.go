@@ -1,12 +1,9 @@
 package translate
 
 import (
-	"cmp"
 	"fmt"
 	"go/token"
 	"go/types"
-	"maps"
-	"slices"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -126,11 +123,6 @@ type point struct {
 	repeats  bool     // whether its step can start another round of a loop that may not end
 }
 
-// allPoints returns the points in the order in which they were reached.
-func (c *compiler) allPoints() []*point {
-	return slices.SortedFunc(maps.Values(c.points), func(a, b *point) int { return cmp.Compare(a.number, b.number) })
-}
-
 // point returns the point for a place in the code.
 func (c *compiler) point(key pointKey) *point {
 	key.alone = c.alone
@@ -167,6 +159,7 @@ func (c *compiler) point(key pointKey) *point {
 	}
 
 	c.points[key] = place
+	c.reached = append(c.reached, place)
 	c.lead(place)
 
 	return place
