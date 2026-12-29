@@ -206,7 +206,7 @@ type module struct {
 func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *module {
 	comp := newCompiler(p, uses)
 
-	comp.chains = !opts.EveryOrder
+	comp.chains, comp.model = !opts.EveryOrder, model
 
 	mod := new(module)
 	mod.c, mod.model = comp, model

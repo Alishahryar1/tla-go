@@ -166,3 +166,13 @@ func model() {
 	p := &periods{watch: wall{time.Now()}, length: time.Second}
 	for range 3 { if left := p.left(); left <= 0 || left > time.Second { panic("wrong") } }
 }
+-- a helper that also gets elapsed time --
+//want panic: late
+func seconds(n int) time.Duration { return time.Duration(n)*time.Second }
+//tla:model
+func model() {
+	c, start := &config{seconds: 5}, time.Now()
+	passed := time.Since(start)
+	_ = seconds(int(passed/time.Second))
+	if passed >= seconds(c.seconds) { panic("late") }
+}

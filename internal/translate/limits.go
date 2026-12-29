@@ -56,14 +56,14 @@ func (c *compiler) learn(cur *run, inst *ssa.BinOp, duration string) string {
 		return ""
 	}
 
-	return c.learnt(cur, inst, duration, isShim(inst.Parent()) || c.pkg.measured().has(inst))
+	return c.learnt(cur, inst, duration, isShim(inst.Parent()) || c.measured().has(inst))
 }
 
 // learnFrom does so for one that val, an integer, is converted to.
 func (c *compiler) learnFrom(cur *run, val, result ssa.Value, duration string) string {
 	inst, ok := result.(ssa.Instruction)
 	if !ok || !isDuration(result.Type()) || isDuration(val.Type()) || isShim(inst.Parent()) ||
-		c.pkg.measured().has(val) || !c.isLimit(result, true) {
+		c.measured().has(val) || !c.isLimit(result, true) {
 		return ""
 	}
 
@@ -76,7 +76,7 @@ func (c *compiler) isLimit(val ssa.Value, stored bool) bool {
 	return slices.ContainsFunc(*val.Referrers(), func(use ssa.Instruction) bool {
 		switch use := use.(type) {
 		case *ssa.BinOp:
-			return isComparison(use.Op) && c.pkg.measured().hasAny([]ssa.Value{use.X, use.Y})
+			return isComparison(use.Op) && c.measured().hasAny([]ssa.Value{use.X, use.Y})
 		case *ssa.Call:
 			return timeMethod(use) == methodAdd
 		case *ssa.ChangeType:

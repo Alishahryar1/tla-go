@@ -3,6 +3,8 @@ package translate
 import (
 	"go/token"
 	"go/types"
+	"maps"
+	"slices"
 
 	"golang.org/x/tools/go/ssa"
 )
@@ -11,74 +13,125 @@ import (
 // moments. Each limit lets the clock get to more moments, so limits that are made from such
 // numbers would never come to an end.
 //
-// This does not follow all ways that a value can take, such as through parameters, as a place
-// can only add a few limits in any case.
+// A parameter is one only if all calls pass one, since a limit that is not made
+// from such a number has to count. This does not follow all ways that a value can take, as a
+// place can only add a few limits in any case.
 type measured struct {
 	vars    map[types.Object]bool // fields and package variables
 	results map[string]bool       // functions by their names, for methods without the receiver
-	seen    map[ssa.Value]bool    // what is being looked at
+	params  map[parameter]bool
+	others  map[parameter]bool // that get another value, as far as is known
+	seen    map[ssa.Value]bool // what is being looked at
 	grown   bool
 }
 
-// measured returns what is so in the code of the model and of the libraries that it uses.
-func (p *Package) measured() *measured {
-	if p.facts.measured == nil {
-		functions := p.functionsOf(p.ssa)
-
-		for path, pkg := range p.followed {
-			if !p.graph.standard(path) {
-				functions = append(functions, p.functionsOf(pkg)...)
-			}
-		}
-
-		p.facts.measured = findMeasured(functions)
+// measured returns what is so in the code that the model can get to.
+func (c *compiler) measured() *measured {
+	known := c.pkg.facts.measured
+	if known[c.model] == nil {
+		known[c.model] = findMeasured(c.pkg.reachable(c.model))
 	}
 
-	return p.facts.measured
+	return known[c.model]
 }
 
-// functionsOf returns all functions in the source of pkg.
-func (p *Package) functionsOf(pkg *ssa.Package) []*ssa.Function {
-	var functions []*ssa.Function
+// reachable returns the functions that model and the initialization of packages can get to, apart
+// from those of the standard library.
+func (p *Package) reachable(model *ssa.Function) []*ssa.Function {
+	found := &reach{pkg: p, seen: map[*ssa.Function]bool{}, types: map[types.Type]bool{}, functions: nil}
+	found.add(model)
+	found.add(p.ssa.Func("init"))
 
-	add := func(function *ssa.Function) {
-		if function != nil {
-			functions = append(functions, function)
-		}
+	for _, path := range slices.Sorted(maps.Keys(p.followed)) {
+		found.add(p.followed[path].Func("init"))
 	}
 
-	for _, member := range pkg.Members {
-		switch member := member.(type) {
-		case *ssa.Function:
-			add(member)
-		case *ssa.Type:
-			if named, ok := types.Unalias(member.Type()).(*types.Named); ok {
-				for method := range named.Methods() {
-					add(pkg.Prog.FuncValue(method))
-				}
+	for index := 0; index < len(found.functions); { // it grows
+		function := found.functions[index]
+		index++
+
+		for _, block := range function.Blocks {
+			for _, instr := range block.Instrs {
+				found.follow(instr)
 			}
 		}
 	}
 
-	for index := 0; index < len(functions); index++ { // it grows
-		functions = append(functions, functions[index].AnonFuncs...)
+	return found.functions
+}
+
+// reach is a search for the functions that a program can get to.
+type reach struct {
+	pkg       *Package
+	seen      map[*ssa.Function]bool
+	types     map[types.Type]bool // in interfaces
+	functions []*ssa.Function
+}
+
+func (r *reach) add(function *ssa.Function) {
+	if function == nil || r.seen[function] {
+		return
 	}
 
-	return functions
+	r.seen[function] = true
+
+	if pkg := function.Package(); pkg == nil || !r.pkg.graph.standard(pkg.Pkg.Path()) {
+		r.functions = append(r.functions, function)
+	}
+}
+
+// follow adds the functions that instr mentions, and the methods of what it puts in an interface.
+func (r *reach) follow(instr ssa.Instruction) {
+	for _, operand := range instr.Operands(nil) {
+		if function, ok := (*operand).(*ssa.Function); ok {
+			r.add(function)
+		}
+	}
+
+	boxed, ok := instr.(*ssa.MakeInterface)
+	if !ok || r.types[boxed.X.Type()] {
+		return
+	}
+
+	r.types[boxed.X.Type()] = true
+
+	prog := instr.Parent().Prog
+	for method := range prog.MethodSets.MethodSet(boxed.X.Type()).Methods() {
+		r.add(prog.MethodValue(method))
+	}
+}
+
+// parameter is one of a function, by the name of that.
+type parameter struct {
+	function string
+	index    int
 }
 
 // findMeasured looks through functions until there is nothing more to find.
 func findMeasured(functions []*ssa.Function) *measured {
-	found := &measured{vars: map[types.Object]bool{}, results: map[string]bool{}, seen: nil, grown: true}
+	found := &measured{vars: map[types.Object]bool{}, results: map[string]bool{},
+		params: map[parameter]bool{}, others: nil, seen: nil, grown: true}
 
 	for found.grown {
 		found.grown = false
+		passed := map[parameter]bool{}
+		found.others = map[parameter]bool{}
 
 		for _, function := range functions {
 			for _, block := range function.Blocks {
 				for _, instr := range block.Instrs {
 					found.follow(function, instr)
+
+					if call, ok := instr.(ssa.CallInstruction); ok {
+						found.pass(call.Common(), passed)
+					}
 				}
+			}
+		}
+
+		for param := range passed {
+			if !found.others[param] && !found.params[param] {
+				found.params[param], found.grown = true, true
 			}
 		}
 	}
@@ -96,6 +149,28 @@ func (m *measured) follow(function *ssa.Function, instr ssa.Instruction) {
 	case *ssa.Return:
 		if name := resultName(function); !m.results[name] && m.hasAny(instr.Results) {
 			m.results[name], m.grown = true, true
+		}
+	}
+}
+
+// pass notes which parameters call passes such numbers for, and which it does not.
+func (m *measured) pass(call *ssa.CallCommon, passed map[parameter]bool) {
+	function := call.StaticCallee()
+	if function == nil {
+		return
+	}
+
+	name := fullName(function)
+
+	for index, arg := range call.Args {
+		if !isReal(arg.Type()) {
+			continue
+		}
+
+		if m.has(arg) {
+			passed[parameter{name, index}] = true
+		} else {
+			m.others[parameter{name, index}] = true
 		}
 	}
 }
@@ -120,6 +195,11 @@ func resultName(function *ssa.Function) string {
 		return "." + function.Name()
 	}
 
+	return fullName(function)
+}
+
+// fullName is the same for all instances of a generic function.
+func fullName(function *ssa.Function) string {
 	if origin := function.Origin(); origin != nil {
 		function = origin
 	}
@@ -156,7 +236,7 @@ func (m *measured) from(vals ...ssa.Value) bool {
 }
 
 func (m *measured) isMeasured(val ssa.Value) bool {
-	if _, several := val.Type().(*types.Tuple); !several && !isNumber(val.Type()) {
+	if _, several := val.Type().(*types.Tuple); !several && !isReal(val.Type()) {
 		return false
 	}
 
@@ -165,12 +245,14 @@ func (m *measured) isMeasured(val ssa.Value) bool {
 		return isGap(node) || m.returnsOne(&node.Call) || m.from(node.Call.Args...)
 	case *ssa.UnOp:
 		if node.Op == token.MUL {
-			obj := variable(node.X)
-
-			return obj != nil && m.vars[obj]
+			return m.vars[variable(node.X)]
 		}
 
 		return m.from(node.X)
+	case *ssa.Parameter:
+		index := slices.Index(node.Parent().Params, node)
+
+		return m.params[parameter{fullName(node.Parent()), index}]
 	default:
 		return m.from(madeOf(val)...)
 	}

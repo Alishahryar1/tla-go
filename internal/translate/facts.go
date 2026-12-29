@@ -13,7 +13,7 @@ type facts struct {
 	setup     *relevance                                // without the variables in use
 	live      map[bool]map[*ssa.Function]liveness       // by whether a panic can lead to a Recover block
 	positions map[*ssa.Function]map[ssa.Value]token.Pos // from debug information
-	measured  *measured
+	measured  map[*ssa.Function]*measured               // by the model
 }
 
 func newFacts() facts {
@@ -22,6 +22,6 @@ func newFacts() facts {
 		setup:     nil,
 		live:      map[bool]map[*ssa.Function]liveness{false: {}, true: {}},
 		positions: map[*ssa.Function]map[ssa.Value]token.Pos{},
-		measured:  nil,
+		measured:  map[*ssa.Function]*measured{},
 	}
 }

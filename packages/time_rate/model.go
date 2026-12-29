@@ -5,7 +5,7 @@ import "golang.org/x/time/rate"
 
 // Model asks twice at once.
 //
-// want 2161 states
+// want 1284 states
 //
 //tla:model
 func Model() {
