@@ -441,7 +441,10 @@ func (c *compiler) execCall(cur *run, here spot, inst *ssa.Call) (string, bool) 
 	}
 
 	cur.top().at = here
+
 	if function := c.readingFor(inst); function != nil {
+		c.entered(function, c.pos(inst))
+
 		return c.enter(cur, function, callee, args, nil), true
 	}
 

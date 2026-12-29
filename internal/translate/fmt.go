@@ -283,7 +283,7 @@ func hasOnlyValues(typ types.Type) bool {
 func formatsItself(typ types.Type) bool {
 	methods := types.NewMethodSet(typ)
 
-	return slices.ContainsFunc([]string{"Error", stringMethod, "GoString", "Format"}, func(name string) bool {
+	return slices.ContainsFunc([]string{"Error", stringMethod, "GoString", methodFormat}, func(name string) bool {
 		return methods.Lookup(nil, name) != nil
 	})
 }
@@ -695,7 +695,7 @@ func isLook(function *ssa.Function) bool {
 // isPrintedTime reports whether call only makes the text of a time for the terminal, where the
 // program cannot see it. A loop that prints the time would never come back to an earlier state.
 func (p *Package) isPrintedTime(call *ssa.Call) bool {
-	return slices.Contains([]string{"Format", stringMethod}, timeMethod(call)) && p.onlyPrinted(call)
+	return slices.Contains([]string{methodFormat, stringMethod}, timeMethod(call)) && p.onlyPrinted(call)
 }
 
 // onlyPrinted reports whether the program does nothing with val, a text, but print it.

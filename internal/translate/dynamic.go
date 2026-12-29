@@ -419,7 +419,7 @@ func (u *usage) isSpecial(val string) string {
 
 // hasFormat reports whether values of type typ have the method of a fmt.Formatter.
 func hasFormat(typ types.Type) bool {
-	method := types.NewMethodSet(typ).Lookup(nil, "Format")
+	method := types.NewMethodSet(typ).Lookup(nil, methodFormat)
 	if method == nil {
 		return false
 	}

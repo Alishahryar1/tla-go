@@ -411,6 +411,14 @@ func Time_In(t time.Time, loc *time.Location) time.Time {
 	return t
 }
 
+// Time_Location returns the zone that Local is as well.
+func Time_Location(t time.Time) *time.Location {
+	if moved {
+		noModel("the location of a time once the program has used another zone")
+	}
+	return UTC
+}
+
 func Time_Local(t time.Time) time.Time { return t }
 
 func Time_UTC(t time.Time) time.Time { return t }

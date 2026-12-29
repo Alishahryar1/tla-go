@@ -36,20 +36,18 @@ type civil struct {
 	weekday, yearDay                       int
 }
 
-// daysOf returns the days since 1970, the seconds after them and the nanoseconds after those.
-// An era has 2493578 parts of 1600 seconds, and a day has 54 of them.
-func daysOf(t time.Time) (days, secs, nsec int) {
-	d := offset(t)
-	secs, nsec = int(d/time.Second), int(d%time.Second)
-	if nsec < 0 {
-		secs--
-		nsec += giga
-	}
+// seconds returns those of the offset of t, rounded down.
+func seconds(t time.Time) int
+
+// daysOf returns the days since 1970 and the seconds after them. An era has 2493578 parts of 1600
+// seconds, and a day has 54 of them.
+func daysOf(t time.Time) (days, secs int) {
+	secs = seconds(t)
 	parts := floor(secs, 1600)
 	secs -= parts * 1600
 	parts += started/1600 + int(era(t))*2493578
 	days = floor(parts, 54)
-	return days, secs + (parts-days*54)*1600, nsec
+	return days, secs + (parts-days*54)*1600
 }
 
 // floor returns n divided by by, rounded down.
@@ -60,13 +58,39 @@ func floor(n, by int) int {
 	return n / by
 }
 
-func civilOf(t time.Time) civil {
+// everyDay, everyWeek and absolute note what the program can tell of a time: where in the day
+// or in the week it is, or all. If it is not all, the program can come back to an earlier state.
+func everyDay()
+func everyWeek()
+func absolute()
+
+// Memory is not used again in models. So what a program can do in a loop that comes back to an
+// earlier state, here and in the texts, is without any.
+
+// secondOf returns the second of the day that t is in.
+func secondOf(t time.Time) int {
+	everyDay()
 	if moved {
 		noModel("the date or hour of a time once the program has used another zone")
 	}
-	days, secs, nsec := daysOf(t)
-	c := civil{hour: secs / 3600, min: secs / 60 % 60, sec: secs % 60, nsec: nsec}
-	c.weekday = days + 4 - floor(days+4, 7)*7
+	_, secs := daysOf(t)
+	return secs
+}
+
+func weekdayOf(t time.Time) int {
+	everyWeek()
+	if moved {
+		noModel("the date or hour of a time once the program has used another zone")
+	}
+	days, _ := daysOf(t)
+	return days + 4 - floor(days+4, 7)*7
+}
+
+func civilOf(t time.Time) civil {
+	absolute()
+	secs := secondOf(t)
+	c := civil{hour: secs / 3600, min: secs / 60 % 60, sec: secs % 60, nsec: nanosecond(t), weekday: weekdayOf(t)}
+	days, _ := daysOf(t)
 
 	// Years that start with March have their leap day at the end.
 	days += 719468
@@ -161,7 +185,8 @@ func elementAt(layout string) (int, int) {
 			return 2, 0
 		}
 	case '-', 'Z':
-		for _, zone := range zoneElements {
+		for i := range zoneElements {
+			zone := zoneElements[i]
 			if hasPrefix(layout[1:], zone) {
 				return 1 + len(zone), 0
 			}
@@ -251,62 +276,64 @@ func spaces(n, width int) string {
 	return text
 }
 
-func (c *civil) text(element string) string {
+// elementText returns what stands for element.
+func elementText(element string, year, month, day, weekday, yearDay, secs, nsec int) string {
+	hour, min, sec := secs/3600, secs/60%60, secs%60
 	switch element {
 	case "January":
-		return months[c.month-1]
+		return months[month-1]
 	case "Jan":
-		return months[c.month-1][:3]
+		return months[month-1][:3]
 	case "1":
-		return itoa(c.month)
+		return itoa(month)
 	case "01":
-		return padded(c.month, 2)
+		return padded(month, 2)
 	case "Monday":
-		return weekdays[c.weekday]
+		return weekdays[weekday]
 	case "Mon":
-		return weekdays[c.weekday][:3]
+		return weekdays[weekday][:3]
 	case "2":
-		return itoa(c.day)
+		return itoa(day)
 	case "_2":
-		return spaces(c.day, 2)
+		return spaces(day, 2)
 	case "02":
-		return padded(c.day, 2)
+		return padded(day, 2)
 	case "__2":
-		return spaces(c.yearDay, 3)
+		return spaces(yearDay, 3)
 	case "002":
-		return padded(c.yearDay, 3)
+		return padded(yearDay, 3)
 	case "15":
-		return padded(c.hour, 2)
+		return padded(hour, 2)
 	case "3":
-		return itoa(hour12(c.hour))
+		return itoa(hour12(hour))
 	case "03":
-		return padded(hour12(c.hour), 2)
+		return padded(hour12(hour), 2)
 	case "4":
-		return itoa(c.min)
+		return itoa(min)
 	case "04":
-		return padded(c.min, 2)
+		return padded(min, 2)
 	case "5":
-		return itoa(c.sec)
+		return itoa(sec)
 	case "05":
-		return padded(c.sec, 2)
+		return padded(sec, 2)
 	case "2006":
-		return padded(c.year, 4)
+		return padded(year, 4)
 	case "06":
-		year := c.year % 100
+		year %= 100
 		if year < 0 {
 			year = -year
 		}
 		return padded(year, 2)
 	case "PM":
-		return half(c.hour, "AM", "PM")
+		return half(hour, "AM", "PM")
 	case "pm":
-		return half(c.hour, "am", "pm")
+		return half(hour, "am", "pm")
 	case "MST":
 		return "UTC"
 	}
 	switch {
 	case isFraction(element):
-		return fraction(c.nsec, element)
+		return fraction(nsec, element)
 	case element[0] == 'Z':
 		return "Z"
 	}
@@ -370,17 +397,42 @@ func (c *civil) changes(t time.Time, part int) {
 
 func Time_Format(t time.Time, layout string) string {
 	c := civilOf(t)
-	text, finest := "", 0
+	c.changes(t, finest(layout))
+	return format(layout, c.year, c.month, c.day, c.weekday, c.yearDay, secondOf(t), c.nsec)
+}
+
+// clockFormat is the same for a layout without a date, and weekFormat for one with days of the
+// week.
+func clockFormat(t time.Time, layout string) string {
+	return format(layout, 0, 1, 1, 0, 1, secondOf(t), 0)
+}
+
+func weekFormat(t time.Time, layout string) string {
+	return format(layout, 0, 1, 1, weekdayOf(t), 1, secondOf(t), 0)
+}
+
+func finest(layout string) int {
+	part := 0
+	for layout != "" {
+		_, element, after := nextElement(layout)
+		if element != "" {
+			part = max(part, partOf(element))
+		}
+		layout = after
+	}
+	return part
+}
+
+func format(layout string, year, month, day, weekday, yearDay, secs, nsec int) string {
+	text := ""
 	for layout != "" {
 		before, element, after := nextElement(layout)
 		text += before
 		if element != "" {
-			text += c.text(element)
-			finest = max(finest, partOf(element))
+			text += elementText(element, year, month, day, weekday, yearDay, secs, nsec)
 		}
 		layout = after
 	}
-	c.changes(t, finest)
 	return text
 }
 
@@ -792,4 +844,140 @@ func ParseInLocation(layout, value string, loc *time.Location) (time.Time, error
 
 func wrongTime(layout, value, element, rest, message string) *time.ParseError {
 	return &time.ParseError{Layout: layout, Value: value, LayoutElem: element, ValueElem: rest, Message: message}
+}
+
+// The clock stops at the next day, hour, minute and second by itself, if the program looks at
+// them, see calendar.go.
+
+func Time_Date(t time.Time) (int, time.Month, int) {
+	c := civilOf(t)
+	c.changes(t, 3)
+	return c.year, time.Month(c.month), c.day
+}
+
+func Time_Clock(t time.Time) (hour, min, sec int) {
+	secs := secondOf(t)
+	return secs / 3600, secs / 60 % 60, secs % 60
+}
+
+func Time_Year(t time.Time) int {
+	c := civilOf(t)
+	c.changes(t, 1)
+	return c.year
+}
+
+func Time_Month(t time.Time) time.Month {
+	c := civilOf(t)
+	c.changes(t, 2)
+	return time.Month(c.month)
+}
+
+func Time_Day(t time.Time) int {
+	c := civilOf(t)
+	c.changes(t, 3)
+	return c.day
+}
+
+func Time_Weekday(t time.Time) time.Weekday {
+	return time.Weekday(weekdayOf(t))
+}
+
+func Time_YearDay(t time.Time) int {
+	c := civilOf(t)
+	c.changes(t, 3)
+	return c.yearDay
+}
+
+func Time_ISOWeek(t time.Time) (year, week int) {
+	c := civilOf(t)
+	c.changes(t, 3)
+
+	// A week belongs to the year that its Thursday is in.
+	thursday := c.yearDay + 4 - (c.weekday+6)%7 - 1
+	if thursday < 1 {
+		c.year--
+		thursday += daysBefore(13, c.year)
+	} else if length := daysBefore(13, c.year); thursday > length {
+		c.year++
+		thursday -= length
+	}
+	return c.year, (thursday-1)/7 + 1
+}
+
+func Time_Hour(t time.Time) int {
+	return secondOf(t) / 3600
+}
+
+func Time_Minute(t time.Time) int {
+	return secondOf(t) / 60 % 60
+}
+
+func Time_Second(t time.Time) int {
+	return secondOf(t) % 60
+}
+
+func Time_AddDate(t time.Time, years, months, days int) time.Time {
+	c := civilOf(t)
+	return marked(date(c.year+years, c.month+months, c.day+days, c.hour, c.min, c.sec, c.nsec))
+}
+
+// floored returns t rounded down to a multiple of d since the zero time, and rounded the nearest
+// one.
+func floored(t time.Time, d time.Duration) time.Time
+func rounded(t time.Time, d time.Duration) time.Time
+
+// rounds reports whether it is possible.
+func rounds(d time.Duration) bool {
+	if d <= 0 {
+		return false
+	}
+	if d < time.Second && time.Second%d != 0 || d > time.Second && d%time.Second != 0 {
+		noModel("rounding a time to a duration that does not divide a second and is not some seconds")
+	}
+	if d > 15*24*time.Hour {
+		noModel("rounding a time to more than 15 days")
+	}
+	return true
+}
+
+func Time_Truncate(t time.Time, d time.Duration) time.Time {
+	absolute()
+	if !rounds(d) {
+		return t
+	}
+	at := floored(t, d)
+	marked(later(at, d))
+	return marked(at)
+}
+
+func Time_Round(t time.Time, d time.Duration) time.Time {
+	absolute()
+	if !rounds(d) {
+		return t
+	}
+	marked(later(floored(t, d), d/2))
+	marked(later(floored(t, d), d+d/2))
+	return marked(rounded(t, d))
+}
+
+// These are for durations in the code that divide a day or a week.
+
+func clockTruncate(t time.Time, d time.Duration) time.Time {
+	everyDay()
+	return marked(floored(t, d))
+}
+
+func weekTruncate(t time.Time, d time.Duration) time.Time {
+	everyWeek()
+	return marked(floored(t, d))
+}
+
+func clockRound(t time.Time, d time.Duration) time.Time {
+	everyDay()
+	return marked(rounded(t, d))
+}
+
+func weekRound(t time.Time, d time.Duration) time.Time {
+	everyWeek()
+	return marked(rounded(t, d))
 }
