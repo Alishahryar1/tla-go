@@ -1,0 +1,150 @@
+A signal can arrive at any moment while the program has asked for it, and again.
+-- header --
+package p
+
+import ("context"; "errors"; "os"; "os/signal"; "syscall"; "time")
+
+var _, _, _, _ = context.TODO, errors.New, syscall.SIGTERM, time.Second
+var _, _ = os.Interrupt, signal.Stop
+-- waiting for one --
+//want ok
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt, syscall.SIGTERM); <-c }
+-- each of them --
+//want panic: terminated
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt, syscall.SIGTERM); if s := <-c; s != os.Interrupt { panic("terminated") } }
+-- a second one --
+//want ok
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); <-c; <-c }
+-- a loop --
+//want ok
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); for range c { } }
+-- none that nobody asked for --
+//want deadlock
+//tla:model
+func model() { c := make(chan os.Signal, 1); <-c }
+-- one that no program gets --
+//want deadlock
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Kill); <-c }
+-- a deadlock elsewhere --
+//want deadlock
+//tla:model
+func model() { c, done := make(chan os.Signal, 1), make(chan bool); signal.Notify(c, os.Interrupt); <-done }
+-- without a buffer --
+//want ok
+//tla:model
+func model() { c := make(chan os.Signal); signal.Notify(c, os.Interrupt); <-c }
+-- none after stop --
+//want deadlock
+//tla:model
+func model() {
+	c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); signal.Stop(c)
+	select { case <-c: default: }
+	<-c
+}
+-- one before stop --
+//want panic: got one
+//tla:model
+func model() {
+	c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); signal.Stop(c)
+	select { case <-c: panic("got one"); default: }
+}
+-- closing the channel too early --
+//want panic: send on closed channel
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); close(c) }
+-- closing the channel after stop --
+//want ok
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); signal.Stop(c); close(c); for range c { } }
+-- a race with what the signal stops --
+//want data race
+var x int
+//tla:model
+func model() {
+	c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt)
+	go func() { <-c; x = 1 }()
+	x = 2
+}
+-- a server that does not wait for its worker --
+//want panic: still working
+//tla:model
+func model() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM); defer stop()
+	done := make(chan bool, 1)
+	go func() { done <- true }()
+	<-ctx.Done()
+	select { case <-done: default: panic("still working") }
+}
+-- a server that waits for its worker --
+//want ok
+//tla:model
+func model() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM); defer stop()
+	done := make(chan bool, 1)
+	go func() { <-ctx.Done(); done <- true }()
+	<-done
+	if err := ctx.Err(); !errors.Is(err, context.Canceled) { panic(err) }
+	if text := context.Cause(ctx).Error(); text != "interrupt signal received" && text != "terminated signal received" { panic(text) }
+}
+-- a context that is stopped --
+//want ok
+//tla:model
+func model() { ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt); stop(); <-ctx.Done() }
+-- the parent is canceled --
+//want ok
+//tla:model
+func model() {
+	parent, cancel := context.WithCancel(context.Background())
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt); defer stop()
+	cancel(); <-ctx.Done()
+}
+-- two channels --
+//want ok
+//tla:model
+func model() { a, b := make(chan os.Signal, 1), make(chan os.Signal, 1); signal.Notify(a, os.Interrupt); signal.Notify(b, os.Interrupt); <-a; <-b }
+-- registered twice --
+//want panic: terminated
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); signal.Notify(c, os.Interrupt, syscall.SIGTERM); if s := <-c; s != os.Interrupt { panic("terminated") }; signal.Stop(c) }
+-- ignored --
+//want deadlock
+//tla:model
+func model() {
+	c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); signal.Ignore(os.Interrupt)
+	if !signal.Ignored(os.Interrupt) || signal.Ignored(syscall.SIGTERM) { panic("wrong") }
+	select { case <-c: default: }
+	<-c
+}
+-- reset --
+//want ok
+//tla:model
+func model() { signal.Ignore(os.Interrupt); signal.Reset(os.Interrupt); if signal.Ignored(os.Interrupt) { panic("wrong") } }
+-- some of the signals of a channel --
+//want unsupported: some of the signals of a channel
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt, syscall.SIGTERM); signal.Reset(os.Interrupt) }
+-- all signals --
+//want unsupported: signal.Notify for all signals
+//tla:model
+func model() { c := make(chan os.Signal, 1); signal.Notify(c) }
+-- a second one ends the program --
+//want ok
+//tla:model
+func model() {
+	c := make(chan os.Signal, 1); signal.Notify(c, os.Interrupt); work := make(chan bool)
+	go func() { <-c; go close(work); <-c; os.Exit(0) }()
+	<-work
+}
+-- no channel --
+//want panic: Notify using nil channel
+//tla:model
+func model() { signal.Notify(nil, os.Interrupt) }
+-- the list is written at the same time --
+//want data race
+//tla:model
+func model() { list := []os.Signal{os.Interrupt}; go func() { list[0] = syscall.SIGTERM }(); signal.Notify(make(chan os.Signal, 1), list...) }

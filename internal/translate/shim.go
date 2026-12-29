@@ -11,13 +11,14 @@ import (
 	"slices"
 	"strings"
 
+	"golang.org/x/tools/go/packages"
 	"golang.org/x/tools/go/ssa"
 )
 
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
+//go:embed shim/*.go.txt shim/os/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -29,11 +30,16 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 
 	for _, path := range shimmed() {
 		original := imports[path]
-		if original == nil && !isShared(path, imports) || path == pathSyscall && original.Scope().Lookup("TCGETS") == nil {
+		if original == nil && !isShared(path, imports) {
 			continue
 		}
 
-		files, err := p.parseShim(path, gen)
+		name := path
+		if path == pathSyscall && original.Scope().Lookup("TCGETS") == nil {
+			name = "syscall_other"
+		}
+
+		files, err := p.parseShim(path, name, gen)
 		if err != nil {
 			return err
 		}
@@ -49,7 +55,7 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 		info.FileVersions = map[*ast.File]string{}
 
 		conf := new(types.Config)
-		conf.Importer = importer{original, gen.types, p.shims}
+		conf.Importer = importer{original, gen.types, p.shims, imports}
 
 		pkg, err := conf.Check(shimPath+path, p.fset, files, info)
 		if err != nil {
@@ -124,8 +130,8 @@ func structIn(pkg *types.Package, name string) *types.Struct {
 }
 
 // parseShim returns the files of the replacement of the package at path.
-func (p *Package) parseShim(path string, gen *generator) ([]*ast.File, error) {
-	name := "shim/" + path + ".go.txt"
+func (p *Package) parseShim(path, name string, gen *generator) ([]*ast.File, error) {
+	name = "shim/" + name + ".go.txt"
 
 	src, err := shimFiles.ReadFile(name)
 	if err != nil {
@@ -163,6 +169,23 @@ func isShared(path string, imports map[string]*types.Package) bool {
 type importer struct {
 	original, user *types.Package
 	shims          map[string]*ssa.Package
+	others         map[string]*types.Package // what else it can import
+}
+
+// addOthers adds the packages to imports that the replacements of those there import, besides
+// the ones that they all can. They are those that pkgs, which were read together, import.
+func addOthers(imports map[string]*types.Package, pkgs []*packages.Package) {
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		if imports[pkg.PkgPath] == nil || pkg.PkgPath != pathSignal && pkg.PkgPath != pathOS {
+			return
+		}
+
+		for _, path := range []string{pathContext, pathOS, pathRuntime, pathSyscall} {
+			if used := pkg.Imports[path]; used != nil {
+				imports[path] = used.Types
+			}
+		}
+	})
 }
 
 var errNotImported = errors.New("the model of a package cannot import this one")
@@ -179,26 +202,39 @@ func (im importer) Import(path string) (*types.Package, error) {
 	case pathStrings, pathErrors:
 		return im.shims[path].Pkg, nil
 	case pathTime:
-		pkg := types.NewPackage(path, path)
-
-		switch im.original.Path() {
-		case pathSlog:
-			im.addTime(pkg, "Time", "TimeValue")
-		case pathReflect: // it only needs a type of which one can tell that it is this one
-			obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
-			types.NewNamed(obj, types.Typ[types.Int64], nil)
-			pkg.Scope().Insert(obj)
-		default:
-			im.addTime(pkg, "Duration", "WithTimeout")
-			im.addTime(pkg, "Time", "WithDeadline")
+		return im.time(), nil
+	default:
+		if other := im.others[path]; other != nil {
+			return other, nil
 		}
 
-		pkg.MarkComplete()
-
-		return pkg, nil
-	default:
 		return nil, fmt.Errorf("%w: %s", errNotImported, path)
 	}
+}
+
+// time returns package time with the types that a replacement needs.
+func (im importer) time() *types.Package {
+	pkg := types.NewPackage(pathTime, pathTime)
+
+	switch im.original.Path() {
+	case pathSlog:
+		im.addTime(pkg, "Time", "TimeValue")
+	case pathReflect: // it only needs a type of which one can tell that it is this one
+		obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
+		types.NewNamed(obj, types.Typ[types.Int64], nil)
+		pkg.Scope().Insert(obj)
+	default:
+		if im.original.Path() == pathSignal {
+			im.original = im.others[pathContext]
+		}
+
+		im.addTime(pkg, "Duration", "WithTimeout")
+		im.addTime(pkg, "Time", "WithDeadline")
+	}
+
+	pkg.MarkComplete()
+
+	return pkg
 }
 
 // addTime adds to pkg, as name, the type of the last parameter of a function.
@@ -230,8 +266,15 @@ func usesOwnMemory(function *ssa.Function) bool {
 		return isAtomic(function)
 	}
 
-	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort, pathRuntime},
+	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort, pathRuntime,
+		pathSignal},
 		func(path string) bool { return inPackage(function, shimPath+path) })
+}
+
+// offersSignals reports whether function waits for a signal that the system may send, in a
+// goroutine that is not one in Go.
+func offersSignals(function *ssa.Function) bool {
+	return inPackage(function, shimPath+pathSignal) && (function.Name() == "offer" || function.Name() == "arrival")
 }
 
 // isAtomic reports whether function runs in one step.
@@ -259,6 +302,10 @@ func shimText(function string) string {
 		{"atomicFire", "a timer fires"},
 		{"atomicSet", "set a timer"},
 		{"atomicWake", "wake up"},
+		{"atomicNotify", "signal.Notify"},
+		{"atomicStop", "signal.Stop"},
+		{"atomicIgnore", "signal.Ignore"},
+		{"atomicRestore", "signal.Reset"},
 		{"atomicLoad", "Load of a sync.Map"},
 		{"atomicStore", "Store of a sync.Map"},
 		{"atomicLoadOrStore", "LoadOrStore of a sync.Map"},
@@ -368,7 +415,7 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 func shimmed() []string {
 	return append(selfContained(),
 		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
-		pathRuntime, pathDebug, "context")
+		pathRuntime, pathDebug, pathSignal, pathContext)
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others

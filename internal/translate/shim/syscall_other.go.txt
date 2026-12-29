@@ -1,0 +1,9 @@
+// Package syscall stands in for parts of the standard package in models, on systems other
+// than Linux.
+package syscall
+
+import "syscall"
+
+func Signal_Signal(s syscall.Signal) {}
+
+func Signal_String(s syscall.Signal) string { return signalText(int(s)) }

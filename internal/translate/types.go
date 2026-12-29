@@ -60,6 +60,8 @@ const (
 	pathTime    = "time"
 	pathRuntime = "runtime"
 	pathDebug   = "runtime/debug"
+	pathSignal  = "os/signal"
+	pathContext = "context"
 )
 
 // The booleans of TLA+.
