@@ -111,7 +111,7 @@ Models have to be outside of `_test.go` files.
 | ---------- | ---------------------------------------------------------------------- | ---------------- |
 | `-tlc`     | Path to `tla2tools.jar`                                                | `$TLA2TOOLS_JAR` |
 | `-timeout` | Give up on a package after this long                                   | `10m`            |
-| `-workers` | TLC threads. With more than one, the steps shown may not be the fewest | `1`              |
+| `-workers` | How many threads TLC can use. The result is the same with any number    | all processors   |
 | `-github`  | Also write what is wrong as annotations for GitHub Actions             |                  |
 | `-spec`    | Keep the generated TLA+ of one package in this directory               |                  |
 

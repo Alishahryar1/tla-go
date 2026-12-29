@@ -159,7 +159,8 @@ func parse(ctx context.Context, args []string, stderr io.Writer) (*options, erro
 	flags.StringVar(&opts.check.Jar, "tlc", os.Getenv("TLA2TOOLS_JAR"),
 		"path to tla2tools.jar (default $TLA2TOOLS_JAR)")
 	flags.StringVar(&opts.check.SpecDir, "spec", "", "keep the generated TLA+ in this directory")
-	flags.IntVar(&opts.check.Workers, "workers", 1, "TLC threads; with more than 1 the trace may not be the shortest")
+	flags.IntVar(&opts.check.Workers, "workers", 0,
+		"how many threads TLC can use, which only matters for large models (default one for each processor)")
 	flags.BoolVar(&opts.github, "github", false, "also write what is wrong as annotations for GitHub Actions")
 	flags.DurationVar(&opts.timeout, "timeout", defaultTimeout, "give up on a package after this long")
 
