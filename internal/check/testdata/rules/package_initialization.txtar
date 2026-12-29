@@ -172,7 +172,7 @@ package b
 
 import ("p/registry"; "runtime")
 
-var home = runtime.Version()
+var home = runtime.GOROOT()
 func init() { registry.Add("b") }
 -- with code without a model --
 //want unsupported
@@ -190,4 +190,4 @@ package b
 
 import ("p/registry"; "runtime")
 
-func init() { registry.Add(runtime.Version()) }
+func init() { registry.Add(runtime.GOROOT()) }

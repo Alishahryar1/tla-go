@@ -154,7 +154,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | Types             | Integers, floating-point numbers, booleans, structs, pointers, slices, arrays, maps, interfaces                                                                                                                 | Complex numbers                                 |
 | Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                                                                                                    |                                                 |
 | Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                                                                                                    |                                                 |
-| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Callers`, `KeepAlive`, `SetFinalizer`, and `Stack` of `runtime/debug`                                                                                             | Everything else                                 |
+| `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Version`, `GC`, `KeepAlive`, `SetFinalizer`, `LockOSThread`, `ReadMemStats`, `Caller`, `Callers`, `Stack`. In `runtime/debug`: `Stack`, `ReadBuildInfo`           | Everything else                                 |
 | `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`, and `Pointer` as an address that is compared with `nil` or passed to the system. A change of bytes that a string shares is an error          | Everything else                                 |
 | Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                                                                                                  |                                                 |
 | `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                                                                                                    | `Builder.Cap`                                   |
@@ -169,13 +169,13 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
-| `os`              | `Exit`, environment variables, `Expand`, `Getwd`, `TempDir`, `UserHomeDir`, `Getpid`, `Getuid`, writing to `Stdout` and `Stderr`, their `Fd`, and `Stdin` if nothing reads it. On Linux, if they are terminals  | Everything else                                 |
+| `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, writing to `Stdout` and `Stderr`, `Stdin` if nothing reads it. On Linux, if they are terminals         | Everything else                                 |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, comparing times                                                         | Formatting, parts of dates such as `Year`, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
-`container/list`, `net/url`, `path` and `sort`. Packages of the standard library that use
+`container/list`, `flag`, `net/url`, `path` and `sort`. Packages of the standard library that use
 `unsafe`, such as `os`, are not supported, except for what the table lists.
 
 Unsupported code matters only if the program can get to it. Then the check fails
@@ -201,6 +201,8 @@ left out. In invariants, unsupported code is always an error.
 - **Environment variables** are a part of the scenario. There are none at the start, so set
   what the code needs with `os.Setenv` in the model. The working directory is the root
   directory, and the user is not `root`.
+- **Arguments:** `os.Args` has only the name of the program. If the code needs more, set
+  `os.Args` in the model, before `flag.Parse`.
 - **Assembly** has no model, so packages are read with the build tag `purego`. With it, those
   for cryptography and many others use code in Go that does the same. Your own build tags
   count too, if `go env GOFLAGS` has them.
@@ -247,8 +249,9 @@ left out. In invariants, unsupported code is always an error.
   panics lack details such as the index, so do not compare those.
 - **Processors:** `runtime.NumCPU` returns 2, and so does `GOMAXPROCS` until the program
   sets it.
-- **Stack traces** have no real content: `runtime.Callers` and `debug.Stack` return
-  a placeholder.
+- **Stack traces** have no real content: `runtime.Caller`, `runtime.Callers` and
+  `debug.Stack` return a placeholder, which is the same wherever the program is.
+- **Memory:** `runtime.ReadMemStats` finds no memory in use, and `runtime.GC` does nothing.
 - **`Signal`** of a `sync.Cond` wakes the goroutine that has waited longest. That is
   what Go does, though its documentation does not promise it.
 - **`sync.Pool`** may return any of its items or a new one each time, as Go promises

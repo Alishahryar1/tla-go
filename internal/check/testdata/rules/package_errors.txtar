@@ -5,7 +5,7 @@ package p
 
 import ("fmt"; "os"; "p/b"; "slices"; "runtime/debug")
 
-var _, _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int], debug.SetMaxStack
+var _, _, _, _, _ = fmt.Sprint, os.ErrProcessDone, b.Env, slices.Sort[[]int], debug.SetMaxStack
 var xs = []int{2, 1}
 -- b/b.go --
 package b
@@ -14,7 +14,7 @@ import ("runtime"; "runtime/debug")
 
 type T struct{ n int }
 func Low(n int) int { if z := make([]complex128, n); z[0] == 1 { return 1 }; return n }
-func Env() string { return runtime.Version() }
+func Env() string { return runtime.GOROOT() }
 func Limit(n int) int { return debug.SetMaxStack(n) }
 -- in the standard library --
 //want unsupported: calling runtime/debug.SetMaxStack
@@ -37,12 +37,12 @@ func model() { slices.IndexFunc(xs, func(n int) bool { return make([]complex128,
 //tla:model
 func model() { b.Low(4) }
 -- without a model --
-//want unsupported: calling runtime.Version, which has no model
+//want unsupported: calling runtime.GOROOT, which has no model
 //at b.go
 //tla:model
 func model() { b.Env() }
 -- variable without a model --
-//want unsupported: os.Args
+//want unsupported: os.ErrProcessDone
 //at p.go
 //tla:model
-func model() { _ = os.Args }
+func model() { _ = os.ErrProcessDone }

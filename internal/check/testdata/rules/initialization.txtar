@@ -7,7 +7,7 @@ import ("context"; "errors"; "fmt"; "os"; "reflect"; "runtime"; "runtime/pprof";
 
 var _ sync.Mutex
 var _ atomic.Bool
-var _, _, _, _, _, _, _, _ = reflect.TypeOf, runtime.GC, errors.New, fmt.Sprint, strings.Map, pprof.Do, context.TODO, os.Stderr
+var _, _, _, _, _, _, _, _ = reflect.TypeOf, runtime.Breakpoint, errors.New, fmt.Sprint, strings.Map, pprof.Do, context.TODO, os.Stderr
 
 var x int
 var done bool
@@ -314,8 +314,7 @@ func model() { done = x == 5 }
 func notDone() bool { return !done }
 -- by code that is not supported --
 //want unsupported
-var stats runtime.MemStats
-func init() { runtime.ReadMemStats(&stats); x = int(stats.Alloc) }
+func init() { x, _ = runtime.MemProfile(nil, true) }
 
 //tla:model
 func model() { done = x == 5 }

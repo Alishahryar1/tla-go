@@ -1,0 +1,27 @@
+Functions: arguments flags parses defaults variables unknownFlag missingValue subcommand usage helps version build callers noCaller frames noFrames collects stacks separators programs
+-- programs --
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func quiet() *flag.FlagSet { f := flag.NewFlagSet("tool", flag.ContinueOnError); f.SetOutput(io.Discard); return f }
+func arguments() int { n := len(os.Args); os.Args = append(os.Args, "a", "bc"); return n*100 + len(os.Args)*10 + len(os.Args[2]) }
+func flags() int { os.Args = []string{"tool", "-n", "4", "-v", "x", "y"}; n, v := flag.Int("n", 1, "count"), flag.Bool("v", false, "verbose"); flag.Parse(); if !*v { return -1 }; return *n*100 + flag.NArg()*10 + len(flag.Arg(1)) }
+func parses() int { f := quiet(); n := f.Int("n", 1, ""); s := f.String("s", "", ""); x := f.Float64("d", 0, ""); if err := f.Parse([]string{"-n=0x10", "--s", "a b", "-d", "2.5", "--", "-n"}); err != nil { return -1 }; return *n*1000 + hash(*s) + int(*x*2) + f.NArg()*7 }
+func defaults() int { f := quiet(); n := f.Int("n", 5, ""); b := f.Bool("b", true, ""); if f.Parse(nil) != nil || !*b || f.NFlag() != 0 { return -1 }; return *n }
+type list []string
+func (l *list) String() string { return strings.Join(*l, ",") }
+func (l *list) Set(s string) error { if s == "" { return errors.New("empty") }; *l = append(*l, s); return nil }
+func variables() int { f := quiet(); var l list; var u uint; f.Var(&l, "l", ""); f.UintVar(&u, "u", 0, ""); err := f.Parse([]string{"-l", "a", "-l", "b", "-u", "3"}); bad := f.Parse([]string{"-l="}); if err != nil || bad == nil { return -1 }; return len(l)*10 + int(u) + hash(bad.Error()) }
+func unknownFlag() int { err := quiet().Parse([]string{"-x"}); return hash(err.Error()) }
+func missingValue() int { f := quiet(); f.Int("n", 1, ""); a, b := f.Parse([]string{"-n"}), f.Parse([]string{"-n", "z"}); return hash(a.Error()) + hash(b.Error()) }
+func subcommand() int { args := []string{"run", "-q", "file"}; f := quiet(); q := f.Bool("q", false, ""); switch args[0] { case "run": f.Parse(args[1:]) }; if !*q { return -1 }; return len(f.Arg(0)) }
+func usage() int { f := quiet(); var b strings.Builder; f.SetOutput(&b); f.Int("n", 5, "the `number` of x"); f.PrintDefaults(); return hash(b.String()) }
+func helps() int { f := quiet(); n := 0; f.Usage = func() { n++ }; if f.Parse([]string{"-h"}) != flag.ErrHelp { return -1 }; return n }
+func version() int { return hash(runtime.Version()) }
+func build() int { info, ok := debug.ReadBuildInfo(); if !ok || info.GoVersion != runtime.Version() { return -1 }; return hash(info.Main.Path) + len(info.Deps) }
+func callers() int { pc, file, line, ok := runtime.Caller(0); if !ok || pc == 0 || line == 0 { return -1 }; f := runtime.FuncForPC(pc); if !strings.Contains(f.Name(), ".") || !strings.HasSuffix(file, ".go") { return -2 }; return 1 }
+func noCaller() int { return len(runtime.FuncForPC(0).Name()) }
+func frames() int { pcs := make([]uintptr, 9); all := runtime.CallersFrames(pcs[:runtime.Callers(1, pcs)]); n := 0; for { frame, more := all.Next(); if frame.PC != 0 && frame.Function != "" && frame.Line > 0 { n = 1 }; if !more { return n } } }
+func noFrames() int { frame, more := runtime.CallersFrames(nil).Next(); if more || frame.PC != 0 { return -1 }; return len(frame.Function) }
+func collects() int { var m runtime.MemStats; m.NumForcedGC = 7; runtime.GC(); runtime.ReadMemStats(&m); debug.FreeOSMemory(); runtime.LockOSThread(); defer runtime.UnlockOSThread(); if m.HeapAlloc > 1<<40 { return -1 }; return 1 }
+func stacks() int { b := make([]byte, 1<<16); n := runtime.Stack(b, false); if n == 0 || n == len(b) { return -1 }; return runtime.Stack(nil, true) }
+func separators() int { n := 0; if os.IsPathSeparator('/') { n++ }; if os.IsPathSeparator('a') { n += 2 }; if os.IsPathSeparator(os.PathSeparator) { n += 4 }; return n }
+func programs() int { p, err := os.Executable(); name, bad := os.Hostname(); if err != nil || bad != nil || p == "" || name == "" || os.Args[0] == "" { return -1 }; return 1 }

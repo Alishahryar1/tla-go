@@ -1,6 +1,8 @@
 // Package runtime stands in for parts of the standard package in models.
 package runtime
 
+import "runtime"
+
 // exit ends the goroutine after its deferred calls. The translator knows it.
 func exit()
 
@@ -16,10 +18,12 @@ var procs = NumCPU()
 
 func GOMAXPROCS(n int) int {
 	if n <= 0 {
-		return procs
+		return atomicProcs()
 	}
 	return atomicSetProcs(n)
 }
+
+func atomicProcs() int { return procs }
 
 func atomicSetProcs(n int) int {
 	old := procs
@@ -27,12 +31,91 @@ func atomicSetProcs(n int) int {
 	return old
 }
 
-// Callers finds one caller, that no program can tell anything about.
+// GC does nothing that a program can notice, except for finalizers.
+func GC() {}
+
+// ReadMemStats finds no memory in use.
+func ReadMemStats(m *runtime.MemStats) { *m = runtime.MemStats{} }
+
+func LockOSThread()   {}
+func UnlockOSThread() {}
+
+// Version returns the version of Go in the module.
+func Version() string { return goVersion }
+
+// Callers finds one caller. All stacks are only that one place, wherever the program is.
 func Callers(skip int, pc []uintptr) int {
 	if len(pc) == 0 {
 		return 0
 	}
-	pc[0] = 1
+	pc[0] = place
+	return 1
+}
+
+const (
+	place    = 0x401000
+	function = "main.unknown"
+	file     = "/unknown.go"
+	line     = 1
+)
+
+func Caller(skip int) (pc uintptr, f string, l int, ok bool) { return place, file, line, true }
+
+var known runtime.Func
+
+// noModel stops the check.
+func noModel(what string)
+
+func FuncForPC(pc uintptr) *runtime.Func {
+	switch pc {
+	case place, place - 1:
+		return &known
+	case 0:
+		return nil
+	}
+	noModel("runtime.FuncForPC for a place that is not from Caller or Callers")
+	return nil
+}
+
+func Func_Name(f *runtime.Func) string {
+	if f == nil {
+		return ""
+	}
+	return function
+}
+
+func Func_Entry(f *runtime.Func) uintptr {
+	_ = *f
+	return place
+}
+
+func Func_FileLine(f *runtime.Func, pc uintptr) (string, int) {
+	_ = *f
+	return file, line
+}
+
+var noFrames runtime.Frames
+
+func CallersFrames(callers []uintptr) *runtime.Frames {
+	if len(callers) == 0 {
+		return &noFrames
+	}
+	return new(runtime.Frames)
+}
+
+func Frames_Next(f *runtime.Frames) (frame runtime.Frame, more bool) {
+	if f == &noFrames {
+		return runtime.Frame{}, false
+	}
+	return runtime.Frame{PC: place, Func: &known, Function: function, File: file, Line: line, Entry: place}, false
+}
+
+// Stack writes some text, but not the real stack.
+func Stack(buf []byte, all bool) int {
+	if len(buf) == 0 {
+		return 0
+	}
+	buf[0] = '?'
 	return 1
 }
 

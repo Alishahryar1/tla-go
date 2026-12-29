@@ -1,5 +1,27 @@
 // Package debug stands in for parts of the standard package in models.
 package debug
 
+import "runtime/debug"
+
 // Stack returns some text, but not the real stack.
 func Stack() []byte { return []byte{'?'} }
+
+func PrintStack() {}
+
+// FreeOSMemory does nothing that a program can notice.
+func FreeOSMemory() {}
+
+// ReadBuildInfo says what go build does for a program without version control, but no checksums
+// and settings.
+func ReadBuildInfo() (info *debug.BuildInfo, ok bool) {
+	info = &debug.BuildInfo{GoVersion: goVersion, Path: packagePath}
+	info.Main = debug.Module{Path: modulePath, Version: "(devel)"}
+	for _, m := range dependencies {
+		module := &debug.Module{Path: m[0], Version: m[1]}
+		if m[2] != "" {
+			module.Replace = &debug.Module{Path: m[2], Version: m[3]}
+		}
+		info.Deps = append(info.Deps, module)
+	}
+	return info, true
+}

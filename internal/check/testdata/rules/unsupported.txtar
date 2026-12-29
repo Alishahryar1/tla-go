@@ -33,8 +33,8 @@ var target any
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); errors.As(errors.New("a"), target) }
 -- function of another package as a value --
-//want unsupported: calling runtime.GC
-var f = runtime.GC
+//want unsupported: calling runtime.Breakpoint
+var f = runtime.Breakpoint
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); f() }
@@ -43,7 +43,7 @@ func model() { mu.Lock(); mu.Unlock(); f() }
 var i any = new(runtime.Error)
 
 //tla:model
-func model() { mu.Lock(); mu.Unlock(); if i != nil { runtime.GC() } }
+func model() { mu.Lock(); mu.Unlock(); if i != nil { runtime.Breakpoint() } }
 -- recursion in an invariant --
 //want unsupported: recursion in an invariant
 func down(n int) bool { return n == 0 || down(n-1) }
@@ -121,7 +121,7 @@ func inv() bool { for i := range 2 { x = i }; return true }
 func model() { mu.Lock(); mu.Unlock(); x = 1 }
 -- other package --
 //want unsupported: which has no model
-func now() { runtime.GC() }
+func now() { runtime.Breakpoint() }
 
 //tla:model
 func model() { mu.Lock(); mu.Unlock(); now() }

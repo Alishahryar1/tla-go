@@ -218,8 +218,8 @@ func isShim(function *ssa.Function) bool {
 }
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
-// replacement uses, so that it takes care of races itself. What packages bytes, binary, slog, sort
-// and reflect work on belongs to their callers, and so do what is printed or shown as text, what a
+// replacement uses, so that it takes care of races itself. What packages bytes, binary, slog, sort,
+// runtime and reflect work on belongs to their callers, and so do what is printed or shown as text, what a
 // builtin changes in a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
 	if !isShim(function) || isPrinter(function) || isShower(function) || runsBuiltin(function) {
@@ -230,7 +230,7 @@ func usesOwnMemory(function *ssa.Function) bool {
 		return isAtomic(function)
 	}
 
-	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort},
+	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort, pathRuntime},
 		func(path string) bool { return inPackage(function, shimPath+path) })
 }
 
@@ -368,7 +368,7 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 func shimmed() []string {
 	return append(selfContained(),
 		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
-		"context", "runtime", "runtime/debug")
+		pathRuntime, pathDebug, "context")
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others

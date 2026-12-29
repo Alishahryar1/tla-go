@@ -58,6 +58,8 @@ const (
 	pathSig     = "crypto/internal/boring/sig"
 	pathConst   = "crypto/internal/constanttime"
 	pathTime    = "time"
+	pathRuntime = "runtime"
+	pathDebug   = "runtime/debug"
 )
 
 // The booleans of TLA+.
