@@ -228,7 +228,7 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 		return "", true
 	case "readClock", "nanosecond":
 		return c.readTime(cur, call, name, arg(0)), true
-	case "mark", "elapse":
+	case "mark", "elapse", "limit":
 		return c.changeClock(cur, name, arg(0)), true
 	case dateCall:
 		return c.bind(cur, call, c.date(cur, call)), true
@@ -324,9 +324,11 @@ func (u *clockUse) comes(moment string) {
 
 func literalInt(num int64) string { return intLiteral(constant.MakeInt64(num)) }
 
-// changeClock marks a deadline, or moves the clock to one.
+// changeClock marks a deadline, moves the clock to one or, with a duration, notes a limit.
 func (c *compiler) changeClock(cur *run, name, moment string) string {
 	switch {
+	case name == "limit":
+		return c.learnt(cur, moment)
 	case name == "elapse":
 		// Others notice that, so it has to be a step of its own, see plainOps.
 		if cur.mode == stepping && cur.atomic == 0 {
@@ -394,8 +396,17 @@ func clockValue(name string, cur *run, arg func(int) string) (string, bool) {
 // learn notes a duration, the result of inst, that is multiplied, divided or shifted:
 // the program can compare the time that something took with it.
 func (c *compiler) learn(cur *run, inst *ssa.BinOp, duration string) string {
-	if !c.uses.clock.used || cur.mode != stepping || !isDuration(inst.Type()) ||
-		!slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, inst.Op) || onlyConverts(inst) {
+	if !isDuration(inst.Type()) || onlyConverts(inst) ||
+		!slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, inst.Op) {
+		return ""
+	}
+
+	return c.learnt(cur, duration)
+}
+
+// learnt adds a duration to those that the clock knows.
+func (c *compiler) learnt(cur *run, duration string) string {
+	if !c.uses.clock.used || cur.mode != stepping {
 		return ""
 	}
 

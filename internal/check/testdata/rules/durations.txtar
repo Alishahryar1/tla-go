@@ -1,0 +1,65 @@
+-- header --
+package p
+
+import "time"
+
+type wait time.Duration
+-- a limit of another type --
+//want panic: late
+type server struct { limit wait }
+//tla:model
+func model() {
+	s := server{limit: wait(5*time.Second)}
+	start := time.Now()
+	if wait(time.Since(start)) > s.limit { panic("late") }
+}
+-- a limit in a variable of another type --
+//want panic: late
+var limit = wait(5*time.Second)
+//tla:model
+func model() { start := time.Now(); if time.Since(start) >= time.Duration(limit) { panic("late") } }
+-- a loop that comes back --
+//want ok
+//tla:model
+func model() {
+	last, idle := time.Now(), wait(5*time.Second)
+	for now := range time.NewTicker(time.Second).C { if wait(now.Sub(last)) > idle { last = now } }
+}
+-- comparing two distances --
+//want panic: longer
+//tla:model
+func model() {
+	a := time.Now(); time.Sleep(time.Second)
+	b := time.Now(); time.Sleep(time.Second)
+	if wait(time.Since(b)) > wait(b.Sub(a)) { panic("longer") }
+}
+-- waiting for what is left --
+//want ok
+//tla:model
+func model() {
+	end := time.Now().Add(5*time.Second)
+	time.Sleep(time.Second)
+	left := wait(time.Until(end))
+	time.Sleep(time.Duration(left))
+	if time.Now().Before(end) { panic("early") }
+}
+-- a race through a pointer of another type --
+//want data race
+//tla:model
+func model() { var d time.Duration; go func() { *(*wait)(&d) = 5 }(); _ = d }
+-- a parsed limit --
+//want panic: late
+//tla:model
+func model() {
+	limit, err := time.ParseDuration("-1.5h")
+	start := time.Now()
+	if err == nil && time.Since(start) >= -limit { panic("late") }
+}
+-- a parsed limit of two parts --
+//want panic: late
+//tla:model
+func model() {
+	limit, _ := time.ParseDuration("1m30s")
+	start := time.Now()
+	if time.Since(start) >= limit { panic("late") }
+}

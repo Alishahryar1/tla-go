@@ -110,7 +110,7 @@ func (r *reader) entries(typ *types.Map, val string, depth int) (string, bool) {
 
 // method calls the method of val that returns its text.
 func (r *reader) method(typ types.Type, val string) (string, bool) {
-	if isDuration(typ) || isMoment(typ) { // theirs only read the value
+	if ofTime(typ) { // theirs only read the value
 		return "", true
 	}
 

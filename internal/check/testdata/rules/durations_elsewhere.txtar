@@ -1,0 +1,47 @@
+Only the source of a package tells what its types are defined as.
+-- header --
+package p
+
+import ("time"; "p/conf")
+-- conf/conf.go --
+package conf
+
+import . "p/base"
+import . "time"
+
+type Alias = Wait
+type Chained Alias
+type hidden Duration
+type Config struct { Idle hidden; Other *Chained }
+type Count int64
+-- base/base.go --
+package base
+
+import "time"
+
+type Wait time.Duration
+-- a type of another package --
+//want panic: late
+var limit = conf.Chained(5*time.Second)
+//tla:model
+func model() { start := time.Now(); if time.Since(start) >= time.Duration(limit) { panic("late") } }
+-- a type that only a field has --
+//want panic: late
+var config = conf.Config{Idle: 5000000000}
+//tla:model
+func model() { start := time.Now(); if time.Since(start) >= time.Duration(config.Idle) { panic("late") } }
+-- a pointer to a type of another package --
+//want panic: late
+//tla:model
+func model() { d := 5*time.Second; c := conf.Config{Other: (*conf.Chained)(&d)}; start := time.Now(); if time.Since(start) >= time.Duration(*c.Other) { panic("late") } }
+-- a type defined as one of another package --
+//want panic: late
+type mine conf.Alias
+var limit = mine(5*time.Second)
+//tla:model
+func model() { start := time.Now(); if time.Since(start) >= time.Duration(limit) { panic("late") } }
+-- a type that is not a duration --
+//want ok
+var n, _ = conf.Count(1<<40), time.Second
+//tla:model
+func model() { p := (*int64)(&n); *p += 3; if n != 1<<40+3 { panic("another number") } }

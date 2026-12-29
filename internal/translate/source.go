@@ -70,6 +70,12 @@ func (g graph) read(paths []string, language string) []*packages.Package {
 
 	all.Wait()
 
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		if src.pkgs[pkg.PkgPath].checked {
+			src.findDurations(pkg)
+		}
+	})
+
 	return pkgs
 }
 

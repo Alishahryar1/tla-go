@@ -62,7 +62,23 @@ const (
 
 func isTime(typ types.Type, name string) bool { return isNamed(typ, pathTime, name) }
 
-func isDuration(typ types.Type) bool { return isTime(typ, "Duration") }
+// ofTime reports whether typ is a duration or a time of package time itself, with its methods.
+func ofTime(typ types.Type) bool { return isTime(typ, "Duration") || isTime(typ, "Time") }
+
+// isDuration reports whether typ is time.Duration or a type that is defined as that. A pointer to
+// one can become a pointer to the other, so both are the same in memory.
+func isDuration(typ types.Type) bool {
+	if isTime(typ, "Duration") {
+		return true
+	}
+
+	named, ok := types.Unalias(typ).(*types.Named)
+	if !ok || named.Obj().Parent() == nil {
+		return false
+	}
+
+	return named.Obj().Parent().Lookup(durationMark(named.Obj())) != nil
+}
 
 // durationLiteral returns the duration known, if its seconds are in range.
 func durationLiteral(known *ssa.Const) (string, bool) {

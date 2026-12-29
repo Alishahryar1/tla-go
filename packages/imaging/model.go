@@ -9,7 +9,7 @@ import (
 
 // Model inverts an image, which imaging does with several goroutines.
 //
-// want 844 states
+// want 845 states
 //
 //tla:model
 func Model() {
