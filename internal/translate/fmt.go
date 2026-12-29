@@ -521,7 +521,7 @@ func (f *formatter) resultError() string {
 	case 1:
 		return fmt.Sprintf("\treturn &wrapError{text, %s}\n", f.wrapped[0])
 	default:
-		return fmt.Sprintf("\treturn &wrapErrors{text, notNil([]error{%s})}\n", strings.Join(f.wrapped, ", "))
+		return fmt.Sprintf("\treturn &wrapErrors{text, atomicNotNil([]error{%s})}\n", strings.Join(f.wrapped, ", "))
 	}
 }
 

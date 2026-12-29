@@ -30,7 +30,10 @@ func File_Fd(f *os.File) uintptr {
 	return uintptr(number - 1)
 }
 
-func File_Write(f *os.File, b []byte) (n int, err error) { return len(b), nil }
+func File_Write(f *os.File, b []byte) (n int, err error) {
+	errors.Read(b)
+	return len(b), nil
+}
 
 func File_WriteString(f *os.File, s string) (n int, err error) { return len(s), nil }
 

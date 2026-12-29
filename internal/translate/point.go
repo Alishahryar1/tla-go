@@ -299,6 +299,8 @@ func shimStep(oper Op, instr ssa.Instruction) string {
 		return printText(oper, instr)
 	case isShower(function) && oper == Read:
 		return "read what package fmt shows"
+	case inPackage(function, shimPath+pathSort), inPackage(function, shimPath+pathReflLit):
+		return sortText(oper)
 	case inReflect(function):
 		return reflectText(oper)
 	case oper == Write:

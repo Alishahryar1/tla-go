@@ -274,3 +274,17 @@ func model() {
 	y += x
 	mu.Unlock()
 }
+-- sorting --
+package p
+
+import "sort"
+
+var x = []int{2, 1}
+
+//tla:model
+func model() {
+	done := make(chan bool)
+	go func() { _ = x[0]; close(done) }()
+	sort.Slice(x, func(i, j int) bool { return i > j })
+	<-done
+}

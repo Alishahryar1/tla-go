@@ -175,7 +175,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
-`container/list`, `flag`, `net/url` and `io`. Packages of the standard library that use
+`container/list`, `net/url`, `path` and `sort`. Packages of the standard library that use
 `unsafe`, such as `os`, are not supported, except for what the table lists.
 
 Unsupported code matters only if the program can get to it. Then the check fails

@@ -148,3 +148,8 @@ func model() { go func() { n.list[1] = 3 }(); _ = fmt.Sprint(n) }
 type node struct { list []int }
 //tla:model
 func model() { n := node{[]int{1, 2}}; go func() { n.list[1] = 3 }(); fmt.Printf("%q", []any{n}) }
+-- race with bytes that are written to the terminal --
+//want data race
+var text = []byte("ab")
+//tla:model
+func model() { go func() { text[0] = 'c' }(); _, _ = os.Stdout.Write(text) }

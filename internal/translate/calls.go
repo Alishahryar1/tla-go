@@ -92,7 +92,7 @@ func newGenerator(pkgs []*packages.Package, inLibrary func(path string) bool) *g
 		shown:     0,
 		inLibrary: inLibrary,
 		ignored:   map[*ast.CallExpr]bool{},
-		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}},
+		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}, pathSort: {}},
 		redirects: slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return imports(pkg.Types, pathSlog) }),
 	}
 	for _, pkg := range pkgs {
@@ -258,6 +258,8 @@ func (g *generator) callKnown(req *request, method *types.Func) (string, string)
 		return pathSync, ""
 	case "sync.OnceValue", "sync.OnceValues":
 		return pathSync, g.callOnce(req)
+	case "sort.Slice", "sort.SliceStable", "sort.SliceIsSorted":
+		return g.callSort(req, method), ""
 	}
 
 	form, ok := formatOf(method)
@@ -384,6 +386,30 @@ func (g *generator) callOnce(req *request) string {
 	fmt.Fprintf(out, "\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", typ, vals)
 
 	return ""
+}
+
+// callSort writes a function that does what one of package sort does with a slice of any type. It
+// returns the package that this is in, or nothing if the call does not show the type.
+func (g *generator) callSort(req *request, method *types.Func) string {
+	if len(req.call.Args) == 1 { // the results of a call
+		return ""
+	}
+
+	typ := g.typeOf(req.call.Args[0])
+	if !req.knows(typ) || !isSlice(typ) {
+		return ""
+	}
+
+	result, give := "", ""
+	if sig := method.Signature(); sig.Results().Len() > 0 {
+		result, give = " bool", "return "
+	}
+
+	fmt.Fprintf(g.src[pathSort],
+		"func %s(items any, less func(i, j int) bool)%s {\n\t%ssort%s([]%s(items.(%s)), less)\n}\n\n",
+		req.name, result, give, method.Name(), g.alias(sliceType(typ).Elem()), g.alias(typ))
+
+	return pathSort
 }
 
 // digits returns an expression for the text of the number val of type typ.

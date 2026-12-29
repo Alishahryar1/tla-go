@@ -40,13 +40,14 @@ func (e *joinError) Error() string {
 func (e *joinError) Unwrap() []error { return e.errs }
 
 func Join(errs ...error) error {
-	if errs = notNil(errs); len(errs) == 0 {
+	if errs = atomicNotNil(errs); len(errs) == 0 {
 		return nil
 	}
 	return &joinError{errs}
 }
 
-func notNil(errs []error) []error {
+// atomicNotNil copies the errors of a slice, which can belong to the program.
+func atomicNotNil(errs []error) []error {
 	n := 0
 	for _, err := range errs {
 		if err != nil {
@@ -262,7 +263,7 @@ func errorWith(text string, wrapped []error) error {
 	case 1:
 		return &wrapError{text, wrapped[0]}
 	}
-	return &wrapErrors{text, notNil(wrapped)}
+	return &wrapErrors{text, atomicNotNil(wrapped)}
 }
 
 // nextVerb returns the text before the first verb of format, its flags, width and precision, its
@@ -431,6 +432,9 @@ func unseen(any) string { return "" }
 
 // atomicBytes returns the text in b, for %s.
 func atomicBytes(b []byte) string { return string(b) }
+
+// Read only reads b, for package os. No other goroutine may change it then.
+func Read(b []byte) { atomicBytes(b) }
 
 // basicText returns the text of a number, string or boolean, and stringText that
 // of a string. The check fails for other values. The translator knows them.

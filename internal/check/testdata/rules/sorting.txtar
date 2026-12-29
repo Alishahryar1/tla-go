@@ -1,0 +1,27 @@
+Programs that sort slices with package sort.
+-- header --
+package p
+
+import "sort"
+
+var x = []int{2, 1}
+var done = make(chan bool)
+func less(i, j int) bool { return i > j }
+-- sorting what another goroutine reads --
+//want data race
+func sorts(v []int) { sort.Slice(v, less); close(done) }
+//tla:model
+func model() { go sorts(x); _ = x[0]; <-done }
+-- sorting what another goroutine reads, in a generic function --
+//want data race
+func sorts[T any](v []T) { sort.Slice(v, less); close(done) }
+//tla:model
+func model() { go sorts(x); _ = x[0]; <-done }
+-- sorting two slices at the same time --
+//want ok
+//tla:model
+func model() { y := []int{2, 1}; go func() { sort.Slice(x, less); close(done) }(); sort.Slice(y, less); <-done; if x[0] != 1 || y[0] != 1 { panic("wrong") } }
+-- sorting what is no slice --
+//want panic
+//tla:model
+func model() { sort.Slice(x[0], less) }

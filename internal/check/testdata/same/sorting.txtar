@@ -1,0 +1,22 @@
+Functions: numbers texts structs stable sorted generic unknown named few many panics inGoroutine paths secrets
+-- programs --
+type entry struct { rank int; name string; tags [2]string }
+type entries []entry
+func code(n int, more ...int) int { for _, m := range more { n = (n*31 + m) % 100003 }; return n }
+func some() entries { return entries{{2, "a", [2]string{"x", ""}}, {1, "b", [2]string{"", "y"}}, {2, "c", [2]string{"z", ""}}, {1, "d", [2]string{}}} }
+func coded(list []entry) int { n := 0; for _, e := range list { n = code(n, e.rank, int(e.name[0]), len(e.tags[0]), len(e.tags[1])) }; return n }
+func numbers() int { x := []int{3, 1, 2}; sort.Slice(x, func(i, j int) bool { return x[i] < x[j] }); return code(0, x...) }
+func texts() int { x := []string{"b", "", "a"}; sort.Slice(x, func(i, j int) bool { return x[i] > x[j] }); return len(x[2]) + int(x[0][0])*10 }
+func structs() int { x := some(); sort.Slice(x, func(i, j int) bool { return x[i].name > x[j].name }); return coded(x) }
+func stable() int { x := some(); sort.SliceStable(x, func(i, j int) bool { return x[i].rank < x[j].rank }); return coded(x) }
+func sorted() int { x := []int{1, 2, 2}; n := 0; less := func(i, j int) bool { return x[i] < x[j] }; if sort.SliceIsSorted(x, less) { n++ }; x[0] = 5; if sort.SliceIsSorted(x, less) { n += 2 }; return n }
+func by[T any, S ~[]T](x S, less func(a, b T) bool) bool { f := func(i, j int) bool { return less(x[i], x[j]) }; sort.Slice(x, f); sort.SliceStable(x, f); return sort.SliceIsSorted(x, f) }
+func generic() int { x := []int{3, 1, 2}; y := some(); if !by(x, func(a, b int) bool { return a < b }) || !by(y, func(a, b entry) bool { return a.name > b.name }) { return -1 }; return code(coded(y), x...) }
+func unknown() int { var v any = []*int{new(int), nil}; x := v.([]*int); sort.Slice(v, func(i, j int) bool { return x[i] == nil }); if x[0] != nil || x[1] == nil { return -1 }; return *x[1] }
+func named() int { f := sort.Slice; x := []uint8{1, 2}; f(x, func(i, j int) bool { return x[i] > x[j] }); return int(x[0])*10 + int(x[1]) }
+func few() int { var x []int; sort.Slice(x, nil); y := []int{4}; sort.Slice(y, nil); by(x, nil); by(y, nil); return len(x)*10 + y[0] }
+func many() int { x := make([]entry, 14); for i := range x { x[i].rank = i * 5 % 3; x[i].name = string(rune('a' + i)) }; sort.Slice(x, func(i, j int) bool { return x[i].rank < x[j].rank }); return coded(x) }
+func panics() (n int) { defer func() { if _, ok := recover().(error); ok { n = 1 } }(); sort.Slice(5, func(i, j int) bool { return true }); return 0 }
+func inGoroutine() int { x := []int{2, 1}; done := make(chan bool); go func() { sort.Slice(x, func(i, j int) bool { return x[i] < x[j] }); close(done) }(); <-done; return x[0]*10 + x[1] }
+func paths() int { n := 0; for _, s := range []string{"/a/b.go", "b", "", "/", "a/", "a/../b/./c"} { n = code(n, len(path.Base(s)), len(path.Dir(s)), len(path.Ext(s)), len(path.Clean(s))); dir, file := path.Split(s); n = code(n, len(dir), len(file)) }; return n }
+func secrets() int { a, b := []byte("ab"), []byte("ac"); n := subtle.ConstantTimeCompare(a, a)*100 + subtle.ConstantTimeCompare(a, b)*10 + subtle.ConstantTimeCompare(a, a[:1]); subtle.ConstantTimeCopy(1, a, b); return n*1000 + int(a[1])*10 + subtle.ConstantTimeSelect(1, 5, 6) + subtle.ConstantTimeEq(3, 3) }

@@ -60,3 +60,8 @@ var last error
 func model() { last = base; last = err }
 //tla:invariant
 func never() bool { _, ok := errors.AsType[*codeError](last); return !ok }
+-- race with joined errors --
+//want data race: read what errors.Join joins
+var list = []error{base}
+//tla:model
+func model() { go func() { list[0] = nil }(); _ = errors.Join(list...) }
