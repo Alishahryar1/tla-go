@@ -1,0 +1,41 @@
+Functions: parses parsesSigns parsesParts parsesMany badTexts badUnits quotes roundTrips pointers chained local values arithmetic compares inMaps inStructs prints printsWithMethod reflects generic imported throughPointers flags flagErrors large
+-- programs --
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func parsed(s string) time.Duration { d, err := time.ParseDuration(s); if err != nil { panic(err) }; return d }
+func failed(s string) int { d, err := time.ParseDuration(s); if err == nil || d != 0 { panic(s) }; return hash(err.Error()) }
+func parses() int { n := 0; for _, s := range []string{"5s", "1500ms", "2h45m", "3us", "4µs", "5μs", "6ns", "1m30s", "0"} { n = (n*7 + hash(parsed(s).String())) % 100003 }; return n }
+func parsesSigns() int { if parsed("-5s") != -5*time.Second || parsed("+5s") != 5*time.Second || parsed("-0") != 0 || parsed("+0") != 0 { return -1 }; return hash(parsed("-1h1ms").String()) }
+func parsesParts() int { n := 0; for _, s := range []string{"1.5h", ".5s", "5.s", "0.10000000001h", "1.234567s", "0.000000001s", "0.25ms", "1.0ns"[:1] + "ns"} { n = (n*7 + hash(parsed(s).String())) % 100003 }; return n }
+func parsesMany() int { return hash(parsed("1h1m1s1ms1us1ns").String()) + int(parsed("3s3s")/time.Second) }
+func badTexts() int { n := 0; for _, s := range []string{"", "3", "-", "s", ".", "-.", ".s", "+.s", "1h-1m", " 1s"} { n = (n*7 + failed(s)) % 100003 }; return n }
+func badUnits() int { n := 0; for _, s := range []string{"1d", "1.5 h", "1S", "3000000x", "1µ"} { n = (n*7 + failed(s)) % 100003 }; return n }
+func quotes() int { n := 0; for _, s := range []string{"é", "a\"b", "a\\b", "\x01\x7f", "\xff", "\xffab", "\uFFFD", "日"} { n = (n*7 + failed(s)) % 100003 }; return n }
+func roundTrips() int { for _, d := range []time.Duration{0, 1, 1500, time.Hour + 5, -time.Minute, 1234567890} { if parsed(d.String()) != d { return -1 } }; return 1 }
+type wait time.Duration
+type other wait
+type named time.Duration
+func (n named) String() string { return "<" + time.Duration(n).String() + ">" }
+func pointers() int { d := time.Second; p := (*wait)(&d); *p += wait(time.Minute); return int(d / time.Second) }
+func chained() int { d := 3 * time.Second; p := (*other)(&d); q := (*wait)(p); *q *= 2; return int(*p / other(time.Second)) }
+func local() int { type limit time.Duration; d := time.Minute; l := (*limit)(&d); *l /= 2; return int(d / time.Second) }
+func values() int { w := wait(90 * time.Second); return int(w/wait(time.Second)) + int(time.Duration(w).Minutes()*2) + int(int64(w)%7) }
+func arithmetic() int { a, b := wait(7*time.Second), wait(2*time.Second); n := int(a/b)*100 + int(a%b/wait(time.Second))*10; a -= b; a++; if a > 5*wait(time.Second) { n++ }; return n + int(-a/1000000000) }
+func compares() int { a, b := wait(5), wait(6); if a == b || a > b || !(a < b) || wait(time.Hour) < b { return -1 }; return int(max(a, b)) }
+func inMaps() int { m := map[wait]int{wait(time.Second): 1, 5: 2}; return m[1000000000]*10 + m[wait(5)] }
+func inStructs() int { type config struct { idle, busy wait; all []wait }; a, b := config{1, wait(time.Hour), nil}, config{idle: 1}; b.busy = wait(60 * time.Minute); b.all = append(b.all, a.busy, 3); if a.busy != b.busy { return -1 }; return int(b.all[0]/wait(time.Minute)) + int(b.all[1]) + len(a.all) }
+func prints() int { w := wait(1500 * time.Millisecond); return hash(fmt.Sprintf("%v %d %x %v|%+v", w, w, w, []any{w}, struct{ W wait }{w})) }
+func printsWithMethod() int { n := named(time.Second); return hash(fmt.Sprint(n) + fmt.Sprintf("%s %v %d", n, []named{n}, n)) }
+func reflects() int { w := wait(2 * time.Second); v := reflect.ValueOf(&w).Elem(); v.SetInt(v.Int() + 5); if v.Kind() != reflect.Int64 || v.Type().Name() != "wait" { return -1 }; return int(w - wait(2*time.Second)) }
+func sum[T ~int64](list ...T) (total T) { for _, x := range list { total += x }; return total }
+func generic() int { return int(sum(wait(time.Second), wait(time.Hour))/wait(time.Second)) + int(sum[int64](1, 2)) }
+func imported() int { d := time.Second; p := (*conf.Timeout)(&d); *p *= 3; return int(d/time.Second) + int(conf.Default/conf.Timeout(time.Second)) }
+func throughPointers() int { var t conf.Timeout; if t.Set("2m") != nil || t.Set("x") == nil { return -1 }; return int(time.Duration(t) / time.Second) }
+func flags() int { f := flag.NewFlagSet("x", flag.ContinueOnError); d := f.Duration("d", time.Second, "wait"); var e time.Duration; f.DurationVar(&e, "e", time.Hour, ""); if err := f.Parse([]string{"-d", "3s"}); err != nil { return -1 }; return int(*d/time.Second)*10 + int(e/time.Hour) + hash(f.Lookup("d").Value.String()+f.Lookup("d").DefValue) }
+func flagErrors() int { f := flag.NewFlagSet("x", flag.ContinueOnError); var b strings.Builder; f.SetOutput(&b); f.Duration("d", time.Second, "how long to wait"); err := f.Parse([]string{"-d", "soon"}); if err == nil { return -1 }; return hash(err.Error()) + hash(b.String()) }
+func large() int { return hash(parsed("400000h").String()) + int(parsed("400000h")/time.Hour) }
+-- conf/conf.go --
+package conf
+import "time"
+type Timeout time.Duration
+const Default = Timeout(4 * time.Second)
+func (t *Timeout) Set(s string) error { d, err := time.ParseDuration(s); *t = Timeout(d); return err }

@@ -495,7 +495,7 @@ func onlyReads(typ types.Type, printer *ssa.Function) bool {
 
 	ofLog := printer.Pkg != nil && printer.Pkg.Pkg.Path() == shimPath+pathSlog
 
-	return isDuration(typ) || isMoment(typ) || ofLog && (isNamed(typ, pathSlog, "Attr") || isNamed(typ, pathSlog, "Value"))
+	return ofTime(typ) || ofLog && (isNamed(typ, pathSlog, "Attr") || isNamed(typ, pathSlog, "Value"))
 }
 
 // describeCall names what call calls as the source would.

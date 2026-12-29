@@ -171,7 +171,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
 | `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, writing to `Stdout` and `Stderr`, `Stdin` if nothing reads it. On Linux, if they are terminals         | Everything else                                 |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
-| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, comparing times                                                         | Formatting, parts of dates such as `Year`, `==` |
+| `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, `ParseDuration`, comparing times                                        | Formatting, parts of dates such as `Year`, `==` |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as

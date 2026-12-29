@@ -78,6 +78,9 @@ func farthest(forward bool) time.Duration
 // mark makes the clock stop at d and right after it.
 func mark(d time.Duration)
 
+// limit notes that the program can compare the time that something took with d.
+func limit(d time.Duration)
+
 // deadline returns when something that takes d from now on ends.
 func deadline(d time.Duration) time.Duration
 
@@ -477,6 +480,130 @@ func decimals(d, unit time.Duration, digits int) string {
 		text = "0" + text
 	}
 	return whole + "." + text
+}
+
+type parseDurationError struct{ message, value string }
+
+func (e *parseDurationError) Error() string { return "time: " + e.message + " " + quote(e.value) }
+
+// quote is that of Go.
+func quote(s string) string {
+	const hex = "0123456789abcdef"
+	text := "\""
+	for i, c := range s {
+		switch {
+		case c == '"' || c == '\\':
+			text += "\\" + string(c)
+		case ' ' <= c && c < 0x80:
+			text += string(c)
+		default:
+			width := len(string(c))
+			if c == 0xFFFD && (i+2 >= len(s) || s[i:i+3] != string(c)) {
+				width = 1
+			}
+			for j := 0; j < width; j++ {
+				text += `\x` + string(hex[s[i+j]>>4]) + string(hex[s[i+j]&15])
+			}
+		}
+	}
+	return text + "\""
+}
+
+func unitOf(name string) time.Duration {
+	switch name {
+	case "ns":
+		return time.Nanosecond
+	case "us", "\u00b5s", "\u03bcs":
+		return time.Microsecond
+	case "ms":
+		return time.Millisecond
+	case "s":
+		return time.Second
+	case "m":
+		return time.Minute
+	case "h":
+		return time.Hour
+	}
+	return 0
+}
+
+func isDigit(c byte) bool { return '0' <= c && c <= '9' }
+
+// digits returns how many digits s starts with.
+func digits(s string) int {
+	n := 0
+	for n < len(s) && isDigit(s[n]) {
+		n++
+	}
+	return n
+}
+
+func ParseDuration(s string) (time.Duration, error) {
+	rest, negative := s, false
+	if rest != "" && (rest[0] == '-' || rest[0] == '+') {
+		negative = rest[0] == '-'
+		rest = rest[1:]
+	}
+	if rest == "0" {
+		return 0, nil
+	}
+	if rest == "" {
+		return 0, &parseDurationError{"invalid duration", s}
+	}
+	var sum time.Duration
+	for rest != "" {
+		n := digits(rest)
+		whole, part := rest[:n], ""
+		rest = rest[n:]
+		if rest != "" && rest[0] == '.' {
+			n = digits(rest[1:])
+			part = rest[1 : n+1]
+			rest = rest[n+1:]
+		}
+		if whole == "" && part == "" {
+			return 0, &parseDurationError{"invalid duration", s}
+		}
+		n = 0
+		for n < len(rest) && rest[n] != '.' && !isDigit(rest[n]) {
+			n++
+		}
+		if n == 0 {
+			return 0, &parseDurationError{"missing unit in duration", s}
+		}
+		unit := unitOf(rest[:n])
+		if unit == 0 {
+			return 0, &parseDurationError{"unknown unit " + quote(rest[:n]) + " in duration", s}
+		}
+		rest = rest[n:]
+		sum += amount(whole, part, unit)
+	}
+	limit(sum)
+	if negative {
+		return -sum, nil
+	}
+	return sum, nil
+}
+
+// amount returns the number that has these digits before and after the point, in units.
+// It adds, as the program does not know the products, but the clock would learn them.
+func amount(whole, part string, unit time.Duration) time.Duration {
+	var d time.Duration
+	for i := 0; i < len(whole); i++ {
+		d *= 10
+		for range whole[i] - '0' {
+			d += unit
+		}
+	}
+	for i := 0; i < len(part); i++ {
+		if unit%10 != 0 {
+			noModel("time.ParseDuration with a part of a nanosecond")
+		}
+		unit /= 10
+		for range part[i] - '0' {
+			d += unit
+		}
+	}
+	return d
 }
 
 // itoa returns n in decimal. The translator knows it.

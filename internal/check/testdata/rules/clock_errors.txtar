@@ -26,17 +26,6 @@ var c = make(chan int)
 var never bool
 //tla:model
 func model() { x = time.Now().Year() }
--- a pointer to a type made from a duration --
-//want error: converting
-
-import ("sync"; "time")
-
-var mu sync.Mutex
-var x int
-var c = make(chan int)
-var never bool
-//tla:model
-func model() { type stamp time.Duration; d := time.Second; p := (*stamp)(&d); _ = p; x = 1 }
 -- clock out of range --
 //want ErrRange
 

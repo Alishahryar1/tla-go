@@ -554,10 +554,29 @@ func (c *compiler) checkSum(instr *ssa.BinOp) {
 // one that is not the current time.
 func keepsOld(val, from ssa.Value) bool { return !isFresh(from) && !onlyCompared(val) }
 
+// keepsDuration reports whether inst only changes the type of a duration.
+func keepsDuration(inst *ssa.ChangeType) bool {
+	return isDuration(inst.Type()) && isDuration(inst.X.Type())
+}
+
+// madeBy returns the call that val, a duration of any type, is the result of, or nil.
+func madeBy(val ssa.Value) *ssa.Call {
+	for {
+		change, ok := val.(*ssa.ChangeType)
+		if !ok || !keepsDuration(change) {
+			call, _ := val.(*ssa.Call)
+
+			return call
+		}
+
+		val = change.X
+	}
+}
+
 // isGap reports whether val is the time between two moments.
 func isGap(val ssa.Value) bool {
-	call, ok := val.(*ssa.Call)
-	if !ok {
+	call := madeBy(val)
+	if call == nil {
 		return false
 	}
 
@@ -585,6 +604,12 @@ func (c *compiler) checkGap(gap ssa.Value) {
 		case *ssa.Call:
 			if sleepsFor(use, gap) {
 				c.uses.clock.exact = true
+
+				continue
+			}
+		case *ssa.ChangeType:
+			if keepsDuration(use) {
+				c.checkGap(use)
 
 				continue
 			}
@@ -616,9 +641,9 @@ func (c *compiler) comparesGap(inst *ssa.BinOp, gap ssa.Value) bool {
 // sleepsFor reports whether call waits as long as gap, the result of another call,
 // at once.
 func sleepsFor(call *ssa.Call, gap ssa.Value) bool {
-	from, ok := gap.(*ssa.Call)
+	from := madeBy(gap)
 
-	return ok && calls(call, "time.Sleep") && call.Block() == from.Block() && quiet(from, call)
+	return from != nil && calls(call, "time.Sleep") && call.Block() == from.Block() && quiet(from, call)
 }
 
 // isComparison reports whether oper compares its operands.
