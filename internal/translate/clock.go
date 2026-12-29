@@ -45,12 +45,22 @@ ReadClock(m, to, lasting) == SetClock(m, to, lasting \/ (m[1][Clock].seen /\ to 
 Deadline(m, d) ==
   LET now == m[1][Clock].now IN
   IF d[1] >= 2147483646 - now[1] THEN Farthest(TRUE) ELSE AddDuration(now, d)
+\* The next multiple of a unit: a day, or a part of one. The program starts 80000 seconds after
+\* midnight.
+NextTurn(now, unit) ==
+  IF unit[1] > 0 THEN <<now[1] - ((now[1] + 80000) % unit[1]) + unit[1], 0>>
+  ELSE AddDuration(<<now[1], 0>>, <<0, (now[2] \div unit[2]) * unit[2] + unit[2]>>)
+\* The next moments at which the program may find the hour or the date that it looks for.
+FromCalendar(now) ==
+  IF CalendarCycle = 0 THEN {d \in Calendar : Longer(d, now)}
+  ELSE {<<now[1] - ((now[1] + CalendarStart - at) % CalendarCycle) + CalendarCycle, 0>> : at \in Calendar}
 Moments(m, lengths) ==
   LET clock == m[1][Clock]
       next(d) == AddDuration(d, <<0, 1>>)
       later == {d \in clock.marks : Longer(d, clock.now)} \cup
                ({Deadline(m, d) : d \in lengths} \ {Farthest(TRUE)})
   IN {clock.now} \cup later \cup {next(d) : d \in later} \cup
+     {NextTurn(clock.now, unit) : unit \in TimeUnits} \cup FromCalendar(clock.now) \cup
      (IF clock.seen \/ clock.now \in clock.marks THEN {next(clock.now)} ELSE {})
 Elapse(m, to) ==
   IF Longer(to, m[1][Clock].now) /\ to # Farthest(TRUE) THEN SetClock(m, to, FALSE) ELSE m
@@ -80,6 +90,16 @@ Gap(t, u) ==
   IF eras \notin -3..3 THEN Farthest(eras > 0)
   ELSE IF eras \notin -1..1 THEN Assert(FALSE, "` + RangeError + `")
   ELSE AddDuration(AddDuration(t[2], <<eras * HalfEra, 0>>), NegDuration(AddDuration(u[2], <<-eras * HalfEra, 0>>)))
+\* How long t is after a multiple of d since the zero time, which is in the middle of era -16.
+PastMultiple(t, d) ==
+  IF d[1] = 0 THEN <<0, t[2][2] % d[2]>>
+  ELSE LET n == d[1]
+           parts == ((t[1] + 16) % n) * ((1600 * (EraParts % n)) % n)
+       IN <<((parts % n) + (t[2][1] % n)) % n, t[2][2]>>
+Floored(t, d) == Later(t, NegDuration(PastMultiple(t, d)))
+Rounded(t, d) ==
+  LET rest == PastMultiple(t, d)
+  IN IF Longer(d, AddDuration(rest, rest)) THEN Floored(t, d) ELSE Later(Floored(t, d), d)
 \* The days until 1970 end with March, in years that start with it, so leap days come last.
 DateOf(year, month, day, hour, min, sec, nsec) ==
   LET secs == sec + nsec \div 1000000000
@@ -134,6 +154,10 @@ type clockUse struct {
 	boxed     bool // whether interfaces can hold times
 	phase     bool // whether the program looks at the nanoseconds of times
 
+	calendar calendar // the parts of dates that the program looks for
+	cycle    int64    // the nanoseconds of a day or week, if it can tell where in one a time is
+	turns    []string // the units of time in the texts and parts of dates that it looks at
+
 	limits []Limit // that came too late before
 	late   bool    // whether others may
 }
@@ -143,7 +167,9 @@ func (u *clockUse) size() int {
 		return 0
 	}
 
-	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds) + len(u.dates)
+	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds) + len(u.dates) +
+		len(u.turns) + u.calendar.size() + int(u.cycle/int64(day))
+
 	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase, u.late} {
 		if is {
 			num++
@@ -203,17 +229,18 @@ func (u *clockUse) mentionInt(num *ssa.Const) {
 
 // definitions defines what clockOperators need. The clock is at addr.
 func (u *clockUse) definitions(addr int) string {
-	lengths := slices.Sorted(slices.Values(u.lengths))
+	set := func(items []string) string { return strings.Join(slices.Sorted(slices.Values(items)), ", ") }
 
 	return fmt.Sprintf("\\* The clock, if the model has one, and the durations in the code.\n"+
-		"Clock == %d\nLengths == {%s}\nDates == {%s}\n", addr, strings.Join(lengths, ", "),
-		strings.Join(slices.Sorted(slices.Values(u.dates)), ", "))
+		"Clock == %d\nLengths == {%s}\nDates == {%s}\nTimeUnits == {%s}\n", addr, set(u.lengths),
+		set(u.dates), set(u.turns)) + u.calendar.definitions()
 }
 
 // Names of functions without a body in the replacement of package time.
 const (
-	dateCall = "date"
-	eraCall  = "era"
+	dateCall    = "date"
+	eraCall     = "era"
+	secondsCall = "seconds"
 )
 
 // clockCall translates a call of one of the functions that the replacements of
@@ -227,11 +254,11 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 		cur.top().env[call] = boolean(c.uses.clock.used && (name == "timed" || c.uses.clock.deadlines))
 
 		return "", true
-	case "needDeadlines", "counts":
+	case seesDay, seesWeek, seesAll, "needDeadlines", "counts":
 		c.uses.clock.use(call, name)
 
 		return "", true
-	case "readClock", "nanosecond":
+	case "readClock", "nanosecond", secondsCall:
 		return c.readTime(cur, call, name, arg(0)), true
 	case "mark", "elapse", "limit":
 		return c.changeClock(cur, call, name, arg(0)), true
@@ -252,7 +279,10 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 func (c *compiler) readTime(cur *run, call *ssa.Call, name, arg string) string {
 	c.uses.clock.used = true
 
-	if name == "nanosecond" {
+	switch name {
+	case secondsCall:
+		return c.bind(cur, call, c.fromInt(arg+"[2][1]"))
+	case "nanosecond":
 		c.uses.clock.phase = true
 
 		return c.bind(cur, call, c.fromInt(arg+"[2][2]"))
@@ -361,8 +391,13 @@ func (c *compiler) changeClock(cur *run, call *ssa.Call, name, moment string) st
 
 // use notes what a call that does nothing else says about the program.
 func (u *clockUse) use(call *ssa.Call, name string) {
-	if name == "needDeadlines" {
+	switch name {
+	case "needDeadlines":
 		u.used, u.deadlines = true, true
+
+		return
+	case seesDay, seesWeek, seesAll:
+		u.sees(name)
 
 		return
 	}
@@ -388,8 +423,8 @@ func clockValue(name string, cur *run, arg func(int) string) (string, bool) {
 		return cur.part(arg(0), partOffset), true
 	case "timeAt":
 		return cur.assemble([]string{arg(0), arg(1)}), true
-	case "moment", "later", "gap":
-		operator := map[string]string{"moment": "Moment", "later": "Later", "gap": "Gap"}[name]
+	case "moment", "later", "gap", "floored", "rounded":
+		operator := strings.ToUpper(name[:1]) + name[1:]
 
 		return fmt.Sprintf("%s(%s, %s)", operator, arg(0), arg(1)), true
 	case "farthest":
@@ -438,11 +473,21 @@ const readsForStart = "atomicReadClockForStart"
 // enough that later moments are as far from it as the program can tell.
 func (c *compiler) readingFor(call *ssa.Call) *ssa.Function {
 	function, _ := c.pkg.callee(&call.Call)
-	if function == nil || !isShim(function) {
-		return nil
+	if function != nil && isShim(function) {
+		return variantOf(function, call)
 	}
 
-	switch name := function.Name(); {
+	return nil
+}
+
+// variantOf returns the function of the replacement that takes the place of function in call, or
+// nil.
+func variantOf(function *ssa.Function, call *ssa.Call) *ssa.Function {
+	name, method := function.Name(), partial(function)
+
+	switch {
+	case method != "":
+		return function.Pkg.Func(cycleOf(call) + method) // or nil
 	case name != readsClock && name != "Since" && name != "Until":
 		return nil
 	case soon(call, call):
@@ -540,8 +585,10 @@ func quiet(from *ssa.Call, target ssa.Instruction) bool {
 
 // Methods of time.Time that make other values from times.
 const (
-	methodAdd = "Add"
-	methodSub = "Sub"
+	methodAdd    = "Add"
+	methodSub    = "Sub"
+	methodFormat = "Format"
+	methodRound  = "Round"
 )
 
 // comparesTimes reports whether the method of time.Time only compares times.

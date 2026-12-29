@@ -1,0 +1,152 @@
+The clock gets to the hours and days that the program looks for. It starts on a Tuesday, 14 November 2023, at 22:13:20.
+-- header --
+package p
+
+import (
+	"fmt"
+	"time"
+)
+
+var x int
+var _, _ = time.Now, fmt.Sprint
+//tla:invariant
+func zero() bool { return x == 0 }
+type config struct{ hour, day int }
+-- a certain hour --
+//want invariant
+//tla:model
+func model() { if time.Now().Hour() == 3 { x = 1 } }
+-- a certain weekday --
+//want invariant
+//tla:model
+func model() { if time.Now().Weekday() == time.Sunday { x = 1 } }
+-- an hour on a weekday --
+//want invariant
+//tla:model
+func model() { now := time.Now(); if now.Weekday() == time.Sunday && now.Hour() >= 9 && now.Hour() < 10 { x = 1 } }
+-- a time of day --
+//want invariant
+//tla:model
+func model() { h, m, _ := time.Now().Clock(); if h == 3 && m == 30 { x = 1 } }
+-- New Year --
+//want invariant
+//tla:model
+func model() { if _, m, d := time.Now().Date(); m == time.January && d == 1 { x = 1 } }
+-- a leap day --
+//want invariant
+//tla:model
+func model() { now := time.Now(); if now.Month() == time.February && now.Day() == 29 { x = 1 } }
+-- never --
+//want ok
+//tla:model
+func model() { now := time.Now(); if now.Month() == time.February && now.Day() == 30 { x = 1 } }
+-- a certain year --
+//want invariant
+//tla:model
+func model() { if time.Now().Year() >= 2038 { x = 1 } }
+-- in the past --
+//want ok
+//tla:model
+func model() { if time.Now().Year() < 2023 { x = 1 } }
+-- a case of a switch --
+//want invariant
+//tla:model
+func model() { switch time.Now().Weekday() { case time.Saturday, time.Sunday: case time.Monday: x = 1 } }
+-- an hour that is not in the code --
+//want invariant
+func load() *config { c := new(config); for range 7 { c.hour++ }; return c }
+//tla:model
+func model() { if time.Now().Hour() == load().hour { x = 1 } }
+-- a function that looks for it --
+//want invariant
+func isNight(t time.Time) bool { h := t.Hour(); return h < 6 }
+//tla:model
+func model() { if isNight(time.Now()) { x = 1 } }
+-- a function that returns it --
+//want invariant
+func hour() int { return time.Now().Hour() }
+//tla:model
+func model() { if hour() == 17 { x = 1 } }
+-- an hour that is changed --
+//want invariant
+//tla:model
+func model() { if (time.Now().Hour()+1)%24 == 8 { x = 1 } }
+-- the name of a day --
+//want invariant
+//tla:model
+func model() { if time.Now().Weekday().String() == "Sunday" { x = 1 } }
+-- an index --
+//want panic
+//tla:model
+func model() { open := []bool{false, true, true, true, true, true}; if open[time.Now().Weekday()] { return } }
+-- another day than before --
+//want invariant
+//tla:model
+func model() { a := time.Now(); if time.Now().Day() != a.Day() { x = 1 } }
+-- the start of the day --
+//want ok
+func start(t time.Time) time.Time { y, m, d := t.Date(); return time.Date(y, m, d, 0, 0, 0, 0, t.Location()) }
+//tla:model
+func model() { now := time.Now(); if at := start(now); at.After(now) || now.Sub(at) >= 24*time.Hour { x = 1 } }
+-- a name made of the date --
+//want invariant
+//tla:model
+func model() { y, m, d := time.Now().Date(); a := fmt.Sprintf("%d-%d-%d", y, m, d); y, m, d = time.Now().Date(); if fmt.Sprintf("%d-%d-%d", y, m, d) != a { x = 1 } }
+-- the next hour --
+//want invariant
+//tla:model
+func model() { a := time.Now().Truncate(time.Hour); if !time.Now().Truncate(time.Hour).Equal(a) { x = 1 } }
+-- more than can be tried --
+//want unsupported: so many different hours, minutes and seconds
+//tla:model
+func model() { h, m, s := time.Now().Clock(); if h*3600+m*60+s == 7000 { x = 1 } }
+-- every night --
+//want ok
+//tla:model
+func model() { for { time.Sleep(time.Hour); if h := time.Now().Hour(); h < 0 || h > 23 { x = 1 } } }
+-- twice on one night --
+//want invariant
+//tla:model
+func model() { done := 0; for { time.Sleep(20*time.Minute); if time.Now().Hour() == 3 { done++; if done == 3 { x = 1 } } else { done = 0 } } }
+-- once a night --
+//want ok
+//tla:model
+func model() { var last time.Time; for { time.Sleep(time.Hour); if now := time.Now(); now.Hour() == 3 { if !last.IsZero() && now.Sub(last) < 2*time.Hour { x = 1 }; last = now } } }
+-- on Sundays --
+//want invariant
+//tla:model
+func model() { sundays := 0; for { time.Sleep(12*time.Hour); if time.Now().Weekday() == time.Sunday { sundays++; if sundays == 3 { x = 1 } } else { sundays = 0 } } }
+-- a time of day as text --
+//want invariant
+//tla:model
+func model() { for { time.Sleep(time.Hour); if time.Now().Format("15") == "03" { x = 1 } } }
+-- a time of day as text that never comes --
+//want ok
+//tla:model
+func model() { for { time.Sleep(time.Hour); if time.Now().Format("15") == "24" { x = 1 } } }
+-- a new day in a loop --
+//want invariant
+//tla:model
+func model() { days, last := 0, time.Now().Truncate(24*time.Hour); for { time.Sleep(6*time.Hour); if today := time.Now().Truncate(24*time.Hour); today.After(last) { last = today; days++; if days == 3 { x = 1 }; days %= 5 } } }
+-- the start of a day in a loop --
+//want ok
+//tla:model
+func model() { for { time.Sleep(6*time.Hour); now := time.Now(); if today := now.Truncate(24*time.Hour); now.Sub(today) >= 24*time.Hour || today.Hour() != 0 { x = 1 } } }
+-- the hour of an old time --
+//want ok
+//tla:model
+func model() { for { t := time.Now(); h := t.Hour(); time.Sleep(3*time.Hour); if t.Hour() != h { x = 1 } } }
+-- the minute of the day --
+//want invariant
+func minutes(t time.Time) int { h, m, _ := t.Clock(); return h*60 + m }
+//tla:model
+func model() { if minutes(time.Now()) == 9*60+30 { x = 1 } }
+-- a text made of digits --
+//want ok
+func digits(b []byte, n int) []byte { return append(b, byte('0'+n/10), byte('0'+n%10)) }
+//tla:model
+func model() { _, m, d := time.Now().Date(); h, n, s := time.Now().Clock(); b := digits(nil, int(m)); for _, p := range []int{d, h, n, s} { b = digits(b, p) }; if len(b) != 10 { x = 1 } }
+-- the name of the month in a loop --
+//want invariant
+//tla:model
+func model() { for { time.Sleep(8*24*time.Hour); if time.Now().Format("Jan") == "Mar" { x = 1 } } }

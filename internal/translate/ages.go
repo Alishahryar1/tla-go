@@ -23,7 +23,8 @@ import (
 //   - and for what is left, only its rank among those of the other times, as the
 //     program cannot tell more by comparing times and adding durations.
 //
-// If the program looks at the nanoseconds of a time, those are not left out either.
+// If the program looks at the nanoseconds of a time, those are not left out either. If it looks at
+// the hour or the day of the week, the start of the day or week of each time counts as well.
 //
 // A gap in between times that is longer than all those durations together counts
 // as just longer, unless the program adds to old times or a ticker is as late as
@@ -118,6 +119,9 @@ Ages(times, now, grid, limit) ==
        <<Nearer(split[d][1], steps, limit),
          IF Phase THEN d[2] ELSE Cardinality({r \in rests : ~Longer(r, split[d][2])})>>])
 
+\* The start of the day that d is in, or of the week.
+CycleStart(d) == <<d[1] - ((d[1] + Before) % Cycle), 0>>
+
 FrameTimes(f) ==
   IF f.pc \notin DOMAIN FrameKinds THEN {}
   ELSE LET kinds == FrameKinds[f.pc] IN UNION {TimesIn(kinds[x], f[x]) : x \in DOMAIN kinds}
@@ -129,7 +133,7 @@ AgedView ==
   LET clock == mem[1][Clock]
       times == (UNION {TimesIn(clock.kinds[i], At(mem, i)) : i \in DOMAIN clock.kinds})
                \cup (UNION {UNION {FrameTimes(stacks[g][i]) : i \in DOMAIN stacks[g]} : g \in DOMAIN stacks})
-               \cup clock.marks \cup UnitStart(clock.now)
+               \cup clock.marks \cup UnitStart(clock.now) \cup (IF Cycle = 0 THEN {} ELSE {clock.now})
       near == TLCEval({d \in times : ~IsRemote(d)})
       grid == GridWith(Grid, clock.lengths)
       reach == Reach + Seconds(clock.lengths)
@@ -137,10 +141,13 @@ AgedView ==
       isLate(i) == LET k == KindTable[clock.kinds[i]]
                    IN k[1] = "due" /\ At(mem, i - k[2]) = Periodic /\ clock.now[1] - At(mem, i)[1] >= reach
       exact == Exact \/ \E i \in DOMAIN clock.kinds : isLate(i)
-      ages == Ages(near, clock.now, grid, IF exact THEN 1000000000 ELSE Steps(reach, grid) + 1)
+      limit == IF exact THEN 1000000000 ELSE Steps(reach, grid) + 1
+      ages == IF Cycle = 0 THEN Ages(near, clock.now, grid, limit)
+              ELSE LET all == Ages(near \cup {CycleStart(d) : d \in near}, clock.now, grid, limit)
+                   IN TLCEval([d \in near |-> <<all[d], all[CycleStart(d)]>>])
       aged == [seen |-> clock.seen, marks |-> {AgeOf(d, ages) : d \in clock.marks}, lengths |-> clock.lengths,
                read |-> clock.read, kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)},
-               phase |-> IF Phase THEN clock.now[2] ELSE 0]
+               phase |-> IF Phase THEN clock.now[2] ELSE 0, place |-> IF Cycle = 0 THEN 0 ELSE ages[clock.now]]
       agedCell(i) == IF i = Clock THEN aged ELSE Aged(clock.kinds[i], At(mem, i), ages)
       timed == {Clock} \cup DOMAIN clock.kinds
       \* The cells of a part from first to last, with ages in those of cells. Few have times, and
@@ -396,6 +403,10 @@ func (c *compiler) checkMixing(instr ssa.Instruction) {
 	switch instr := instr.(type) {
 	case *ssa.Call:
 		c.checkCall(instr)
+		c.checkDate(instr)
+		c.checkLayout(instr)
+		c.checkRounding(instr)
+		c.checkLocation(instr)
 		c.checkRandom(instr)
 	case *ssa.BinOp:
 		c.checkOperator(instr)
@@ -789,6 +800,7 @@ func (c *compiler) ageRules() string {
 		tuple(use.kinds), frameKinds, numbers(c.callKinds), numbers(anys)) +
 		fmt.Sprintf("Grid == %s\nReach == %d\nExact == %s\nPhase == %s\nPeriodic == %d\n",
 			durationText(use.grid()), use.reach(), boolean(use.exact), boolean(use.phase), periodic) +
+		cycleConstants(use.cycle) +
 		c.stampOperators() + ageOperators + "View == AgedView\n\n"
 }
 
