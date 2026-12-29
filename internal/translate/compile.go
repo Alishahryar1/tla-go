@@ -75,6 +75,7 @@ type compiler struct {
 
 	refused []refusal // the steps that are not translated
 	stops   []stop    // where steps end, see refuse
+	limits  []string  // the places of limits, see limits.go
 	ahead   *ahead    // the setup that is done before TLC starts
 }
 
@@ -90,6 +91,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		guessed:   false,
 		chains:    false,
 		setup:     nil,
+		limits:    nil,
 		endless:   newEndless(),
 		uses:      uses,
 		inits:     map[*ssa.Function]*relevance{},

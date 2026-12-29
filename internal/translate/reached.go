@@ -105,8 +105,8 @@ func (o *Options) GoOn(far *FarError) {
 }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
-// translated: an *UnsupportedError, *UnsetError or *FarError. It is nil if TLC failed for
-// another reason.
+// translated, or knows too late: an *UnsupportedError, *UnsetError, *FarError or *LimitError.
+// It is nil if TLC failed for another reason.
 func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
 		stack, ran, _ := strings.Cut(stack, ">>")
@@ -125,6 +125,16 @@ func (s *Spec) Reached(output string) error {
 		}
 	}
 
+	late := s.limitIn(output)
+	if late != nil {
+		return late
+	}
+
+	return s.stopIn(output)
+}
+
+// stopIn returns why code is not supported if TLC stopped at such code.
+func (s *Spec) stopIn(output string) error {
 	match := stopIndex.FindStringSubmatchIndex(output)
 	if match == nil {
 		return nil

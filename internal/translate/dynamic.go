@@ -522,6 +522,7 @@ func newUsage(opts Options) *usage {
 	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
 	uses.made = map[int]bool{}
 	uses.wide, uses.unset = opts.Wide, opts.Unset
+	uses.clock.addLimits(opts.Limits)
 
 	return uses
 }

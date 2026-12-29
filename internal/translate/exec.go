@@ -166,7 +166,7 @@ func (c *compiler) binOp(cur *run, here spot, inst *ssa.BinOp) string {
 	c.noTime(inst.X.Type(), pos)
 
 	if result, ok := cur.operateKnown(inst, left, right); ok {
-		return c.bind(cur, inst, result)
+		return c.bind(cur, inst, result) + c.learn(cur, inst, result)
 	}
 
 	check, right := c.checkOperands(cur, here, inst, left, right)
@@ -252,7 +252,9 @@ func (c *compiler) execConversion(cur *run, here spot) string {
 	}
 
 	if isReal(val.Type()) && isReal(target) {
-		return c.bind(cur, result, c.convert(c.operand(cur, val, pos), val.Type(), target))
+		text := c.bind(cur, result, c.convert(c.operand(cur, val, pos), val.Type(), target))
+
+		return text + c.learnFrom(cur, val, result, cur.top().env[result])
 	}
 
 	if addr, ok := c.convertUnsafe(cur, as[ssa.Convert](here.instr)); ok {

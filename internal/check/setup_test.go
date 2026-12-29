@@ -25,7 +25,8 @@ func withSetup(t *testing.T, setup string) string {
 	const steps = 1000
 
 	opts := translate.Options{
-		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
+		Unset: nil, Limits: nil, EveryOrder: false,
 	}
 
 	spec, err := pkg.Translate(pkg.Models[0], opts)
