@@ -15,8 +15,8 @@ var never bool
 func model() { x = 1 }
 //tla:invariant
 func recent() bool { return time.Since(time.Time{}) > 0 }
--- the date --
-//want error: Time).Year
+-- a method without a model --
+//want error: Time).MarshalBinary
 
 import ("sync"; "time")
 
@@ -25,7 +25,7 @@ var x int
 var c = make(chan int)
 var never bool
 //tla:model
-func model() { x = time.Now().Year() }
+func model() { data, _ := time.Now().MarshalBinary(); x = len(data) }
 -- clock out of range --
 //want ErrRange
 
