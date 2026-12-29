@@ -1,0 +1,178 @@
+A program can work out a limit after it has read the clock. The clock has to get there too.
+-- header --
+package p
+
+import "time"
+
+type config struct { seconds int; idle time.Duration }
+
+func (c *config) timeout() time.Duration { return time.Duration(c.seconds)*time.Second }
+-- in the comparison --
+//want panic: late
+//tla:model
+func model() {
+	c, start := config{seconds: 5}, time.Now()
+	if time.Since(start) >= time.Duration(c.seconds)*time.Second { panic("late") }
+}
+-- by a method --
+//want panic: late
+//tla:model
+func model() {
+	c, start := &config{seconds: 5}, time.Now()
+	if time.Since(start) >= c.timeout() { panic("late") }
+}
+-- with a stored moment --
+//want panic: late
+type conn struct { last time.Time }
+//tla:model
+func model() {
+	c, n := &config{seconds: 5}, &conn{last: time.Now()}
+	now := time.Now()
+	if now.Sub(n.last) > c.timeout() { panic("late") }
+}
+-- with a deadline --
+//want panic: late
+type conn struct { last time.Time }
+//tla:model
+func model() {
+	c, n := &config{seconds: 5}, &conn{last: time.Now()}
+	now := time.Now()
+	if now.After(n.last.Add(c.timeout())) { panic("late") }
+}
+-- between two limits --
+//want panic: between
+//tla:model
+func model() {
+	soft, hard, start := &config{seconds: 5}, &config{seconds: 9}, time.Now()
+	passed := time.Since(start)
+	if passed >= soft.timeout() && passed < hard.timeout() { panic("between") }
+}
+-- a parsed limit --
+//want panic: late
+//tla:model
+func model() {
+	start := time.Now()
+	passed := time.Since(start)
+	if limit, err := time.ParseDuration("1m30s"); err == nil && passed > limit { panic("late") }
+}
+-- in another goroutine --
+//want panic: late
+//tla:model
+func model() {
+	c, start, done := &config{seconds: 5}, time.Now(), make(chan bool)
+	go func() { if time.Since(start) > c.timeout() { panic("late") }; done <- true }()
+	<-done
+}
+-- after a tick --
+//want panic: late
+//tla:model
+func model() {
+	c := &config{seconds: 5}
+	last := <-time.After(time.Second)
+	if time.Now().Sub(last) > c.timeout() { panic("late") }
+}
+-- never so late --
+//want ok
+//tla:model
+func model() {
+	c, start := &config{seconds: 5}, time.Now()
+	if d := time.Since(start); d >= c.timeout() && d < 5*time.Second { panic("not possible") }
+}
+-- part of what is left --
+//want ok
+//tla:model
+func model() {
+	end := time.Now().Add(5*time.Second)
+	for i := 0; i < 3; i++ {
+		left := time.Until(end)/2
+		if left > 3*time.Second { panic("more than half") }
+	}
+}
+-- limits without end --
+//want ok
+//tla:model
+func model() {
+	c, start := &config{seconds: 1}, time.Now()
+	for range 12 { if time.Since(start) < 0 { panic("back in time") }; c.seconds++; c.idle = c.timeout() }
+}
+-- a loop with a ticker --
+//want ok
+//tla:model
+func model() {
+	c, last := &config{seconds: 5}, time.Now()
+	for now := range time.NewTicker(time.Second).C { if now.Sub(last) > c.timeout() { last = now } }
+}
+-- nanoseconds in a variable --
+//want panic: late
+var nanos = 5000000000
+//tla:model
+func model() {
+	start := time.Now()
+	if time.Since(start) >= time.Duration(nanos) { panic("late") }
+}
+-- nanoseconds in a variable of the same size --
+//want panic: late
+var nanos int64 = 5000000000
+//tla:model
+func model() {
+	start := time.Now()
+	if time.Since(start) >= time.Duration(nanos) { panic("late") }
+}
+-- stored nanoseconds --
+//want panic: late
+var nanos int64 = 5000000000
+//tla:model
+func model() {
+	start := time.Now()
+	c := &config{idle: time.Duration(nanos)}
+	if time.Since(start) >= c.idle { panic("late") }
+}
+-- some steps --
+//want panic: late
+var step = time.Second
+//tla:model
+func model() {
+	start := time.Now()
+	if time.Since(start) >= step*5 { panic("late") }
+}
+-- some steps of a method --
+//want panic: late
+func (c *config) grace() time.Duration { return c.idle*3 }
+//tla:model
+func model() {
+	c, start := &config{idle: time.Second}, time.Now()
+	if time.Now().After(start.Add(c.grace())) { panic("late") }
+}
+-- a delay that doubles --
+//want ok
+//tla:model
+func model() {
+	delay, start := time.Millisecond, time.Now()
+	for range 12 { time.Sleep(delay); delay *= 2; if time.Since(start) < 0 { panic("back in time") } }
+}
+-- periods of a stopwatch --
+//want ok
+type watch interface { Elapsed() time.Duration }
+type wall struct { start time.Time }
+func (w wall) Elapsed() time.Duration { return time.Since(w.start) }
+type periods struct { watch watch; length time.Duration; current int }
+func (p *periods) left() time.Duration {
+	passed := p.watch.Elapsed()
+	p.current = int(passed/p.length)
+	return time.Duration(p.current+1)*p.length - passed
+}
+//tla:model
+func model() {
+	p := &periods{watch: wall{time.Now()}, length: time.Second}
+	for range 3 { if left := p.left(); left <= 0 || left > time.Second { panic("wrong") } }
+}
+-- a helper that also gets elapsed time --
+//want panic: late
+func seconds(n int) time.Duration { return time.Duration(n)*time.Second }
+//tla:model
+func model() {
+	c, start := &config{seconds: 5}, time.Now()
+	passed := time.Since(start)
+	_ = seconds(int(passed/time.Second))
+	if passed >= seconds(c.seconds) { panic("late") }
+}

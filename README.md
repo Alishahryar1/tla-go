@@ -213,8 +213,11 @@ left out. In invariants, unsupported code is always an error.
   length, so a check also finds what happens only when the machine is very slow.
   `time.Now` returns the same moment as before, one just after it, or one at or just
   after each deadline: a time made with `Add`, or now plus a duration in your code.
-  A limit that is worked out in another way than by multiplying or dividing, such as
-  `limit - 5`, may not be tried, so a bug that depends on it can be missed.
+  That is also so for durations that your code works out by multiplying or dividing, or
+  makes from a number. If it does so after it has read the clock, the check starts again
+  with that duration, for up to eight of them at each place in the code. One that is made
+  in another way, such as `limit - 5`, or that is only a number to compare with, may not
+  be tried, so a bug that depends on it can be missed.
   Programs always start at the same moment: 2023-11-14 22:13:20 UTC.
 - **Dates** made with `time.Date` or `time.Unix` are moments that the clock can get to as
   well, if they are at most a few hundred years away. A date that is worked out from

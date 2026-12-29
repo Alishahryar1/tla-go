@@ -32,6 +32,7 @@ type Spec struct {
 	Wide        bool                               // whether integers can have 64 bits
 	Begin       string                             // goroutine 1's first pc until the packages are initialized
 	stops       []stop                             // the code that TLC may stop at
+	limits      []string                           // the places of limits that may come too late
 	settings    map[string][]string                // the variables that initializers set at points, by pc
 	places      map[string]string                  // the names of the points, by pc
 }
@@ -56,6 +57,8 @@ type Options struct {
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
+	// Limits has the durations that came too late in the translations before, see LimitError.
+	Limits []Limit
 	// EveryOrder has TLC try every order of the steps, also of those whose order cannot
 	// matter, or that use what a function was lent, see private.go. Two goroutines that
 	// race then get to be about to access the same memory, so the variable touched stays
@@ -203,7 +206,7 @@ type module struct {
 func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *module {
 	comp := newCompiler(p, uses)
 
-	comp.chains = !opts.EveryOrder
+	comp.chains, comp.model = !opts.EveryOrder, model
 
 	mod := new(module)
 	mod.c, mod.model = comp, model
@@ -242,6 +245,7 @@ func (m *module) spec() *Spec {
 		Begin:      m.first.pc,
 
 		stops:    m.c.stops,
+		limits:   m.c.limits,
 		settings: m.c.settings(),
 		places:   m.c.places(),
 	}

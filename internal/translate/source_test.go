@@ -13,7 +13,8 @@ func TestTranslatesWithoutGo(t *testing.T) {
 	const steps = 1000
 
 	opts := translate.Options{
-		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
+		Unset: nil, Limits: nil, EveryOrder: false,
 	}
 
 	pkg := load(t, `package p

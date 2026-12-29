@@ -139,7 +139,7 @@ AgedView ==
       exact == Exact \/ \E i \in DOMAIN clock.kinds : isLate(i)
       ages == Ages(near, clock.now, grid, IF exact THEN 1000000000 ELSE Steps(reach, grid) + 1)
       aged == [seen |-> clock.seen, marks |-> {AgeOf(d, ages) : d \in clock.marks}, lengths |-> clock.lengths,
-               kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)},
+               read |-> clock.read, kinds |-> clock.kinds, start |-> {AgeOf(d, ages) : d \in UnitStart(clock.now)},
                phase |-> IF Phase THEN clock.now[2] ELSE 0]
       agedCell(i) == IF i = Clock THEN aged ELSE Aged(clock.kinds[i], At(mem, i), ages)
       timed == {Clock} \cup DOMAIN clock.kinds

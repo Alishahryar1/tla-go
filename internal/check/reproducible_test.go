@@ -102,7 +102,8 @@ func translated(t *testing.T, dir string) string {
 
 	for _, model := range pkg.Models {
 		opts := translate.Options{
-			Wide: false, Steps: math.MaxInt, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
+			Wide: false, Steps: math.MaxInt, Around: nil, Others: nil, Ran: nil, Known: nil,
+			Unset: nil, Limits: nil, EveryOrder: false,
 		}
 
 		spec, err := pkg.Translate(model, opts)

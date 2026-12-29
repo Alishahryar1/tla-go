@@ -214,7 +214,7 @@ func (t *transition) runAtomic() {
 
 	if t.clock {
 		t.picks = "Moments(mem, Lengths \\cup mem[1][Clock].lengths)"
-		if call.Call.StaticCallee().Name() == "atomicReadClockForStart" {
+		if call.Call.StaticCallee().Name() == readsForStart {
 			t.picks = "Moments(mem, {})"
 		}
 	}

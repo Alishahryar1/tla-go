@@ -31,9 +31,11 @@ import (
 //	         the next moment is different from it
 //	marks    the deadlines from now on
 //	lengths  durations that the program worked out
+//	read     whether it has read the clock, if other durations would come too late
 //	kinds    which cells of memory have times in them, see ageOperators
 const clockOperators = `NewClock ==
-  [now |-> <<0, 0>>, seen |-> FALSE, marks |-> Dates, lengths |-> {}, kinds |-> KnownKinds]
+  [now |-> <<0, 0>>, seen |-> FALSE, marks |-> Dates, lengths |-> {}, read |-> FALSE,
+   kinds |-> KnownKinds]
 \* The longest durations stand for all that are longer. Calculating with them fails.
 Farthest(forward) == IF forward THEN ` + longestDuration + ` ELSE ` + leastDuration + `
 SetClock(m, to, seen) ==
@@ -93,7 +95,7 @@ DateOf(year, month, day, hour, min, sec, nsec) ==
   IN Moment(era, <<(parts - era * EraParts - EraParts \div 2) * 1600 + (rest % 1600), nsec % 1000000000>>)
 Mark(m, d) ==
   IF Longer(m[1][Clock].now, d) THEN m ELSE [m EXCEPT ![1][Clock].marks = @ \cup {d}]
-`
+` + measureOperators
 
 // zeroTime is the zero value of a time.Time.
 const (
@@ -131,6 +133,9 @@ type clockUse struct {
 	deadlines bool // whether contexts keep their deadlines
 	boxed     bool // whether interfaces can hold times
 	phase     bool // whether the program looks at the nanoseconds of times
+
+	limits []Limit // that came too late before
+	late   bool    // whether others may
 }
 
 func (u *clockUse) size() int {
@@ -139,7 +144,7 @@ func (u *clockUse) size() int {
 	}
 
 	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds) + len(u.dates)
-	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase} {
+	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase, u.late} {
 		if is {
 			num++
 		}
@@ -229,7 +234,7 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 	case "readClock", "nanosecond":
 		return c.readTime(cur, call, name, arg(0)), true
 	case "mark", "elapse", "limit":
-		return c.changeClock(cur, name, arg(0)), true
+		return c.changeClock(cur, call, name, arg(0)), true
 	case dateCall:
 		return c.bind(cur, call, c.date(cur, call)), true
 	case eraCall:
@@ -255,7 +260,12 @@ func (c *compiler) readTime(cur *run, call *ssa.Call, name, arg string) string {
 
 	c.onlyInSteps(cur, c.pos(call))
 
-	return cur.setMem(fmt.Sprintf("ReadClock(%s, pick, %s)", cur.mem, arg)) + c.bind(cur, call, "pick")
+	operator := "ReadClock"
+	if c.uses.clock.late && call.Parent().Name() != readsForStart {
+		operator = "Measure"
+	}
+
+	return cur.setMem(fmt.Sprintf("%s(%s, pick, %s)", operator, cur.mem, arg)) + c.bind(cur, call, "pick")
 }
 
 const (
@@ -325,10 +335,10 @@ func (u *clockUse) comes(moment string) {
 func literalInt(num int64) string { return intLiteral(constant.MakeInt64(num)) }
 
 // changeClock marks a deadline, moves the clock to one or, with a duration, notes a limit.
-func (c *compiler) changeClock(cur *run, name, moment string) string {
+func (c *compiler) changeClock(cur *run, call *ssa.Call, name, moment string) string {
 	switch {
 	case name == "limit":
-		return c.learnt(cur, moment)
+		return c.learnt(cur, call, moment, false)
 	case name == "elapse":
 		// Others notice that, so it has to be a step of its own, see plainOps.
 		if cur.mode == stepping && cur.atomic == 0 {
@@ -393,28 +403,6 @@ func clockValue(name string, cur *run, arg func(int) string) (string, bool) {
 	}
 }
 
-// learn notes a duration, the result of inst, that is multiplied, divided or shifted:
-// the program can compare the time that something took with it.
-func (c *compiler) learn(cur *run, inst *ssa.BinOp, duration string) string {
-	if !isDuration(inst.Type()) || onlyConverts(inst) ||
-		!slices.Contains([]token.Token{token.MUL, token.QUO, token.SHL, token.SHR}, inst.Op) {
-		return ""
-	}
-
-	return c.learnt(cur, duration)
-}
-
-// learnt adds a duration to those that the clock knows.
-func (c *compiler) learnt(cur *run, duration string) string {
-	if !c.uses.clock.used || cur.mode != stepping {
-		return ""
-	}
-
-	return cur.setMem(fmt.Sprintf(
-		"IF Longer(%s, <<0, 0>>) THEN [%s EXCEPT ![1][Clock].lengths = @ \\cup {%s}] ELSE %s",
-		duration, cur.mem, duration, cur.mem))
-}
-
 // onlyConverts reports whether inst is a product that only scales a duration, or a
 // quotient that counts how often one is in another.
 func onlyConverts(inst *ssa.BinOp) bool {
@@ -435,6 +423,9 @@ func onlyConverts(inst *ssa.BinOp) bool {
 
 // readsClock is the name of the function that does.
 const readsClock = "Now"
+
+// readsForStart is the name of the one that does so for a time to measure from.
+const readsForStart = "atomicReadClockForStart"
 
 // readingFor returns the function to run for a call that reads the clock, if
 // there is one that leads to fewer states.
