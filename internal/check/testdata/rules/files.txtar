@@ -1,0 +1,150 @@
+Files are on a disk in memory, which has none at the start. Each call of the system is a step
+of its own, so another goroutine can see a file that is not finished. A write is whole.
+-- header --
+package p
+
+import (
+	"errors"
+	"io/fs"
+	"log"
+	"os"
+	"sync"
+)
+
+var x, seen int
+var wg sync.WaitGroup
+var _ = errors.Is
+var _ fs.FileInfo
+var _ = log.Print
+func must(err error) { if err != nil { panic(err) } }
+func read(name string) string { b, err := os.ReadFile(name); must(err); return string(b) }
+-- not on the real disk --
+//want ok
+//tla:model
+func model() { for _, name := range []string{"p.go", "go.mod", "/etc/hosts"} { if _, err := os.Stat(name); !os.IsNotExist(err) { panic("there") } } }
+-- seen before it is written --
+//want invariant: read a file
+//tla:model
+func model() { must(os.WriteFile("a", []byte("old"), 0o600)); go os.WriteFile("a", []byte("new"), 0o600); if read("a") == "" { seen = 1 } }
+//tla:invariant
+func notEmpty() bool { return seen == 0 }
+-- old or new otherwise --
+//want ok
+//tla:model
+func model() { must(os.WriteFile("a", []byte("old"), 0o600)); go os.WriteFile("a", []byte("new"), 0o600); if s := read("a"); s != "" && s != "old" && s != "new" { panic(s) } }
+-- mixed by two reads --
+//want panic: read a file
+//tla:model
+func model() { must(os.WriteFile("a", []byte("abc"), 0o600)); go os.WriteFile("a", []byte("defgh"), 0o600); if s := read("a"); s == "abcgh" { panic(s) } }
+-- lost update --
+//want invariant
+//tla:model
+func model() {
+	must(os.WriteFile("n", nil, 0o600))
+	for range 2 { wg.Go(func() { b, _ := os.ReadFile("n"); os.WriteFile("n", append(b, 'x'), 0o600) }) }
+	wg.Wait()
+	seen = len(read("n"))
+}
+//tla:invariant
+func both() bool { return seen == 0 || seen == 2 }
+-- not lost with a lock --
+//want ok
+//tla:model
+func model() {
+	must(os.WriteFile("n", nil, 0o600))
+	var mu sync.Mutex
+	for range 2 { wg.Go(func() { mu.Lock(); defer mu.Unlock(); b, _ := os.ReadFile("n"); os.WriteFile("n", append(b, 'x'), 0o600) }) }
+	wg.Wait()
+	if s := read("n"); s != "xx" { panic(s) }
+}
+-- appends are not lost --
+//want ok
+//tla:model
+func model() {
+	for range 2 { wg.Go(func() { f, err := os.OpenFile("l", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); must(err); f.WriteString("ab"); f.Close() }) }
+	wg.Wait()
+	if s := read("l"); s != "abab" { panic(s) }
+}
+-- two offsets overwrite each other --
+//want invariant
+//tla:model
+func model() {
+	for range 2 { wg.Go(func() { f, err := os.OpenFile("l", os.O_CREATE|os.O_WRONLY, 0o600); must(err); f.WriteString("ab"); f.Close() }) }
+	wg.Wait()
+	seen = len(read("l"))
+}
+//tla:invariant
+func both() bool { return seen == 0 || seen == 4 }
+-- only one creates a lock file --
+//want ok
+//tla:model
+func model() {
+	for range 2 { wg.Go(func() { if _, err := os.OpenFile("lock", os.O_CREATE|os.O_EXCL, 0o600); err == nil { x++ } else if !os.IsExist(err) { panic(err) } }) }
+	wg.Wait()
+	if x != 1 { panic("both") }
+}
+-- looked at too early --
+//want panic: both
+//tla:model
+func model() {
+	var made [2]bool
+	for i := range 2 { wg.Go(func() { if _, err := os.Stat("lock"); err != nil { must(os.WriteFile("lock", nil, 0o600)); made[i] = true } }) }
+	wg.Wait()
+	if made[0] && made[1] { panic("both") }
+}
+-- closed while it is used --
+//want panic: close a file
+//tla:model
+func model() { f, err := os.Create("a"); must(err); go f.Close(); if _, err := f.WriteString("x"); err != nil { panic(err) } }
+-- one file from two goroutines --
+//want ok
+//tla:model
+func model() { f, err := os.Create("a"); must(err); for range 2 { wg.Go(func() { f.WriteString("x") }) }; wg.Wait(); if s := read("a"); s != "xx" { panic(s) } }
+-- race on what is written --
+//want data race: b
+var b = []byte("ab")
+//tla:model
+func model() { f, err := os.Create("a"); must(err); go func() { b[0] = 'c' }(); f.Write(b) }
+-- race on what a new file gets --
+//want data race: b
+var b = []byte("ab")
+//tla:model
+func model() { go func() { b[0] = 'c' }(); os.WriteFile("a", b, 0o600) }
+-- race on what is read into --
+//want data race: b
+var b = []byte("ab")
+//tla:model
+func model() { must(os.WriteFile("a", []byte("xy"), 0o600)); f, err := os.Open("a"); must(err); go func() { seen = int(b[0]) }(); f.Read(b) }
+-- race on what is read into at a place --
+//want data race: b
+var b = []byte("ab")
+//tla:model
+func model() { must(os.WriteFile("a", []byte("xy"), 0o600)); f, err := os.Open("a"); must(err); go func() { seen = int(b[0]) }(); f.ReadAt(b, 0) }
+-- without a file --
+//want panic: nil pointer dereference
+//tla:model
+func model() { var f *os.File; _ = f.Name() }
+-- the null device --
+//want ok
+//tla:model
+func model() { must(os.WriteFile(os.DevNull, []byte("a"), 0o600)); if read(os.DevNull) != "" { panic("text") } }
+-- the terminal is closed --
+//want unsupported: calling os.closeTerminal, which has no model
+//tla:model
+func model() { os.Stdout.Close() }
+-- when it was changed --
+//want unsupported: calling os.fileTimes, which has no model
+//tla:model
+func model() { must(os.WriteFile("a", nil, 0o600)); i, err := os.Stat("a"); must(err); _ = i.ModTime() }
+-- a log in a file --
+//want error: a logger is supported only if it writes to
+//tla:model
+func model() { f, err := os.Create("a"); must(err); log.SetOutput(f); log.Print("a"); if read("a") == "" { panic("empty") } }
+-- a logger for a file --
+//want error: a logger is supported only if it writes to
+//tla:model
+func model() { f, err := os.Create("a"); must(err); l := log.New(f, "", 0); l.Print("a"); if read("a") == "" { panic("empty") } }
+-- a log that goes nowhere --
+//want ok
+//tla:model
+func model() { f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0); must(err); log.SetOutput(f); log.Print("a"); log.SetOutput(os.Stderr) }

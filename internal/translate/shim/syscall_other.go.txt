@@ -2,8 +2,72 @@
 // than Linux.
 package syscall
 
-import "syscall"
+import (
+	"errors"
+	"internal/oserror"
+	"syscall"
+)
 
 func Signal_Signal(s syscall.Signal) {}
 
 func Signal_String(s syscall.Signal) string { return signalText(int(s)) }
+
+func Errno_Error(e syscall.Errno) string { return errnoText(int(e)) }
+
+// Go has numbers of its own for some errors on Windows, which start here.
+const isWindows = syscall.E2BIG >= 1<<29
+
+// otherErrors stands for texts that only the system knows.
+func otherErrors()
+
+// systemText returns the text of an error that is not in the table of the package.
+func systemText(num int) string {
+	if !isWindows {
+		return "errno " + itoa(num)
+	}
+	switch num {
+	case 1:
+		return "Incorrect function."
+	case 2:
+		return "The system cannot find the file specified."
+	case 3:
+		return "The system cannot find the path specified."
+	case 5:
+		return "Access is denied."
+	case 6:
+		return "The handle is invalid."
+	case 80:
+		return "The file exists."
+	case 87:
+		return "The parameter is incorrect."
+	case 131:
+		return "An attempt was made to move the file pointer before the beginning of the file."
+	case 267:
+		return "The directory name is invalid."
+	}
+	otherErrors()
+	return ""
+}
+
+func Errno_Is(e syscall.Errno, target error) bool {
+	switch target {
+	case oserror.ErrPermission:
+		return isWindows && e == 5 || e == syscall.EACCES || e == syscall.EPERM
+	case oserror.ErrExist:
+		return isWindows && (e == 80 || e == 145 || e == 183) || e == syscall.EEXIST || e == syscall.ENOTEMPTY
+	case oserror.ErrNotExist:
+		return isWindows && (e == 2 || e == 3 || e == 53) || e == syscall.ENOENT
+	case errors.ErrUnsupported:
+		return isWindows && (e == 50 || e == 120 || e == syscall.Errno(windowsOnly)) ||
+			e == syscall.ENOSYS || e == syscall.ENOTSUP || e == syscall.EOPNOTSUPP
+	}
+	return false
+}
+
+func Errno_Temporary(e syscall.Errno) bool {
+	return e == syscall.EINTR || e == syscall.EMFILE || !isWindows && e == syscall.ENFILE || Errno_Timeout(e)
+}
+
+func Errno_Timeout(e syscall.Errno) bool {
+	return e == syscall.EAGAIN || e == syscall.EWOULDBLOCK || e == syscall.ETIMEDOUT
+}

@@ -8,6 +8,7 @@ import (
 	"go/parser"
 	"go/token"
 	"go/types"
+	"maps"
 	"slices"
 	"strings"
 
@@ -136,6 +137,10 @@ func (p *Package) parseShim(path, name string, gen *generator) ([]*ast.File, err
 		names = append(names, "time_text")
 	}
 
+	if path == pathOS {
+		names = append(names, "os_files")
+	}
+
 	files := make([]*ast.File, 0, len(names)+1)
 
 	for _, name := range names {
@@ -183,20 +188,45 @@ type importer struct {
 	others         map[string]*types.Package // what else it can import
 }
 
-// addOthers adds the packages to imports that the replacements of those there import, besides
-// the ones that they all can. They are those that pkgs, which were read together, import.
-func addOthers(imports map[string]*types.Package, pkgs []*packages.Package) {
-	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
-		if imports[pkg.PkgPath] == nil || pkg.PkgPath != pathSignal && pkg.PkgPath != pathOS {
-			return
-		}
+// neededBy returns the packages that the replacement of the one at path imports, besides those
+// that they all can.
+func neededBy(path string) []string {
+	switch path {
+	case pathLog, pathSlog:
+		return []string{pathOS}
+	case pathOS:
+		return []string{pathIO, pathSyscall}
+	case pathSignal:
+		return []string{pathContext, pathOS, pathRuntime, pathSyscall}
+	case pathSyscall:
+		return []string{pathOSError}
+	default:
+		return nil
+	}
+}
 
-		for _, path := range []string{pathContext, pathOS, pathRuntime, pathSyscall} {
-			if used := pkg.Imports[path]; used != nil {
-				imports[path] = used.Types
+// addOthers adds the packages to imports that the replacements of those there import. They are
+// among pkgs, which were read together, and what those import.
+func addOthers(imports map[string]*types.Package, pkgs []*packages.Package) {
+	all := map[string]*types.Package{}
+
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) { all[pkg.PkgPath] = pkg.Types })
+
+	var add func(path string)
+
+	add = func(path string) {
+		for _, needed := range neededBy(path) {
+			if imports[needed] == nil && all[needed] != nil {
+				imports[needed] = all[needed]
 			}
+
+			add(needed)
 		}
-	})
+	}
+
+	for _, path := range slices.Sorted(maps.Keys(imports)) {
+		add(path)
+	}
 }
 
 var errNotImported = errors.New("the model of a package cannot import this one")
@@ -230,6 +260,8 @@ func (im importer) time() *types.Package {
 	switch im.original.Path() {
 	case pathSlog:
 		im.addTime(pkg, "Time", "TimeValue")
+	case pathOS:
+		im.addTime(pkg, "Time", "Chtimes")
 	case pathReflect: // it only needs a type of which one can tell that it is this one
 		obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
 		types.NewNamed(obj, types.Typ[types.Int64], nil)
@@ -277,6 +309,10 @@ func usesOwnMemory(function *ssa.Function) bool {
 		return isAtomic(function)
 	}
 
+	if inPackage(function, shimPath+pathOS) && function.Name() == "fill" { // what files are read into
+		return false
+	}
+
 	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort, pathRuntime,
 		pathSignal},
 		func(path string) bool { return inPackage(function, shimPath+path) })
@@ -293,10 +329,29 @@ func isAtomic(function *ssa.Function) bool {
 	return isShim(function) && strings.HasPrefix(function.Name(), "atomic")
 }
 
+// shownStep is what a function of a replacement that runs in one step does.
+type shownStep struct{ function, text string }
+
+func fileSteps() []shownStep {
+	return []shownStep{
+		{"atomicOpen", "open a file"},
+		{"atomicRead", "read a file"},
+		{"atomicWrite", "write to a file"},
+		{"atomicSeek", "Seek of a file"},
+		{"atomicTruncate", "Truncate of a file"},
+		{"atomicTruncatePath", "truncate a file"},
+		{"atomicSync", "Sync of a file"},
+		{"atomicClose", "close a file"},
+		{"atomicStat", "look at a file"},
+		{"atomicFileStat", "look at a file"},
+		{"atomicNumber", "Fd of a file"},
+	}
+}
+
 // shimText returns what a step in a replacement does, by the name of the function
 // that it calls. It is empty for those that reports do not show.
 func shimText(function string) string {
-	for _, step := range [...]struct{ function, text string }{
+	for _, step := range append(fileSteps(), []shownStep{
 		{"atomicErr", "check a context's Err"},
 		{"atomicCause", "check a context's Cause"},
 		{"atomicCancel", "cancel a context"},
@@ -346,7 +401,7 @@ func shimText(function string) string {
 		{"atomicEnviron", "read the environment"},
 		{"atomicReadClock", "read the clock"},
 		{"atomicReadClockForStart", "read the clock"},
-	} {
+	}...) {
 		if step.function == strings.TrimRight(function, "0123456789") { // some have a number
 			return step.text
 		}
@@ -415,7 +470,11 @@ func shimName(function *ssa.Function) string {
 // homeOf returns the package whose variable of the same name gives global, one of the errors of
 // package os, its value, or nothing. Unlike package os, that has a model.
 func homeOf(global *ssa.Global) string {
-	if global.Pkg.Pkg.Path() != pathOS {
+	switch path := global.Pkg.Pkg.Path(); path {
+	case pathOS:
+	case pathIO, pathOSError: // these have a source, but replacements only know their types
+		return path
+	default:
 		return ""
 	}
 
@@ -423,7 +482,7 @@ func homeOf(global *ssa.Global) string {
 	case "ErrDeadlineExceeded", "ErrNoDeadline":
 		return pathPoll
 	case "ErrInvalid", "ErrPermission", "ErrExist", "ErrNotExist", "ErrClosed":
-		return "internal/oserror"
+		return pathOSError
 	default:
 		return ""
 	}

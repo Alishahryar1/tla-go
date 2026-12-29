@@ -1,5 +1,5 @@
 // Package os stands in for parts of the standard package in models: the terminal, whose
-// text nobody in the program sees, and the environment.
+// text nobody in the program sees, the environment, and files.
 package os
 
 import (
@@ -8,38 +8,24 @@ import (
 	"syscall"
 )
 
-var Stdin, Stdout, Stderr = asFile(&File{1}), asFile(&File{2}), asFile(&File{3})
+var Stdin, Stdout, Stderr = terminal("/dev/stdin", 1), terminal("/dev/stdout", 2), terminal("/dev/stderr", 3)
+
+// terminal returns a file for it. The number is one more than the system's.
+func terminal(name string, number uintptr) *os.File {
+	return asFile(&File{&file{name: name, flag: os.O_RDWR, number: number}})
+}
 
 // The signals that every system has.
 var Interrupt, Kill os.Signal = syscall.SIGINT, syscall.SIGKILL
 
-// File is an os.File. It has its number plus one, or 0 if it is not open.
+// File is an os.File.
 //
 //tla-go:mirror
-type File struct{ file uint8 }
+type File struct{ *file }
 
 // asFile and fileOf only change the type.
 func asFile(f *File) *os.File
 func fileOf(f *os.File) *File
-
-func File_Fd(f *os.File) uintptr {
-	if f == nil {
-		return ^uintptr(0)
-	}
-	number := fileOf(f).file
-	if number == 0 {
-		var none *int
-		_ = *none
-	}
-	return uintptr(number - 1)
-}
-
-func File_Write(f *os.File, b []byte) (n int, err error) {
-	errors.Read(b)
-	return len(b), nil
-}
-
-func File_WriteString(f *os.File, s string) (n int, err error) { return len(s), nil }
 
 // Args has only the name of the program. Models set it if they need more.
 var Args = []string{program()}

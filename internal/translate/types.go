@@ -61,6 +61,8 @@ const (
 	pathRuntime = "runtime"
 	pathDebug   = "runtime/debug"
 	pathSignal  = "os/signal"
+	pathIO      = "io"
+	pathOSError = "internal/oserror"
 	pathUnique  = "unique"
 	pathEmbed   = "embed"
 	pathNet     = "net"

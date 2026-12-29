@@ -144,7 +144,7 @@ func (p *Package) load(paths []string) error {
 
 	gen := newGenerator(pkgs, p.graph.standard)
 	p.describeBuild(gen)
-	p.describeSignals(gen)
+	p.describeSystem(gen)
 
 	err = p.describeEmbedded(gen)
 	if err != nil {

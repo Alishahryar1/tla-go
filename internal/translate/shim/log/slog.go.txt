@@ -5,6 +5,7 @@ package slog
 
 import (
 	"log/slog"
+	"os"
 	"time"
 )
 
@@ -58,6 +59,25 @@ func boxAs(name string, v any) any
 func typeName(v any) string
 func basicText(v any) string
 
+// nowhere is the kind of a writer whose text nobody in the program sees.
+const nowhere = "io.discard"
+
+// kindOf returns the name of the type of w, or nowhere if w is the terminal, for example.
+func kindOf(w writer) string {
+	file, ok := w.(*os.File)
+	if !ok {
+		return typeName(w)
+	}
+	if file == nil {
+		return nowhere
+	}
+	switch file.Name() {
+	case "/dev/stdin", "/dev/stdout", "/dev/stderr", os.DevNull:
+		return nowhere
+	}
+	return "file"
+}
+
 // refuse stops the check once the program looks at its result.
 func refuse() bool
 
@@ -101,7 +121,7 @@ func commonHandler_inner_withAttrs(h *commonHandler, attrs []slog.Attr) *commonH
 // handle leaves out the lock around the writer. It would only put goroutines in an order,
 // and they can also come in the other one.
 func (h *commonHandler) handle(r slog.Record, json bool) {
-	if name := typeName(h.w); name != "*os.File" && name != "io.discard" && refuse() {
+	if kindOf(h.w) != nowhere && refuse() {
 		return
 	}
 	if h.opts.ReplaceAttr != nil {

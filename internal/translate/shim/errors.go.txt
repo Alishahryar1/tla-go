@@ -436,6 +436,9 @@ func atomicBytes(b []byte) string { return string(b) }
 // Read only reads b, for package os. No other goroutine may change it then.
 func Read(b []byte) { atomicBytes(b) }
 
+// Text returns the text in b, for that package too.
+func Text(b []byte) string { return atomicBytes(b) }
+
 // basicText returns the text of a number, string or boolean, and stringText that
 // of a string. The check fails for other values. The translator knows them.
 func basicText(v any) string
