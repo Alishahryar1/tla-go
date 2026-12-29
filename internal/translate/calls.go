@@ -93,7 +93,7 @@ func newGenerator(pkgs []*packages.Package, inLibrary func(path string) bool) *g
 		shown:     0,
 		inLibrary: inLibrary,
 		ignored:   map[*ast.CallExpr]bool{},
-		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}, pathSort: {}},
+		src:       map[string]*strings.Builder{pathErrors: {}, pathSync: {}, pathSort: {}, pathUnique: {}},
 		redirects: slices.ContainsFunc(pkgs, func(pkg *packages.Package) bool { return imports(pkg.Types, pathSlog) }),
 	}
 	for _, pkg := range pkgs {
@@ -259,6 +259,8 @@ func (g *generator) callKnown(req *request, method *types.Func) (string, string)
 		return pathSync, ""
 	case "sync.OnceValue", "sync.OnceValues":
 		return pathSync, g.callOnce(req)
+	case "unique.Make":
+		return pathUnique, g.callMake(req)
 	case "sort.Slice", "sort.SliceStable", "sort.SliceIsSorted":
 		return g.callSort(req, method), ""
 	}
@@ -385,6 +387,24 @@ func (g *generator) callOnce(req *request) string {
 
 	fmt.Fprintf(out, "\tonce := OnceFunc(func() { %s = f() })\n", vals)
 	fmt.Fprintf(out, "\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", typ, vals)
+
+	return ""
+}
+
+// callMake writes a function that does what unique.Make does, in one step.
+func (g *generator) callMake(req *request) string {
+	typ := as[types.Named](types.Unalias(g.pkg.TypesInfo.TypeOf(req.call))).TypeArgs().At(0)
+	if !req.knows(typ) {
+		return dependent
+	}
+
+	alias, out := g.alias(typ), g.src[pathUnique]
+	step := "atomicMake" + strings.TrimPrefix(req.name, "call")
+
+	fmt.Fprintf(out, "func %s(value %s) Handle[%s] { return %s(value) }\n\n", req.name, alias, alias, step)
+	fmt.Fprintf(out, "func %s(value %s) Handle[%s] {\n\tcopied, ok := handles[value].(*%s)\n\tif !ok {\n"+
+		"\t\tcopied = new(%s)\n\t\t*copied = value\n\t\thandles[value] = copied\n\t}\n\treturn Handle[%s]{copied}\n}\n\n",
+		step, alias, alias, alias, alias, alias)
 
 	return ""
 }

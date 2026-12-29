@@ -155,6 +155,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | Strings           | Everything, including `[]byte` and `[]rune` conversions and loops over runes                                                                                                                                    |                                                 |
 | Functions         | Methods, closures, `defer`, `panic`, `recover`, `min`, `max`                                                                                                                                                    |                                                 |
 | `runtime`         | `Goexit`, `Gosched`, `GOMAXPROCS`, `NumCPU`, `Version`, `GC`, `KeepAlive`, `SetFinalizer`, `LockOSThread`, `ReadMemStats`, `Caller`, `Callers`, `Stack`. In `runtime/debug`: `Stack`, `ReadBuildInfo`           | Everything else                                 |
+| `unique`          | Everything                                                                                                                                                                                                      | `Make` with a type parameter                    |
 | `unsafe`          | `Slice`, `SliceData`, `String`, `StringData`, `Sizeof`, `Alignof`, and `Pointer` as an address that is compared with `nil` or passed to the system. A change of bytes that a string shares is an error          | Everything else                                 |
 | Arithmetic        | `+`, `-`, `*`, `/`, `%`, and all bit operators                                                                                                                                                                  |                                                 |
 | `strings`         | Everything, including `Builder`, whose misuse by several goroutines is found                                                                                                                                    | `Builder.Cap`                                   |
@@ -169,15 +170,19 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
-| `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, writing to `Stdout` and `Stderr`, `Stdin` if nothing reads it. On Linux, if they are terminals         | Everything else                                 |
+| `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, errors, writing to `Stdout` and `Stderr`, `Stdin` if unread. On Linux, if they are terminals           | Everything else                                 |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
+| `net`             | Addresses, networks, `SplitHostPort`, `Pipe`, errors, and all of `net/netip` and `net/url`                                                                                                                      | Real connections, looking up names              |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, dates and their parts, `Unix` times, `Format`, `Parse`, `ParseDuration`, `Truncate`, `Round`, comparing times       | Time zones other than UTC, `==`                 |
 
 Calls to other packages are followed into their source: other packages of your
 module, its dependencies, and packages of the standard library such as
-`container/list`, `flag`, `net/url`, `path` and `sort`. Packages of the standard library that use
+`container/list`, `flag`, `net/http`, `path` and `sort`. Packages of the standard library that use
 `unsafe`, such as `os`, are not supported, except for what the table lists.
+
+HTTP handlers can be checked with `httptest.NewRequest` and `httptest.NewRecorder`. But they
+use so much code that even a small check takes about a minute.
 
 Unsupported code matters only if the program can get to it. Then the check fails
 with an error that names the line, so a model never passes because something was

@@ -2,9 +2,9 @@ Some variables get their values without any code that says so.
 -- header --
 package p
 
-import (_ "embed"; _ "unsafe"; "p/b")
+import (_ "embed"; _ "unsafe"; "p/b"; "p/c")
 
-var _ = b.Text
+var _, _ = b.Text, c.Taken
 -- b/b.go --
 package b
 
@@ -53,3 +53,30 @@ var x int
 
 //tla:model
 func model() { if b.Text == "" { panic("empty") } }
+-- a variable that nobody takes --
+//want ok
+//go:linkname offered
+var offered = 1
+
+//tla:model
+func model() { if offered != 1 { panic("changed") } }
+-- a variable that another package takes --
+//want unsupported: Taken, a variable that is set by //go:linkname
+//tla:model
+func model() { if c.Taken != 1 { panic("changed") } }
+-- c/c.go --
+package c
+
+import (_ "p/d"; _ "unsafe")
+
+//go:linkname Taken
+var Taken = 1
+-- d/d.go --
+package d
+
+import _ "unsafe"
+
+//go:linkname taken p/c.Taken
+var taken int
+
+func init() { taken = 2 }

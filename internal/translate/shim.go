@@ -18,7 +18,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/os/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
+//go:embed shim/*.go.txt shim/os/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/internal/syscall/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -315,6 +315,7 @@ func shimText(function string) string {
 		{"atomicWake", "wake up"},
 		{"atomicNotify", "signal.Notify"},
 		{"atomicStop", "signal.Stop"},
+		{"atomicMake", "unique.Make"},
 		{"atomicIgnore", "signal.Ignore"},
 		{"atomicRestore", "signal.Reset"},
 		{"atomicLoad", "Load of a sync.Map"},
@@ -346,7 +347,7 @@ func shimText(function string) string {
 		{"atomicReadClock", "read the clock"},
 		{"atomicReadClockForStart", "read the clock"},
 	} {
-		if step.function == function {
+		if step.function == strings.TrimRight(function, "0123456789") { // some have a number
 			return step.text
 		}
 	}
@@ -411,8 +412,29 @@ func shimName(function *ssa.Function) string {
 	return types.TypeString(typ, func(*types.Package) string { return "" }) + "_" + name
 }
 
+// homeOf returns the package whose variable of the same name gives global, one of the errors of
+// package os, its value, or nothing. Unlike package os, that has a model.
+func homeOf(global *ssa.Global) string {
+	if global.Pkg.Pkg.Path() != pathOS {
+		return ""
+	}
+
+	switch global.Name() {
+	case "ErrDeadlineExceeded", "ErrNoDeadline":
+		return pathPoll
+	case "ErrInvalid", "ErrPermission", "ErrExist", "ErrNotExist", "ErrClosed":
+		return "internal/oserror"
+	default:
+		return ""
+	}
+}
+
 // variable returns the variable to translate for g.
 func (p *Package) variable(global *ssa.Global) *ssa.Global {
+	if home := p.followed[homeOf(global)]; home != nil {
+		return home.Var(global.Name())
+	}
+
 	if shim := p.shims[global.Pkg.Pkg.Path()]; shim != nil {
 		if v := shim.Var(global.Name()); v != nil {
 			return v
@@ -426,12 +448,15 @@ func (p *Package) variable(global *ssa.Global) *ssa.Global {
 func shimmed() []string {
 	return append(selfContained(),
 		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
-		pathRuntime, pathDebug, pathSignal, pathContext)
+		pathRuntime, pathDebug, pathSignal, pathContext, pathUnique, pathPoll,
+		pathWindows)
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others
 // are translated from their source.
-func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog, pathReflect) }
+func shimmedInPart() []string {
+	return append(selfContained(), pathLog, pathSlog, pathReflect, pathUnique, pathPoll)
+}
 
 // selfContained returns those of them whose replacements need no other than that of strings.
 func selfContained() []string {

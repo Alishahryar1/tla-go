@@ -1,0 +1,43 @@
+Handles are equal if the values are, whichever goroutine makes them first.
+-- header --
+package p
+
+import (
+	"sync"
+	"unique"
+)
+
+var x int
+var mu sync.Mutex
+type key struct{ name string; num int }
+//tla:invariant
+func zero() bool { return x == 0 }
+-- equal --
+//want ok
+//tla:model
+func model() { a, b := unique.Make(key{"a", 1}), unique.Make(key{"a", 1}); if a != b || a.Value().num != 1 || a == unique.Make(key{"a", 2}) { x = 1 } }
+-- of other types --
+//want ok
+type name string
+//tla:model
+func model() { a, b := unique.Make("a"), unique.Make(name("a")); if any(a) == any(b) || a.Value() != "a" || b.Value() != "a" { x = 1 } }
+-- in two goroutines --
+//want ok
+//tla:model
+func model() {
+	c := make(chan unique.Handle[string])
+	for range 2 { go func() { c <- unique.Make("a") }() }
+	if a, b := <-c, <-c; a != b || a.Value() != "a" { x = 1 }
+}
+-- keys of a map --
+//want invariant
+//tla:model
+func model() { m := map[unique.Handle[string]]int{}; m[unique.Make("a")]++; m[unique.Make("a")]++; if m[unique.Make("a")] == 2 { x = 1 } }
+-- the zero handle --
+//want ok
+//tla:model
+func model() { var h unique.Handle[int]; if h == unique.Make(0) { x = 1 } }
+-- in a loop --
+//want ok
+//tla:model
+func model() { for { mu.Lock(); if unique.Make("a").Value() != "a" { x = 1 }; mu.Unlock() } }

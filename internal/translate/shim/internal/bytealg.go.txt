@@ -19,3 +19,5 @@ func LastIndexByteString(s string, c byte) int {
 	}
 	return -1
 }
+
+func Equal(a, b []byte) bool { return string(a) == string(b) }

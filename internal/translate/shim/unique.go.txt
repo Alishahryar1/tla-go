@@ -1,0 +1,9 @@
+// Package unique stands in for parts of the standard package in models. The functions for
+// calls of Make are generated, see calls.go.
+package unique
+
+//tla-go:mirror
+type Handle[T comparable] struct{ value *T }
+
+// handles has a pointer to a copy of each value that has a handle.
+var handles = map[any]any{}

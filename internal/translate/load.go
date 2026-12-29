@@ -43,6 +43,8 @@ type Package struct {
 	followed  map[string]*ssa.Package // other packages that are translated, by path
 	library   map[string]bool         // the files of those that are in the standard library
 	set       map[types.Object]string // variables that no Go code sets, and the directive that does
+	offered   map[types.Object]bool   // variables that another package can set with a directive
+	linked    map[string]bool         // whether one does, by their names
 	oldTimers bool                    // whether timers behave as before Go 1.23
 	redirects bool                    // whether a logger of package log can print to a handler of log/slog
 	facts     facts
@@ -172,6 +174,8 @@ func (p *Package) reset(pkg *ssa.Package, mod *packages.Module) {
 		followed:   map[string]*ssa.Package{},
 		library:    map[string]bool{},
 		set:        map[types.Object]string{},
+		offered:    map[types.Object]bool{},
+		linked:     map[string]bool{},
 		oldTimers:  hasOldTimers(mod),
 		redirects:  false,
 		facts:      newFacts(),
@@ -221,6 +225,7 @@ func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
 			case directive == "//go:linkname" && len(words) > 1 && pkg.PkgPath != pathCPU:
 				if variable, ok := pkg.Types.Scope().Lookup(words[1]).(*types.Var); ok {
 					p.set[variable] = directive
+					p.offered[variable] = words[1] == words[len(words)-1] // it names no other
 				}
 			case directive == "//go:embed":
 				for _, name := range nextVariables(file, comment.Pos()) {
