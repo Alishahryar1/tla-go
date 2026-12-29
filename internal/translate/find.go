@@ -62,7 +62,7 @@ func findAll(ctx context.Context, pattern string) ([]string, error) {
 		return nil, err
 	}
 
-	cfg.BuildFlags = how.buildFlags()
+	cfg.BuildFlags = buildFlags(how.tags)
 
 	pkgs, err := packages.Load(cfg, pattern)
 	if err != nil {

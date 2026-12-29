@@ -78,7 +78,7 @@ func (c *compiler) initialized() []*ssa.Package {
 	pkgs := []*ssa.Package{c.pkg.ssa}
 
 	if len(c.pkg.followed) > 0 {
-		for _, path := range slices.Backward(c.pkg.imports().initOrder()) {
+		for _, path := range slices.Backward(c.pkg.graph.initOrder()) {
 			if pkg := c.pkg.followed[path]; pkg != nil {
 				pkgs = append(pkgs, pkg)
 			}

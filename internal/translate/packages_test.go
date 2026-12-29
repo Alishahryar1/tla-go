@@ -75,6 +75,18 @@ func model() {
 func load(t *testing.T, text string, others map[string]string) *translate.Package {
 	t.Helper()
 
+	pkg, err := translate.Load(t.Context(), write(t, text, others))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return pkg
+}
+
+// write writes the files of such a module to a new directory and returns that.
+func write(t *testing.T, text string, others map[string]string) string {
+	t.Helper()
+
 	dir := t.TempDir()
 	files := map[string]string{"go.mod": "module p\n\ngo 1.26\n", "p.go": text}
 	maps.Copy(files, others)
@@ -93,10 +105,5 @@ func load(t *testing.T, text string, others map[string]string) *translate.Packag
 		}
 	}
 
-	pkg, err := translate.Load(t.Context(), dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	return pkg
+	return dir
 }

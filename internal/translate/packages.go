@@ -21,25 +21,31 @@ import (
 // like the checked one, only once a model turns out to need them. Most models
 // need few of the packages that their program is made of.
 
-// graph is all packages of the program, by path. It has no syntax or types.
+// graph is all packages of the program, by path. It has the types that they export, but no syntax.
 type graph map[string]*packages.Package
 
-func loadGraph(dir string, how settings) (graph, error) {
+// list finds the packages of the program.
+func (p *Package) list(tags string) error {
 	cfg := new(packages.Config)
-	cfg.Dir = dir
-	cfg.BuildFlags = how.buildFlags()
-	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedImports | packages.NeedDeps | packages.NeedModule
+	cfg.Dir = p.dir
+	cfg.BuildFlags = buildFlags(tags)
+	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports |
+		packages.NeedDeps | packages.NeedExportFile | packages.NeedTypes | packages.NeedTypesSizes | packages.NeedModule
 
 	pkgs, err := packages.Load(cfg, ".")
 	if err != nil {
-		return nil, fmt.Errorf("loading the imports of %s: %w", dir, err)
+		return fmt.Errorf("loading %s: %w", p.dir, err)
 	}
 
-	g := graph{}
+	if len(pkgs) != 1 {
+		return fmt.Errorf("loading %s: %w: %d instead of 1", p.dir, errPackages, len(pkgs))
+	}
 
-	packages.Visit(pkgs, nil, func(p *packages.Package) { g[p.PkgPath] = p })
+	p.path, p.graph = pkgs[0].PkgPath, graph{}
 
-	return g, nil
+	packages.Visit(pkgs, nil, func(other *packages.Package) { p.graph[other.PkgPath] = other })
+
+	return nil
 }
 
 // standard reports whether the package at path is in the standard library.
@@ -57,7 +63,7 @@ func (g graph) hasModel(path string) bool {
 		return true
 	}
 
-	return pkg.Imports["unsafe"] == nil || !slices.ContainsFunc(pkg.GoFiles, usesUnsafe)
+	return pkg.Imports[pathUnsafe] == nil || !slices.ContainsFunc(pkg.GoFiles, usesUnsafe)
 }
 
 // usesUnsafe reports whether the code in file uses package unsafe, or shares a variable with
@@ -150,7 +156,7 @@ func (p *Package) setters(path, name string) []string {
 
 	found, known := p.setBy[key]
 	if !known {
-		found = p.imports().setters(path, name)
+		found = p.graph.setters(path, name)
 		p.setBy[key] = found
 	}
 
@@ -265,24 +271,10 @@ func (g graph) initOrder() []string {
 // what else is missing, and then starts again with all of them.
 func (c *compiler) require(paths ...string) {
 	for _, path := range paths {
-		if path != c.pkg.ssa.Pkg.Path() && c.pkg.followed[path] == nil && c.pkg.imports().hasModel(path) {
+		if path != c.pkg.ssa.Pkg.Path() && c.pkg.followed[path] == nil && c.pkg.graph.hasModel(path) {
 			c.uses.missing[path] = true
 		}
 	}
-}
-
-// imports returns the graph of the program, loading it the first time.
-func (p *Package) imports() graph {
-	if p.graph == nil {
-		g, err := loadGraph(p.dir, p.settings)
-		if err != nil {
-			panic(loadError{err})
-		}
-
-		p.graph = g
-	}
-
-	return p.graph
 }
 
 // loadError is what translation panics with when loading packages fails.
