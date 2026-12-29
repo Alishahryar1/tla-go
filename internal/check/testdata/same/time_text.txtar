@@ -1,0 +1,69 @@
+Functions: layouts days clocks fractions beforeYearZero appended names reads readsZones readsParts wrongTexts outOfRange zones fmtTimes
+-- programs --
+func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func at(nsec int) time.Time { return time.Date(2024, 2, 9, 5, 6, 7, nsec, time.UTC) }
+func layouts() int {
+	n := 0
+	for _, l := range []string{time.Layout, time.ANSIC, time.UnixDate, time.RubyDate, time.RFC822, time.RFC822Z, time.RFC850, time.RFC1123, time.RFC1123Z, time.RFC3339, time.RFC3339Nano, time.Kitchen, time.Stamp, time.StampMilli, time.StampMicro, time.StampNano, time.DateTime, time.DateOnly, time.TimeOnly} {
+		n = (n*7 + hash(at(120_000_000).Format(l))) % 100003
+	}
+	return n
+}
+func days() int {
+	n := 0
+	for _, d := range []time.Time{time.Date(2000, 2, 29, 0, 0, 0, 0, time.UTC), time.Date(1900, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2023, 12, 31, 23, 59, 59, 0, time.UTC), time.Date(1969, 12, 31, 1, 0, 0, 0, time.UTC), time.Unix(0, 0).UTC(), {}} {
+		n = (n*7 + hash(d.Format("Monday Mon January Jan 1 01 2 _2 02 002 __2 06 2006"))) % 100003
+	}
+	return n
+}
+func clocks() int {
+	n := 0
+	for _, h := range []int{0, 1, 11, 12, 13, 23} { n = (n*7 + hash(time.Date(2024, 1, 1, h, 4, 5, 0, time.UTC).Format("15 3 03 4 04 5 05 PM pm"))) % 100003 }
+	return n
+}
+func fractions() int { t := at(120_300_400); return hash(t.Format("05.000 05.999 05,000000 05.999999999 .00 5.0")) + hash(at(0).Format("05.999 05.000")) }
+func beforeYearZero() int { return hash(time.Date(-44, 3, 15, 0, 0, 0, 0, time.UTC).Format("2006-01-02 06 Mon")) }
+func appended() int { return hash(string(at(5).AppendFormat([]byte("at "), time.RFC3339Nano))) }
+func names() int { return hash(time.March.String() + time.Sunday.String() + time.Month(13).String() + time.Weekday(8).String()) }
+func reads() int {
+	n := 0
+	for _, c := range [][2]string{{time.RFC3339, "2024-02-29T01:02:03Z"}, {time.RFC3339, "2024-02-29T01:02:03.25+02:30"}, {time.RFC1123, "Mon, 02 Jan 2006 15:04:05 UTC"}, {time.DateTime, "1999-12-31 23:59:59"}, {time.DateOnly, "2030-06-07"}, {time.Kitchen, "12:07AM"}, {time.ANSIC, "Fri Feb  9 05:06:07 2024"}} {
+		t, err := time.Parse(c[0], c[1])
+		if err != nil { return -1 }
+		n = (n*7 + int((t.Unix()%100003+100003)%100003) + t.Nanosecond()%1009) % 100003
+	}
+	return n
+}
+func readsZones() int {
+	a, err := time.Parse(time.RFC3339, "2024-01-01T00:00:00-07:00")
+	if err != nil { return -1 }
+	b, err := time.ParseInLocation(time.DateTime, "2024-01-01 07:00:00", time.UTC)
+	if err != nil || !a.Equal(b) { return -2 }
+	return int(a.Sub(b)) + 1
+}
+func readsParts() int {
+	t, err := time.Parse("2006 002 3:04:05.000 pm", "2024 060 1:02:03.004 pm")
+	if err != nil { return -1 }
+	return hash(t.Format(time.RFC3339Nano))
+}
+func wrongTexts() int {
+	n := 0
+	for _, c := range [][2]string{{time.DateOnly, "2024-1-2"}, {time.DateOnly, "2024-01-02x"}, {time.RFC3339, "now"}, {time.Kitchen, "3:04XM"}, {"Jan", "Foo"}, {"2006", "é\n"}} {
+		_, err := time.Parse(c[0], c[1])
+		var wrong *time.ParseError
+		if !errors.As(err, &wrong) { return -1 }
+		n = (n*7 + hash(err.Error()) + hash(wrong.LayoutElem+wrong.ValueElem+wrong.Message)) % 100003
+	}
+	return n
+}
+func outOfRange() int {
+	n := 0
+	for _, c := range [][2]string{{time.DateOnly, "2023-02-29"}, {time.DateOnly, "2023-13-01"}, {time.TimeOnly, "24:00:00"}, {time.TimeOnly, "23:60:00"}, {"2006 002", "2023 366"}} {
+		_, err := time.Parse(c[0], c[1])
+		if err == nil { return -1 }
+		n = (n*7 + hash(err.Error())) % 100003
+	}
+	return n
+}
+func zones() int { return hash(at(0).Format("MST Z0700 Z07:00 -0700 -07 -07:00:00")) }
+func fmtTimes() int { return hash(fmt.Sprint(at(7), time.March, time.Friday)) + hash(fmt.Sprintf("%v %s", at(0), at(0))) }

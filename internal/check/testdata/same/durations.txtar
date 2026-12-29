@@ -1,4 +1,4 @@
-Functions: parses parsesSigns parsesParts parsesMany badTexts badUnits quotes roundTrips pointers chained local values arithmetic compares inMaps inStructs prints printsWithMethod reflects generic imported throughPointers flags flagErrors large
+Functions: parses parsesSigns parsesParts parsesMany badTexts badUnits quotes roundTrips pointers chained local values arithmetic compares inMaps inStructs prints printsWithMethod reflects generic imported throughPointers flags flagErrors large longQuotients
 -- programs --
 func hash(s string) int { n := len(s); for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
 func parsed(s string) time.Duration { d, err := time.ParseDuration(s); if err != nil { panic(err) }; return d }
@@ -33,6 +33,7 @@ func throughPointers() int { var t conf.Timeout; if t.Set("2m") != nil || t.Set(
 func flags() int { f := flag.NewFlagSet("x", flag.ContinueOnError); d := f.Duration("d", time.Second, "wait"); var e time.Duration; f.DurationVar(&e, "e", time.Hour, ""); if err := f.Parse([]string{"-d", "3s"}); err != nil { return -1 }; return int(*d/time.Second)*10 + int(e/time.Hour) + hash(f.Lookup("d").Value.String()+f.Lookup("d").DefValue) }
 func flagErrors() int { f := flag.NewFlagSet("x", flag.ContinueOnError); var b strings.Builder; f.SetOutput(&b); f.Duration("d", time.Second, "how long to wait"); err := f.Parse([]string{"-d", "soon"}); if err == nil { return -1 }; return hash(err.Error()) + hash(b.String()) }
 func large() int { return hash(parsed("400000h").String()) + int(parsed("400000h")/time.Hour) }
+func longQuotients() int { d := 60*365*24*time.Hour + 7*time.Second + 3; return int(d/time.Second%1000) + int(-d%time.Hour%1000) + int(d/(40*365*24*time.Hour)) + int(d/d) + int(d%(d-1)) }
 -- conf/conf.go --
 package conf
 import "time"

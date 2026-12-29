@@ -692,6 +692,63 @@ func isLook(function *ssa.Function) bool {
 	return origin != nil && isShim(origin) && origin.Name() == "look"
 }
 
+// isPrintedTime reports whether call only makes the text of a time for the terminal, where the
+// program cannot see it. A loop that prints the time would never come back to an earlier state.
+func (p *Package) isPrintedTime(call *ssa.Call) bool {
+	return slices.Contains([]string{"Format", stringMethod}, timeMethod(call)) && p.onlyPrinted(call)
+}
+
+// onlyPrinted reports whether the program does nothing with val, a text, but print it.
+func (p *Package) onlyPrinted(val ssa.Value) bool {
+	return !slices.ContainsFunc(usesOf(val), func(use ssa.Instruction) bool {
+		switch use := use.(type) {
+		case *ssa.BinOp:
+			return use.Op != token.ADD || !p.onlyPrinted(use)
+		case *ssa.MakeInterface:
+			return !p.onlyPrinted(use)
+		case *ssa.Store:
+			return !p.isPrinted(use)
+		default:
+			return true
+		}
+	})
+}
+
+// isPrinted reports whether store puts an argument in the slice for a call that prints it.
+func (p *Package) isPrinted(store *ssa.Store) bool {
+	addr, isAddr := store.Addr.(*ssa.IndexAddr)
+	if !isAddr {
+		return false
+	}
+
+	array, isArray := addr.X.(*ssa.Alloc)
+	if !isArray || !isSpread(array) {
+		return false
+	}
+
+	for _, use := range usesOf(array) {
+		if sliced, ok := use.(*ssa.Slice); ok && !p.onlyForPrinters(sliced) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// onlyForPrinters reports whether all uses of args are calls that print to the terminal.
+func (p *Package) onlyForPrinters(args *ssa.Slice) bool {
+	return !slices.ContainsFunc(usesOf(args), func(use ssa.Instruction) bool {
+		call, ok := use.(ssa.CallInstruction)
+		if !ok {
+			return true
+		}
+
+		function, _ := p.callee(call.Common())
+
+		return function == nil || !isPrinter(function)
+	})
+}
+
 func isPrinter(function *ssa.Function) bool {
 	return isShim(function) && strings.HasPrefix(function.Name(), printer)
 }
