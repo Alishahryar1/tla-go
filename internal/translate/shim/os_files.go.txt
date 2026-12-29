@@ -124,7 +124,7 @@ func base(name string) string {
 	return name[start:end]
 }
 
-// place returns the path of name on the disk, and whether only a directory can have that name.
+// place returns the path of name on the disk, and whether that ends as only names of directories do.
 func place(name string) (path string, directory bool, err syscall.Errno) {
 	if name == "" {
 		return "", false, number(syscall.ENOENT, windowsNoFile)
@@ -140,25 +140,28 @@ func place(name string) (path string, directory bool, err syscall.Errno) {
 		}
 		name = name[2:]
 	}
-	start := 0
+	start, named := 0, isWindows // whether the last part is a name, as the others are directories
 	for end := 0; end <= len(name); end++ {
 		if end < len(name) && !IsPathSeparator(name[end]) {
 			continue
 		}
 		part := name[start:end]
 		start = end + 1
-		directory = part == "" || !isWindows && (part == "." || part == "..")
-		if part == "" || part == "." {
+		directory = part == "" && named
+		if part == "" {
 			continue
 		}
+		named = isWindows || part != "." && part != ".."
 		if !isWindows { // Windows only looks at what is left at the end
 			if err := enter(path); err != 0 {
 				return "", false, err
 			}
 		}
-		if part == ".." {
+		switch part {
+		case ".":
+		case "..":
 			path = parent(path)
-		} else {
+		default:
 			path += "/" + part
 		}
 	}
@@ -245,13 +248,16 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 	if err != 0 {
 		return nil, 0, err
 	}
+	if directory && !isWindows && flag&os.O_CREATE != 0 {
+		return nil, 0, syscall.EISDIR
+	}
 	found := find(path)
 	if found == nil {
 		switch {
 		case flag&os.O_CREATE == 0:
 			return nil, 0, number(syscall.ENOENT, windowsNoFile)
 		case directory:
-			return nil, 0, number(syscall.EISDIR, windowsDirectory)
+			return nil, 0, windowsDirectory
 		}
 		found = &node{mode: newMode(perm)}
 		paths, nodes = append(paths, path), append(nodes, found)
@@ -259,10 +265,10 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 	}
 	isDir := found.mode&os.ModeDir != 0
 	switch {
-	case flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL:
-		return nil, 0, number(syscall.EEXIST, windowsExists)
 	case directory && !isDir:
 		return nil, 0, number(syscall.ENOTDIR, windowsDirectory)
+	case flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL:
+		return nil, 0, number(syscall.EEXIST, windowsExists)
 	case isDir && (flag&access != os.O_RDONLY || flag&os.O_CREATE != 0):
 		return nil, 0, syscall.EISDIR
 	case !isDir && !allowed(found.mode, flag):
