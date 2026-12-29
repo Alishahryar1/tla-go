@@ -3,29 +3,29 @@ standard library, and otherwise where it is.
 -- header --
 package p
 
-import ("fmt"; "os"; "p/b"; "slices"; "sort")
+import ("fmt"; "os"; "p/b"; "slices"; "runtime/debug")
 
-var _, _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int], sort.Slice
+var _, _, _, _, _ = fmt.Sprint, os.Args, b.Env, slices.Sort[[]int], debug.SetMaxStack
 var xs = []int{2, 1}
 -- b/b.go --
 package b
 
-import ("runtime"; "sort")
+import ("runtime"; "runtime/debug")
 
 type T struct{ n int }
 func Low(n int) int { if z := make([]complex128, n); z[0] == 1 { return 1 }; return n }
 func Env() string { return runtime.Version() }
-func Sorted(xs []int) []int { sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] }); return xs }
+func Limit(n int) int { return debug.SetMaxStack(n) }
 -- in the standard library --
-//want unsupported: calling sort.Slice
+//want unsupported: calling runtime/debug.SetMaxStack
 //at p.go
 //tla:model
-func model() { sort.Slice(xs, func(i, j int) bool { return xs[i] < xs[j] }) }
+func model() { debug.SetMaxStack(xs[0]) }
 -- in a call of it from another package --
-//want unsupported: calling sort.Slice
+//want unsupported: calling runtime/debug.SetMaxStack
 //at b.go
 //tla:model
-func model() { b.Sorted(xs) }
+func model() { b.Limit(xs[0]) }
 -- in a callback from it --
 //want unsupported: complex128
 //at p.go

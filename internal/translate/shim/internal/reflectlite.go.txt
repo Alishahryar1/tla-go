@@ -1,0 +1,80 @@
+// Package reflectlite stands in for parts of the internal package in models: for what package sort
+// does with slices whose types it does not know. The replacement of package reflect explains how.
+package reflectlite
+
+import (
+	"internal/reflectlite"
+	"unsafe"
+)
+
+type Type struct{ _ int }
+
+type held *struct{ _ int }
+
+func cast[T, F any](v F) T { return any(v).(T) }
+
+func typeIn(v any) *Type
+func typeInt(t *Type, what string) int
+func typeBool(t *Type, what string) bool
+func typeOther(t *Type, what string) *Type
+func unboxed(v any) held
+func shift(p held, n int) held
+func pick(v held, i int) held
+func readCells(s []held) held
+func writeCells(s []held, v held)
+
+// Value is a reflectlite.Value.
+type Value struct {
+	typ_ *Type
+	ptr  held
+	flag uintptr
+}
+
+func ValueOf(i any) reflectlite.Value {
+	if i == nil {
+		return reflectlite.Value{}
+	}
+	return cast[reflectlite.Value](Value{typeIn(i), unboxed(i), 0})
+}
+
+func (v Value) kind() reflectlite.Kind {
+	if v.typ_ == nil {
+		return 0
+	}
+	return reflectlite.Kind(typeInt(v.typ_, "Kind"))
+}
+
+// lengthOfOther stands for the lengths of what is not a slice.
+func lengthOfOther()
+
+func Value_Len(v reflectlite.Value) int {
+	if cast[Value](v).kind() != reflectlite.Slice {
+		lengthOfOther()
+	}
+	return len(cast[[]held](cast[Value](v).ptr))
+}
+
+func Swapper(slice any) func(i, j int) {
+	v := cast[Value](ValueOf(slice))
+	if v.kind() != reflectlite.Slice {
+		panic(&reflectlite.ValueError{Method: "Swapper", Kind: v.kind()})
+	}
+	n := len(cast[[]held](v.ptr))
+	elem := typeOther(v.typ_, "Elem")
+	cells, isCells := typeInt(elem, "Cells"), typeBool(elem, "IsCells")
+	return func(i, j int) {
+		if uint(i) >= uint(n) || uint(j) >= uint(n) {
+			panic("reflect: slice index out of range")
+		}
+		p, q := shift(pick(v.ptr, 0), i*cells), shift(pick(v.ptr, 0), j*cells)
+		if !isCells {
+			x, y := cast[*held](p), cast[*held](q)
+			*x, *y = *y, *x
+			return
+		}
+		x, y := unsafe.Slice(cast[*held](p), cells), unsafe.Slice(cast[*held](q), cells)
+		one, other := readCells(x), readCells(y)
+		writeCells(x, other)
+		writeCells(y, one)
+	}
+}

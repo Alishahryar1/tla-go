@@ -1,0 +1,28 @@
+// Package sort stands in for parts of the standard package in models. Slice and the like swap
+// elements of any type, which Go does without knowing it. Where a call shows the type, the
+// translator calls these instead.
+package sort
+
+import "sort"
+
+type sorter[T any] struct {
+	items []T
+	less  func(i, j int) bool
+}
+
+func (s *sorter[T]) Len() int           { return len(s.items) }
+func (s *sorter[T]) Less(i, j int) bool { return s.less(i, j) }
+func (s *sorter[T]) Swap(i, j int)      { s.items[i], s.items[j] = s.items[j], s.items[i] }
+
+// Sort and Stable compare and swap the same elements as Slice and SliceStable.
+func sortSlice[T any](items []T, less func(i, j int) bool)       { sort.Sort(&sorter[T]{items, less}) }
+func sortSliceStable[T any](items []T, less func(i, j int) bool) { sort.Stable(&sorter[T]{items, less}) }
+
+func sortSliceIsSorted[T any](items []T, less func(i, j int) bool) bool {
+	for i := len(items) - 1; i > 0; i-- {
+		if less(i, i-1) {
+			return false
+		}
+	}
+	return true
+}

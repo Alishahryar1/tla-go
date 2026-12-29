@@ -218,7 +218,7 @@ func isShim(function *ssa.Function) bool {
 }
 
 // usesOwnMemory reports whether function is in a replacement whose memory only that
-// replacement uses, so that it takes care of races itself. What packages bytes, binary, slog
+// replacement uses, so that it takes care of races itself. What packages bytes, binary, slog, sort
 // and reflect work on belongs to their callers, and so do what is printed or shown as text, what a
 // builtin changes in a goroutine of its own, and generators of random numbers.
 func usesOwnMemory(function *ssa.Function) bool {
@@ -230,13 +230,8 @@ func usesOwnMemory(function *ssa.Function) bool {
 		return isAtomic(function)
 	}
 
-	if function.Pkg == nil {
-		return true
-	}
-
-	path := function.Pkg.Pkg.Path()
-
-	return !slices.Contains([]string{pathBytes, pathBinary, pathSlog, pathReflect}, strings.TrimPrefix(path, shimPath))
+	return !slices.ContainsFunc([]string{pathBytes, pathBinary, pathSlog, pathReflect, pathReflLit, pathSort},
+		func(path string) bool { return inPackage(function, shimPath+path) })
 }
 
 // isAtomic reports whether function runs in one step.
@@ -280,6 +275,7 @@ func shimText(function string) string {
 		{"atomicText", "read a strings.Builder"},
 		{"atomicBytes", "read bytes to show them as text"},
 		{"atomicJoin", "read what strings.Join joins"},
+		{"atomicNotNil", "read what errors.Join joins"},
 		{"atomicPick", pickText},
 		{"atomicPickOf", pickText},
 		{"atomicPickFloat", pickText},
@@ -382,7 +378,7 @@ func shimmedInPart() []string { return append(selfContained(), pathLog, pathSlog
 // selfContained returns those of them whose replacements need no other than that of strings.
 func selfContained() []string {
 	return []string{
-		pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathGodebug, pathRand, pathRandV2,
-		"unicode", "unicode/utf8", pathByteAlg, pathLite, pathNumbers, pathFIPS, pathInFIPS, pathSig,
+		pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathGodebug, pathRand, pathRandV2, pathSort,
+		"unicode", "unicode/utf8", pathByteAlg, pathLite, pathNumbers, pathReflLit, pathFIPS, pathInFIPS, pathSig, pathConst,
 	}
 }

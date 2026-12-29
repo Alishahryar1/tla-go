@@ -26,11 +26,13 @@ const (
 
 // isReflectCall reports whether function is one of the replacement of reflect, by its name.
 func isReflectCall(function *ssa.Function, name string) bool {
-	return function.Pkg != nil && function.Pkg.Pkg.Path() == shimPath+pathReflect && function.Name() == name
+	return function.Pkg != nil && inReflect(function) && function.Name() == name
 }
 
-// inReflect reports whether function is in the replacement of package reflect.
-func inReflect(function *ssa.Function) bool { return inPackage(function, shimPath+pathReflect) }
+// inReflect reports whether function is in the replacement of package reflect or its small version.
+func inReflect(function *ssa.Function) bool {
+	return inPackage(function, shimPath+pathReflect) || inPackage(function, shimPath+pathReflLit)
+}
 
 // inPackage reports whether function is in the package at path.
 func inPackage(function *ssa.Function, path string) bool {
@@ -65,9 +67,22 @@ func reflectText(oper Op) string {
 	}
 }
 
+// sortText returns what a step in the replacement of sort or reflectlite does.
+func sortText(oper Op) string {
+	switch {
+	case oper.isOneOf(Read, ReadText):
+		return "read what package sort sorts"
+	case oper.isOneOf(Write, Copy):
+		return "swap what package sort sorts"
+	default:
+		return ""
+	}
+}
+
 // isReflectType reports whether typ is the one of package reflect or its replacement with this name.
 func isReflectType(typ types.Type, name string) bool {
-	return isNamed(typ, pathReflect, name) || isNamed(typ, shimPath+pathReflect, name)
+	return isNamed(typ, pathReflect, name) || isNamed(typ, shimPath+pathReflect, name) ||
+		isNamed(typ, shimPath+pathReflLit, name)
 }
 
 // isCast reports whether call is of the generic function that only changes the type of a value.

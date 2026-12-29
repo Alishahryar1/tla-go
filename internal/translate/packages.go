@@ -114,7 +114,7 @@ func parsed(file string, how parser.Mode) *ast.File {
 func readable() []string {
 	return []string{
 		"slices", "maps", pathStrings, pathBytes, pathBinary, pathMath, pathBits, pathRand, pathRandV2, pathLite, pathNumbers,
-		pathSlog, pathReflect, pathCPU, "hash/crc32", "crypto/internal/fips140hash",
+		pathSlog, pathReflect, pathCPU, "hash/crc32", "crypto/internal/fips140hash", "crypto/internal/fips140/subtle",
 	}
 }
 

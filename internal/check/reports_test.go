@@ -246,6 +246,19 @@ func TestShowsEarlierAccess(t *testing.T) {
 	}
 }
 
+// Package sort swaps what the program gives to it, and a report should say so.
+func TestShowsSorting(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const want = "swap what package sort sorts"
+
+	race := violationIn(t, "sorting").Race
+	if !slices.ContainsFunc(race, func(step check.Step) bool { return step.Action == want }) {
+		t.Errorf("the data race is between %+v, want one with %q", race, want)
+	}
+}
+
 // expectPending checks that a report ends with one goroutine, at line.
 func expectPending(t *testing.T, violation *check.Violation, line int, action string) {
 	t.Helper()

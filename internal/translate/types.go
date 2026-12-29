@@ -38,6 +38,7 @@ const (
 	pathUnsafe  = "unsafe"
 	pathOS      = "os"
 	pathStrings = "strings"
+	pathSort    = "sort"
 	pathBytes   = "bytes"
 	pathBinary  = "encoding/binary"
 	pathMath    = "math"
@@ -46,6 +47,7 @@ const (
 	pathByteAlg = "internal/bytealg"
 	pathLite    = "internal/stringslite"
 	pathNumbers = "internal/strconv"
+	pathReflLit = "internal/reflectlite"
 	pathRand    = "math/rand"
 	pathRandV2  = "math/rand/v2"
 	pathCrypto  = "crypto/rand"
@@ -54,6 +56,7 @@ const (
 	pathFIPS    = "crypto/fips140"
 	pathInFIPS  = "crypto/internal/fips140"
 	pathSig     = "crypto/internal/boring/sig"
+	pathConst   = "crypto/internal/constanttime"
 	pathTime    = "time"
 )
 
