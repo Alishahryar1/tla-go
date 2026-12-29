@@ -69,7 +69,7 @@ func (f *functions) findImports() {
 	packages := []string{
 		"bytes", "container/list", "container/ring", "context", "crypto/hmac", "crypto/md5", "crypto/sha1",
 		"crypto/sha256", "crypto/sha512", "crypto/subtle",
-		"encoding/binary", "encoding/hex", "errors", "flag", "fmt", "hash/crc32", "hash/fnv",
+		"embed", "encoding/binary", "encoding/hex", "errors", "flag", "fmt", "hash/crc32", "hash/fnv",
 		"io", "io/fs", "log/slog", "maps",
 		"math", "math/bits", "net/url", "os", "os/signal", "path", "reflect", "runtime", "runtime/debug",
 		"net", "net/netip", "slices", "sort", "strconv", "strings", "sync", "sync/atomic", "syscall", "time",
@@ -78,6 +78,10 @@ func (f *functions) findImports() {
 
 	others := make([]string, 0, len(f.others))
 	for _, name := range slices.Sorted(maps.Keys(f.others)) {
+		if !strings.HasSuffix(name, ".go") {
+			continue
+		}
+
 		others = append(others, "p/"+path.Dir(name))
 	}
 

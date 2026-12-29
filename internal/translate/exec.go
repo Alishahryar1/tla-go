@@ -680,7 +680,7 @@ func (c *compiler) hidden(cur *run, here spot, addr ssa.Value, expr string) bool
 	global, ok := addr.(*ssa.Global)
 	_, reads := here.instr.(*ssa.UnOp)
 
-	return ok && reads && c.pkg.variable(global) != global
+	return ok && reads && c.pkg.variable(global) != global && c.pkg.embedded[global.Object()] == nil
 }
 
 // runAtomic runs the call of an atomic function and goes on after it.
