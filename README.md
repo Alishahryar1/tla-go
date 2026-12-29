@@ -170,6 +170,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
 | `os`              | `Exit`, `Args`, environment variables, `Expand`, `Getwd`, `TempDir`, `Hostname`, `Executable`, `Getpid`, writing to `Stdout` and `Stderr`, `Stdin` if nothing reads it. On Linux, if they are terminals         | Everything else                                 |
+| `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `time`            | Timers, tickers, `After`, `AfterFunc`, `Tick`, `Sleep`, durations, `Now`, `Since`, `Until`, `Unix`, `Nanosecond`, `In`, `Zone`, `Date`, `ParseDuration`, comparing times                                        | Formatting, parts of dates such as `Year`, `==` |
 
@@ -266,6 +267,9 @@ left out. In invariants, unsupported code is always an error.
   to an earlier state. A bug that needs one certain other number can be missed. Random
   bytes, such as those of `crypto/rand`, are multiples of 17, and the first eight of them
   are never the same twice.
+- **Signals** that the program asks for with `signal.Notify` can arrive at any moment, and
+  more than once. So a program that waits for Ctrl+C is not stuck, and a check finds what
+  goes wrong if it comes early. One that nobody asked for never arrives.
 - **Terminals:** programs run without one, as in CI. On Linux, asking the system whether
   `os.Stdin`, `os.Stdout` or `os.Stderr` is a terminal fails. Other calls of the system
   are not supported. To check such code on Windows or macOS, set `GOOS=linux`.

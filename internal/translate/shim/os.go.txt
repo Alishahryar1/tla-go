@@ -5,9 +5,13 @@ package os
 import (
 	"errors"
 	"os"
+	"syscall"
 )
 
 var Stdin, Stdout, Stderr = asFile(&File{1}), asFile(&File{2}), asFile(&File{3})
+
+// The signals that every system has.
+var Interrupt, Kill os.Signal = syscall.SIGINT, syscall.SIGKILL
 
 // File is an os.File. It has its number plus one, or 0 if it is not open.
 //

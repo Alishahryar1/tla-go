@@ -61,11 +61,7 @@ func (p Point) Did(which tlc.Value, mem Memory) string {
 	case p.random:
 		return p.Text + p.picked(mem, which)
 	case p.Op == Select:
-		if taken := which.Int(); taken >= 0 {
-			return "select: " + p.cases[taken]
-		}
-
-		return "select: default"
+		return p.chose(which.Int())
 	case p.Op == PoolTake:
 		if item := which.Items()[0]; item.Items()[0].Int() != 0 {
 			return p.Text + ": " + p.key(mem, item)
@@ -80,6 +76,20 @@ func (p Point) Did(which tlc.Value, mem Memory) string {
 		return p.Text + ": done"
 	default:
 		return p.Text
+	}
+}
+
+// chose returns what a select did, given the case it took.
+func (p Point) chose(taken int) string {
+	switch {
+	case p.Text == "", p.Idle && taken == len(p.cases)-1: // in a replacement, or no more signals
+		return ""
+	case p.Idle:
+		return p.Text
+	case taken < 0:
+		return "select: default"
+	default:
+		return "select: " + p.cases[taken]
 	}
 }
 
@@ -254,6 +264,18 @@ func printText(oper Op, instr ssa.Instruction) string {
 	return fmt.Sprintf("read a %s to print it", shortName(types.Unalias(typ)))
 }
 
+// describeSignal does it for a point in the replacement of package signal.
+func (p *point) describeSignal(function *ssa.Function) {
+	p.Idle = offersSignals(function) && p.kind != crash
+
+	switch {
+	case p.Idle && p.Op == Select:
+		p.Text = "a signal arrives"
+	case p.Op == Read && function.Name() == "numbers":
+		p.Text = "read which signals to ask for"
+	}
+}
+
 // describeShim does the same for a point in a replacement, whose code reports do
 // not show.
 func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
@@ -264,6 +286,10 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 
 	if text := shimStep(place.Op, instr); text != "" {
 		place.Text = text
+	}
+
+	if inPackage(instr.Parent(), shimPath+pathSignal) {
+		place.describeSignal(instr.Parent())
 	}
 
 	call, ok := instr.(ssa.CallInstruction)

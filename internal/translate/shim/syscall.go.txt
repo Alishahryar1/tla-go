@@ -28,6 +28,10 @@ func RawSyscall6(trap, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err sysc
 	return call(trap, a1, a2)
 }
 
+func Signal_Signal(s syscall.Signal) {}
+
+func Signal_String(s syscall.Signal) string { return signalText(int(s)) }
+
 // otherErrors stands for the texts of errors that these calls do not return.
 func otherErrors()
 

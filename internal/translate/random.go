@@ -96,7 +96,14 @@ func shimWrite(function *ssa.Function) string {
 		return "use a generator of random numbers"
 	}
 
-	return "write the target of errors.As"
+	switch {
+	case inPackage(function, shimPath+pathSignal):
+		return ""
+	case inPackage(function, shimPath+pathRuntime):
+		return "write what package runtime returns"
+	default:
+		return "write the target of errors.As"
+	}
 }
 
 // checkRandom notes if the program may calculate with the result of call, if that is a

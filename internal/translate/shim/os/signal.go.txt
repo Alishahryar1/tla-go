@@ -1,0 +1,263 @@
+// Package signal stands in for the standard package in models.
+//
+// Every signal that a channel is registered for can arrive at any moment, and again and
+// again. So there are goroutines that offer them for as long as the channel is registered.
+// One that waits, because the channel has no room, does not keep a model from finishing.
+// That is the same as in Go, which drops a signal then, only that this happens unseen.
+//
+// Signals that nobody asked for would end the program. As that can happen to any program at
+// any moment, models do without.
+package signal
+
+import (
+	"context"
+	"os"
+	"runtime"
+	"syscall"
+	"time"
+)
+
+// notice is what a channel is registered for.
+type notice struct {
+	c       chan<- os.Signal
+	signals []syscall.Signal
+	stop    chan struct{} // is closed to stop its goroutines
+	stopped chan struct{} // gets a value from each
+	offers  int           // how many there are
+}
+
+var (
+	notices []*notice
+	ignored []syscall.Signal
+)
+
+// atOnce is how many signals a goroutine offers.
+const atOnce = 4
+
+// noModel stops the check.
+func noModel(what string)
+
+func Notify(c chan<- os.Signal, sig ...os.Signal) {
+	if c == nil {
+		panic("os/signal: Notify using nil channel")
+	}
+	if len(sig) == 0 {
+		noModel("signal.Notify for all signals")
+	}
+	n, added := atomicNotify(c, numbers(sig))
+	for len(added) > 0 {
+		some := added[:min(atOnce, len(added))]
+		go offer(n, some)
+		added = added[len(some):]
+	}
+}
+
+// numbers returns those of the signals that the system has.
+func numbers(signals []os.Signal) []syscall.Signal {
+	var nums []syscall.Signal
+	for _, s := range signals {
+		if num, ok := s.(syscall.Signal); ok {
+			nums = append(nums, num)
+		}
+	}
+	return nums
+}
+
+// arrives reports whether a program can ever get the signal.
+func arrives(s syscall.Signal) bool {
+	switch {
+	case runtime.GOOS == "windows":
+		return s == syscall.SIGINT || s == syscall.SIGTERM
+	case runtime.GOOS == "linux":
+		return s != syscall.SIGKILL && s != 19
+	default:
+		return s != syscall.SIGKILL && s != 17
+	}
+}
+
+func has(signals []syscall.Signal, s syscall.Signal) bool {
+	for _, other := range signals {
+		if s == other {
+			return true
+		}
+	}
+	return false
+}
+
+// atomicNotify registers c and returns the signals that this adds.
+func atomicNotify(c chan<- os.Signal, signals []syscall.Signal) (*notice, []syscall.Signal) {
+	var n *notice
+	for _, other := range notices {
+		if other.c == c {
+			n = other
+		}
+	}
+	if n == nil {
+		n = &notice{c: c, stop: make(chan struct{}), stopped: make(chan struct{})}
+		notices = append(notices, n)
+	}
+	var added []syscall.Signal
+	for _, s := range signals {
+		if !has(n.signals, s) {
+			n.signals = append(n.signals, s)
+			if arrives(s) {
+				added = append(added, s)
+			}
+		}
+	}
+	n.offers += (len(added) + atOnce - 1) / atOnce
+	ignored = without(ignored, signals)
+	return n, added
+}
+
+func without(signals, others []syscall.Signal) []syscall.Signal {
+	var rest []syscall.Signal
+	for _, s := range signals {
+		if !has(others, s) {
+			rest = append(rest, s)
+		}
+	}
+	return rest
+}
+
+func offer(n *notice, signals []syscall.Signal) {
+	var (
+		channels [atOnce]chan<- os.Signal
+		offered  [atOnce]os.Signal
+	)
+	for i, s := range signals {
+		channels[i], offered[i] = n.c, s
+	}
+	for arrival(n.stop, channels, offered) {
+	}
+	n.stopped <- struct{}{}
+}
+
+// arrival waits for a signal, and returns false if there will be no more. The translator knows
+// that a goroutine that waits here is not one in Go.
+func arrival(stop chan struct{}, channels [atOnce]chan<- os.Signal, offered [atOnce]os.Signal) bool {
+	select {
+	case channels[0] <- offered[0]:
+	case channels[1] <- offered[1]:
+	case channels[2] <- offered[2]:
+	case channels[3] <- offered[3]:
+	case <-stop:
+		return false
+	}
+	return true
+}
+
+func Stop(c chan<- os.Signal) {
+	n := atomicStop(c)
+	if n == nil {
+		return
+	}
+	close(n.stop)
+	for range n.offers {
+		<-n.stopped
+	}
+}
+
+func atomicStop(c chan<- os.Signal) *notice {
+	for i, n := range notices {
+		if n.c == c {
+			notices = append(append([]*notice(nil), notices[:i]...), notices[i+1:]...)
+			return n
+		}
+	}
+	return nil
+}
+
+func Ignore(sig ...os.Signal) {
+	if len(sig) == 0 {
+		noModel("signal.Ignore for all signals")
+	}
+	signals := numbers(sig)
+	cancel(signals)
+	atomicIgnore(signals)
+}
+
+func atomicIgnore(signals []syscall.Signal) { ignored = append(without(ignored, signals), signals...) }
+
+func Ignored(sig os.Signal) bool {
+	s, ok := sig.(syscall.Signal)
+	return ok && atomicIgnored(s)
+}
+
+func atomicIgnored(s syscall.Signal) bool { return has(ignored, s) }
+
+func Reset(sig ...os.Signal) {
+	if len(sig) == 0 {
+		noModel("signal.Reset for all signals")
+	}
+	signals := numbers(sig)
+	cancel(signals)
+	atomicRestore(signals)
+}
+
+func atomicRestore(signals []syscall.Signal) { ignored = without(ignored, signals) }
+
+// cancel stops the channels that are registered for these signals.
+func cancel(signals []syscall.Signal) {
+	channels, some := atomicRegistered(signals)
+	if some {
+		noModel("signal.Ignore or Reset for some of the signals of a channel")
+	}
+	for _, c := range channels {
+		Stop(c)
+	}
+}
+
+// atomicRegistered returns the channels that are registered for these signals only, and
+// whether others are registered for one of them and for more.
+func atomicRegistered(signals []syscall.Signal) (channels []chan<- os.Signal, some bool) {
+	for _, n := range notices {
+		switch len(without(n.signals, signals)) {
+		case 0:
+			channels = append(channels, n.c)
+		case len(n.signals):
+		default:
+			some = true
+		}
+	}
+	return channels, some
+}
+
+// What follows is as in Go, but with the methods of the context spelled out.
+
+func NotifyContext(parent context.Context, signals ...os.Signal) (ctx context.Context, stop context.CancelFunc) {
+	ctx, cancel := context.WithCancelCause(parent)
+	c := &signalCtx{ctx: ctx, cancel: cancel}
+	c.ch = make(chan os.Signal, 1)
+	Notify(c.ch, signals...)
+	if ctx.Err() == nil {
+		go func() {
+			select {
+			case s := <-c.ch:
+				c.cancel(signalError(s.String() + " signal received"))
+			case <-c.Done():
+			}
+		}()
+	}
+	return c, c.stop
+}
+
+type signalCtx struct {
+	ctx    context.Context
+	cancel context.CancelCauseFunc
+	ch     chan os.Signal
+}
+
+func (c *signalCtx) Deadline() (time.Time, bool) { return c.ctx.Deadline() }
+func (c *signalCtx) Done() <-chan struct{}       { return c.ctx.Done() }
+func (c *signalCtx) Err() error                  { return c.ctx.Err() }
+func (c *signalCtx) Value(key any) any           { return c.ctx.Value(key) }
+
+func (c *signalCtx) stop() {
+	c.cancel(nil)
+	Stop(c.ch)
+}
+
+type signalError string
+
+func (s signalError) Error() string { return string(s) }
