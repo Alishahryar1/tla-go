@@ -44,8 +44,12 @@ const (
 // partNumbers are some that the program may look for in each part of a date.
 type partNumbers [numParts][]int
 
-// calendar has those that it compares a part with, and those that it may do it with elsewhere.
-type calendar struct{ sure, likely partNumbers }
+// calendar has those that it compares a part with, and those that it may do it with elsewhere. It
+// also has whole dates, as days after the program starts, and seconds of a day.
+type calendar struct {
+	sure, likely   partNumbers
+	dates, seconds []int
+}
 
 // partsIn returns the parts of a date that a method of time.Time returns.
 func partsIn(method string) []datePart {
@@ -140,7 +144,8 @@ func (s *dateSearch) follow(val ssa.Value, from datePart, changed bool) {
 			s.follow(use, from, changed)
 		case *ssa.BinOp:
 			s.operator(use, val, from, changed)
-		case *ssa.MakeInterface: // likely to print it
+		case *ssa.MakeInterface:
+			s.printed(from)
 		case *ssa.Call:
 			if !s.makesText(use) {
 				s.found.likely.addAll(from)
@@ -153,7 +158,9 @@ func (s *dateSearch) follow(val ssa.Value, from datePart, changed bool) {
 
 func (s *dateSearch) operator(use *ssa.BinOp, val ssa.Value, from datePart, changed bool) {
 	if !isComparison(use.Op) {
-		s.follow(use, from, true)
+		if !s.combined(use) {
+			s.follow(use, from, true)
+		}
 
 		return
 	}
@@ -369,6 +376,8 @@ func (c *compiler) checkLayout(call *ssa.Call) {
 		return
 	}
 
+	c.checkTexts(call.Call.Args[index+1])
+
 	known, ok := call.Call.Args[index+1].(*ssa.Const)
 	if !ok {
 		return
@@ -396,7 +405,7 @@ func (c *compiler) checkLayout(call *ssa.Call) {
 	}
 }
 
-func (c *calendar) size() int { return c.sure.size() + c.likely.size() }
+func (c *calendar) size() int { return c.sure.size() + c.likely.size() + len(c.dates) + len(c.seconds) }
 
 // definitions defines Calendar, which has the moments at which the program may find what it looks
 // for. If that is the same each day or week, they count from the start of one.
@@ -410,7 +419,7 @@ func (c *calendar) definitions() string {
 	}
 
 	for _, part := range []datePart{partYear, partMonth, partDay, partYearDay, partWeek} {
-		if len(c.sure[part])+len(c.likely[part]) > 0 {
+		if len(c.sure[part])+len(c.likely[part])+len(c.dates) > 0 {
 			cycle = 0
 		}
 	}
@@ -433,16 +442,42 @@ func (c *calendar) moments(cycle time.Duration) []string {
 	}
 
 	if _, few := all.areFew(); few {
-		return all.moments(cycle)
+		return slices.Concat(all.moments(cycle, c.seconds), c.onDates(&all))
 	}
 
-	found := c.sure.moments(cycle)
+	found := slices.Concat(c.sure.moments(cycle, c.seconds), c.onDates(&c.sure))
 
 	for index, nums := range c.likely {
 		var one partNumbers
 
 		one[index] = nums
-		found = slices.Concat(found, one.moments(cycle))
+		found = slices.Concat(found, one.moments(cycle, nil))
+	}
+
+	return found
+}
+
+// onDates returns the moments on whole dates.
+func (c *calendar) onDates(nums *partNumbers) []string {
+	times := nums.timesOfDay(c.seconds)
+	found := make([]string, 0, len(c.dates)*len(times))
+
+	for _, date := range c.dates {
+		found = append(found, momentsOn(startOfModels().Truncate(day).AddDate(0, 0, date), times)...)
+	}
+
+	return found
+}
+
+// momentsOn returns the times on date that are after the start of the program.
+func momentsOn(date time.Time, times []time.Duration) []string {
+	found := make([]string, 0, len(times))
+
+	for _, after := range times {
+		moment := date.Add(after)
+		if era, rest := inEra(moment); era == 0 && !moment.Before(startOfModels()) {
+			found = append(found, rest)
+		}
 	}
 
 	return found
@@ -501,10 +536,11 @@ func (c *partNumbers) areFew() (string, bool) {
 	return strings.Join(names, ""), num <= most
 }
 
-// moments returns the first moment of each combination after the start of the program.
-func (c *partNumbers) moments(cycle time.Duration) []string {
-	if cycle > 0 || c.size() == 0 {
-		return c.cyclicMoments(cycle)
+// moments returns the first moment of each combination after the start of the program, and of each
+// of the seconds of a day.
+func (c *partNumbers) moments(cycle time.Duration, seconds []int) []string {
+	if cycle > 0 || c.size()+len(seconds) == 0 {
+		return c.cyclicMoments(cycle, seconds)
 	}
 
 	// All days of the week come at each date within 40 years, leap days as well.
@@ -515,7 +551,7 @@ func (c *partNumbers) moments(cycle time.Duration) []string {
 
 	var found []string
 
-	times, seen := c.timesOfDay(), map[[partHour]int]bool{}
+	times, seen := c.timesOfDay(seconds), map[[partHour]int]bool{}
 
 	for date := start.Truncate(day); date.Before(end); date = date.Add(day) {
 		parts, ok := c.dateOf(date)
@@ -527,20 +563,15 @@ func (c *partNumbers) moments(cycle time.Duration) []string {
 			seen[parts] = true
 		}
 
-		for _, after := range times {
-			moment := date.Add(after)
-			if era, rest := inEra(moment); era == 0 && !moment.Before(start) {
-				found = append(found, rest)
-			}
-		}
+		found = append(found, momentsOn(date, times)...)
 	}
 
 	return found
 }
 
 // cyclicMoments returns the seconds after the start of each day or week.
-func (c *partNumbers) cyclicMoments(cycle time.Duration) []string {
-	if c.size() == 0 {
+func (c *partNumbers) cyclicMoments(cycle time.Duration, seconds []int) []string {
+	if c.size()+len(seconds) == 0 {
 		return nil
 	}
 
@@ -551,7 +582,7 @@ func (c *partNumbers) cyclicMoments(cycle time.Duration) []string {
 		days = []int{0, 1, 2, 3, 4, 5, 6}
 	}
 
-	times := c.timesOfDay()
+	times := c.timesOfDay(seconds)
 	found := make([]string, 0, len(days)*len(times))
 
 	for _, weekday := range days {
@@ -586,9 +617,12 @@ func (c *partNumbers) dateOf(date time.Time) ([partHour]int, bool) {
 	return parts, true
 }
 
-// timesOfDay returns the combinations of hours, minutes and seconds.
-func (c *partNumbers) timesOfDay() []time.Duration {
+// timesOfDay returns the combinations of hours, minutes and seconds, and more seconds of the day.
+func (c *partNumbers) timesOfDay(seconds []int) []time.Duration {
 	times := []time.Duration{0}
+	if len(seconds) > 0 && len(c[partHour])+len(c[partMinute])+len(c[partSecond]) == 0 {
+		times = nil
+	}
 
 	for index, unit := range []time.Duration{time.Hour, time.Minute, time.Second} {
 		nums := c[int(partHour)+index]
@@ -605,6 +639,10 @@ func (c *partNumbers) timesOfDay() []time.Duration {
 		}
 
 		times = more
+	}
+
+	for _, num := range seconds {
+		times = append(times, time.Duration(num)*time.Second)
 	}
 
 	return times

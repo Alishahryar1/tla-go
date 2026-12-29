@@ -96,8 +96,8 @@ func model() { y, m, d := time.Now().Date(); a := fmt.Sprintf("%d-%d-%d", y, m, 
 //want invariant
 //tla:model
 func model() { a := time.Now().Truncate(time.Hour); if !time.Now().Truncate(time.Hour).Equal(a) { x = 1 } }
--- more than can be tried --
-//want unsupported: so many different hours, minutes and seconds
+-- the second of the day --
+//want invariant
 //tla:model
 func model() { h, m, s := time.Now().Clock(); if h*3600+m*60+s == 7000 { x = 1 } }
 -- every night --

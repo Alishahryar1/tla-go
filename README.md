@@ -183,11 +183,27 @@ Unsupported code matters only if the program can get to it. Then the check fails
 with an error that names the line, so a model never passes because something was
 left out. In invariants, unsupported code is always an error.
 
+## What a check can miss
+
+Code that `tla-go` cannot check is reported. But a check can pass although there is a bug if
+the bug
+
+- needs a certain random number, other than those that a check tries,
+- needs a certain moment that the code neither has nor makes in one of the usual ways: a limit
+  such as `limit - 5`, more than eight different limits worked out at one place, a date that is
+  worked out after the clock was read or is hundreds of years away, or a second of the day, a
+  date or a text of a time that the program puts together from pieces,
+- is a data race between accesses that are kept apart only by something that Go does not count
+  as synchronization: a `select` that took its `default` case, a `TryLock` that failed, or the
+  `len` of a channel,
+- is a panic in the initialization of a package, in code that the model does not use,
+- needs a finalizer to run, which Go does not promise,
+- or is behind a state that TLC takes for another one, as it tells them apart by 64-bit
+  fingerprints. For a million states, the chance of that is less than one in ten million.
+
 ## Good to know
 
-- **Results** are the same each time. TLC tells states apart by 64-bit fingerprints, so
-  it can take two for one and miss what follows. For a million states, the chance of
-  that is less than one in ten million.
+- **Results** are the same each time.
 - **Interleavings** differ only in the order of locks, channel operations and whatever
   else synchronizes goroutines. The order of other steps cannot matter unless there is
   a data race, which is an error in itself. So of these orders, only one is tried, except
@@ -197,8 +213,7 @@ left out. In invariants, unsupported code is always an error.
   such as their own variables, slices and maps.
 - **Programs that end** with `os.Exit(0)` stop there, with all of their goroutines. Any other
   status, such as that of `log.Fatal`, is reported like a panic.
-- **Package initialization** runs only the code that sets what the model uses. So a panic in
-  other code there is not found.
+- **Package initialization** runs only the code that sets what the model uses.
 - **Environment variables** are a part of the scenario. There are none at the start, so set
   what the code needs with `os.Setenv` in the model. The working directory is the root
   directory, and the user is not `root`.
@@ -213,25 +228,13 @@ left out. In invariants, unsupported code is always an error.
 - **Time** is simulated. A timer or timeout can fire at any moment, whatever its
   length, so a check also finds what happens only when the machine is very slow.
   `time.Now` returns the same moment as before, one just after it, or one at or just
-  after each deadline: a time made with `Add`, or now plus a duration in your code.
-  That is also so for durations that your code works out by multiplying or dividing, or
-  makes from a number. If it does so after it has read the clock, the check starts again
-  with that duration, for up to eight of them at each place in the code. One that is made
-  in another way, such as `limit - 5`, or that is only a number to compare with, may not
-  be tried, so a bug that depends on it can be missed.
-  Programs always start at the same moment: 2023-11-14 22:13:20 UTC.
-- **Dates** made with `time.Date` or `time.Unix` are moments that the clock can get to as
-  well, if they are at most a few hundred years away. A date that is worked out from
-  values that the program only knows after it has read the clock may not be tried.
-- **Hours and dates:** a program starts on Tuesday, 14 November 2023, at 22:13:20 UTC. If
-  it asks whether it is 3 o'clock, or a Sunday, or New Year, the clock gets there. That
-  works for `Hour`, `Weekday`, `Date` and the like, also together. If a program puts
-  together more than 1,440 different numbers from them, such as the second of the day, the
-  check is refused or, if another function compares the result, may not try them all.
-- **Texts of times** are as in Go. The clock gets to where such a text changes, such as the
-  next day. But it does not look for a certain one: a program that waits until the text is
-  `03:00` may never see it. The text of a time from `time.Now` is without the reading of the
-  monotonic clock, `m=`.
+  after each deadline: a time made with `Add`, or now plus a duration that your code
+  has or works out.
+- **Dates:** programs always start on Tuesday, 14 November 2023, at 22:13:20 UTC. The clock
+  gets to the dates that your code makes, and to the times that it waits for: 3 o'clock,
+  a Sunday, 29 February, the text `03:00` or the second 34200 of a day.
+- **Texts of times** are as in Go, but that of a time from `time.Now` is without the reading
+  of the monotonic clock, `m=`.
 - **Deadlines of contexts** make a check much slower if several contexts with
   timeouts are nested, so they are kept only if the program calls `Deadline` or
   `WithDeadline`.
@@ -255,9 +258,6 @@ left out. In invariants, unsupported code is always an error.
 - **`append`** picks the new capacity that Go's runtime chooses on 64-bit
   machines. The compiler can choose more for slices that never leave their
   function.
-- **One kind of data race is missed:** when two accesses are kept apart only by
-  something that Go does not count as synchronization: a `select` that took its
-  `default` case, a `TryLock` that failed, or the `len` of a channel.
 - **`recover`** works as in Go. If no deferred call can recover, a panic is reported
   where it happens, without running the deferred calls. The messages of Go's own
   panics lack details such as the index, so do not compare those.
@@ -274,17 +274,14 @@ left out. In invariants, unsupported code is always an error.
   tries every number below a limit of up to 8, and the lowest, the middle and the
   highest one below a larger limit. Two numbers without a limit, such as those of
   `rand.Int`, are never the same, and an endless loop that draws them never comes back
-  to an earlier state. A bug that needs one certain other number can be missed. Random
-  bytes, such as those of `crypto/rand`, are multiples of 17, and the first eight of them
-  are never the same twice.
+  to an earlier state. Random bytes, such as those of `crypto/rand`, are multiples of 17,
+  and the first eight of them are never the same twice.
 - **Signals** that the program asks for with `signal.Notify` can arrive at any moment, and
   more than once. So a program that waits for Ctrl+C is not stuck, and a check finds what
   goes wrong if it comes early. One that nobody asked for never arrives.
 - **Terminals:** programs run without one, as in CI. On Linux, asking the system whether
   `os.Stdin`, `os.Stdout` or `os.Stderr` is a terminal fails. Other calls of the system
   are not supported. To check such code on Windows or macOS, set `GOOS=linux`.
-- **Finalizers** never run. Go does not promise to run them, but a bug that needs
-  one to run is missed.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only
   where `go vet` allows it: when the value is new.
 - **The text of a pointer** is another one each time a Go program runs, so a check stops
