@@ -32,7 +32,7 @@ const (
 // Options configures Check.
 type Options struct {
 	Jar     string // path to tla2tools.jar
-	Workers int    // TLC worker threads; 0 means 1, which gives the shortest trace
+	Workers int    // how many threads TLC can use; 0 means one for each processor
 	SpecDir string // if set, the generated TLA+ is kept here
 	// EveryOrder tries every order of the steps, see translate.Options.
 	EveryOrder bool

@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 )
@@ -64,21 +65,28 @@ var (
 // traceFile is where TLC writes the trace, in its directory for states.
 const traceFile = "trace.json"
 
-// Run checks module.tla with module.cfg in dir.
+// Run checks module.tla with module.cfg in dir. It uses up to as many threads as workers says,
+// or as there are processors if that is 0. They make no difference to what it returns.
 func Run(ctx context.Context, jar, dir, module string, workers int) (*Result, error) {
 	jar, err := filepath.Abs(jar)
 	if err != nil {
 		return nil, fmt.Errorf("finding TLC: %w", err)
 	}
 
-	meta, err := os.MkdirTemp("", "tla-go-states-")
-	if err != nil {
-		return nil, fmt.Errorf("making a directory for TLC: %w", err)
+	if workers < 1 {
+		workers = runtime.GOMAXPROCS(0)
 	}
 
-	result, err := runIn(ctx, meta, dir, command{jar: jar, module: module, workers: max(workers, 1)})
+	one := command{jar: jar, module: module, workers: 1}
+	if workers == one.workers {
+		return one.run(ctx, dir, nil)
+	}
 
-	return result, errors.Join(err, os.RemoveAll(meta))
+	many := command{jar: jar, module: module, workers: workers}
+
+	return inTurns(ctx,
+		func(ctx context.Context, begun func()) (*Result, error) { return one.run(ctx, dir, begun) },
+		func(ctx context.Context) (*Result, error) { return many.run(ctx, dir, nil) })
 }
 
 // command is a call of TLC.
@@ -107,7 +115,22 @@ func (c command) arguments(meta string) []string {
 	}
 }
 
-func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) {
+// run runs the command in dir. It calls begun, unless that is nil, once TLC has read the module.
+func (c command) run(ctx context.Context, dir string, begun func()) (*Result, error) {
+	meta, err := os.MkdirTemp("", "tla-go-states-")
+	if err != nil {
+		return nil, fmt.Errorf("making a directory for TLC: %w", err)
+	}
+
+	out := new(output)
+	out.begun = begun
+
+	result, err := runIn(ctx, meta, dir, c, out)
+
+	return result, errors.Join(err, os.RemoveAll(meta))
+}
+
+func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*Result, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
@@ -115,7 +138,6 @@ func runIn(ctx context.Context, meta, dir string, cmd command) (*Result, error) 
 	java.Args = append(java.Args, cmd.arguments(meta)...)
 	java.Dir = dir
 
-	out := new(output)
 	out.failed = func() { stop(errStopped) }
 	java.Stdout, java.Stderr = out, out
 

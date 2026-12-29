@@ -15,6 +15,8 @@ const (
 	// traced is what it writes before a trace, and deadlocked before that of a deadlock.
 	traced     = "\nError: The behavior up to this point is:"
 	deadlocked = "\nError: Deadlock reached."
+	// initial is what it writes before it goes from the initial state to others.
+	initial = "\nFinished computing initial states:"
 )
 
 // output is what TLC writes, up to why it failed. TLC then prints all states up to there,
@@ -26,6 +28,7 @@ type output struct {
 	code     int    // the exit code that it would end with then
 	start    int    // where the message of an Assert starts, once there is one
 	violated bool   // whether it found a violation
+	begun    func() // called once TLC has read the module, and is nil after that
 }
 
 func (o *output) Write(data []byte) (int, error) {
@@ -35,6 +38,11 @@ func (o *output) Write(data []byte) (int, error) {
 
 	from := max(o.text.Len()-len(asserted), 0)
 	o.text.Write(data)
+
+	if o.begun != nil && bytes.Contains(o.text.Bytes()[from:], []byte(initial)) {
+		o.begun()
+		o.begun = nil
+	}
 
 	if o.violated {
 		return len(data), nil

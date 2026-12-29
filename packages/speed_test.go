@@ -49,8 +49,7 @@ func BenchmarkCheck(b *testing.B) {
 func measure(b *testing.B, dir string) {
 	b.Helper()
 
-	// One thread, so that TLC does the same work each time.
-	check := exec.CommandContext(b.Context(), "tla-go", "check", "-workers", "1")
+	check := exec.CommandContext(b.Context(), "tla-go", "check")
 	check.Dir = dir
 
 	out, err := check.CombinedOutput()
