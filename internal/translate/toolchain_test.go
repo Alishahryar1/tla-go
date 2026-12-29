@@ -67,7 +67,7 @@ func TestNewerToolchain(t *testing.T) {
 	const steps = 1000
 
 	opts := translate.Options{
-		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
 	}
 
 	for name, program := range map[string]string{

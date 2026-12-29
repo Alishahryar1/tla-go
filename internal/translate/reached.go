@@ -3,6 +3,8 @@ package translate
 import (
 	"errors"
 	"fmt"
+	"maps"
+	"math/bits"
 	"reflect"
 	"regexp"
 	"slices"
@@ -74,6 +76,7 @@ type FarError struct {
 	Places []string   // where the functions that are running then go on, for Options.Around
 	Ran    []string   // where goroutines have been, for Options.Ran
 	Others [][]string // the places of all goroutines, for Options.Others
+	Known  []string   // all places of the translation, for Options.Known
 }
 
 func (e *FarError) Error() string { return "not translated: " + strings.Join(e.Places, ", ") }
@@ -94,7 +97,11 @@ func (o *Options) GoOn(far *FarError) {
 	})
 
 	o.Around, o.Others = far.Places, slices.Concat(ahead, far.Others)
-	o.Rounds++
+
+	o.Known = make(map[string]bool, len(far.Known))
+	for _, name := range far.Known {
+		o.Known[name] = true
+	}
 }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
@@ -113,7 +120,9 @@ func (s *Spec) Reached(output string) error {
 			}
 		}
 
-		return &FarError{Places: s.namesOf(stack), Ran: s.namesOf(ran), Others: others}
+		return &FarError{
+			Places: s.namesOf(stack), Ran: s.namesOf(ran), Others: others, Known: slices.Collect(maps.Values(s.places)),
+		}
 	}
 
 	match := stopIndex.FindStringSubmatchIndex(output)
@@ -228,8 +237,9 @@ func (m *module) addSteps(opts Options) {
 		defer func() { m.c.guesses = false }()
 
 		limit := max(opts.Steps, len(opts.Ran))
+		m.addNearestIn(m.waitingFor(opts.Known), limit, func(place *point) bool { return !opts.Known[place.name()] })
 		m.addWaiting(m.stack(opts.Around), limit)
-		m.addNear(slices.Concat([][]string{opts.Around}, opts.Others), guesses(limit, opts.Rounds))
+		m.addNear(slices.Concat([][]string{opts.Around}, opts.Others), growth*limit)
 		m.addNearest(m.initializing(), limit)
 	}
 
@@ -268,17 +278,21 @@ func (m *module) addRan(ran map[string]bool) {
 	}
 }
 
-// growth is how many steps to translate for each one that has run.
-const growth = 2
+// waitingFor returns the points without a step that are not among the known ones.
+func (m *module) waitingFor(known map[string]bool) *nearest {
+	points := newNearest()
 
-// guesses returns how many steps to translate on a guess after a number of rounds. Few programs
-// need more than two, and code that never runs makes checking them slower. But a program that uses
-// a large package would need many if each got only a little further.
-func guesses(limit, rounds int) int {
-	const usual, most = 2, 4
+	for _, place := range m.c.allPoints() {
+		if !place.done && !known[place.name()] {
+			points.add(0, place)
+		}
+	}
 
-	return growth * limit << min(max(rounds-usual, 0), most-usual)
+	return points
 }
+
+// growth is how many steps to translate on a guess for each one that has run.
+const growth = 2
 
 // stack returns the points at places, which are those of a stack.
 func (m *module) stack(places []string) [][]*point {
@@ -321,13 +335,17 @@ func (m *module) near(places []string) *nearest {
 }
 
 // addWaiting translates what the functions of a stack do once their calls return, but not what
-// other functions do that they call. Each gets the same share of limit.
+// other functions do that they call, unless these are small. Each gets the same share of limit.
 func (m *module) addWaiting(stack [][]*point, limit int) {
+	const small = 8 // blocks
+
 	for _, frame := range slices.Backward(stack) {
 		points := newNearest()
 		points.add(0, frame...)
 		m.addNearestIn(points, limit/len(stack), func(place *point) bool {
-			return place.block.Parent() == frame[0].block.Parent()
+			function := place.block.Parent()
+
+			return function == frame[0].block.Parent() || len(function.Blocks) <= small
 		})
 	}
 }
@@ -336,6 +354,11 @@ func (m *module) addWaiting(stack [][]*point, limit int) {
 // about to run the function that is called, and may stay there for long. So this is more than
 // the steps in most functions.
 const later = 200
+
+// fork is how much further away points count each time that there are twice as many ways to go on.
+// The program takes only one of them, for example to one of the functions that a call through an
+// interface can go to.
+const fork = 8
 
 // nearest holds points by how many steps they are away.
 type nearest struct {
@@ -384,15 +407,28 @@ func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool
 
 			m.add(place)
 
+			further := 1 + fork*bits.Len(uint(max(place.ways()-1, 0)))
+
 			for _, lead := range place.leads {
 				if m.c.formats || !place.startsFormat(lead) {
-					points.add(1, lead)
+					points.add(further, lead)
 				}
 			}
 		}
 	}
 
 	return limit
+}
+
+// ways returns to how many places the step at p can lead, including panics.
+func (p *point) ways() int {
+	places := map[*point]bool{}
+
+	for _, lead := range p.leads {
+		places[lead] = true
+	}
+
+	return len(places)
 }
 
 // startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.
