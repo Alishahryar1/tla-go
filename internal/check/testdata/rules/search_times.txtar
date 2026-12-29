@@ -1,0 +1,97 @@
+The clock gets to the times whose texts are in the code, and to those that a number made of several parts of a date is compared with. It starts on a Tuesday, 14 November 2023, at 22:13:20.
+-- header --
+package p
+
+import (
+	"fmt"
+	"time"
+)
+
+var x int
+var _, _ = time.Now, fmt.Sprint
+//tla:invariant
+func zero() bool { return x == 0 }
+type config struct{ at, layout string; second int }
+func secondOfDay(t time.Time) int { h, m, s := t.Clock(); return h*3600 + m*60 + s }
+-- a text of a time --
+//want invariant
+//tla:model
+func model() { if time.Now().Format("15:04") == "03:00" { x = 1 } }
+-- a text that no time has --
+//want ok
+//tla:model
+func model() { if time.Now().Format("15:04") == "24:00" { x = 1 } }
+-- a text in a variable --
+//want invariant
+func due(c *config, t time.Time) bool { return t.Format("15:04:05") == c.at }
+//tla:model
+func model() { if due(&config{at: "09:30:15"}, time.Now()) { x = 1 } }
+-- a layout in a variable --
+//want invariant
+//tla:model
+func model() { c := &config{at: "3:07PM", layout: time.Kitchen}; if time.Now().Format(c.layout) == c.at { x = 1 } }
+-- a text on a weekday --
+//want invariant
+//tla:model
+func model() { if now := time.Now(); now.Weekday() == time.Sunday && now.Format("15:04") == "09:30" { x = 1 } }
+-- the text of a date --
+//want invariant
+//tla:model
+func model() { if time.Now().Format("2006-01-02") == "2024-02-29" { x = 1 } }
+-- a date without a year --
+//want invariant
+//tla:model
+func model() { if time.Now().Format("01-02") == "12-25" { x = 1 } }
+-- a date and a time --
+//want invariant
+//tla:model
+func model() { if time.Now().Format(time.DateTime) >= "2024-02-29 09:30:15" { x = 1 } }
+-- the name of a weekday --
+//want invariant
+//tla:model
+func model() { if time.Now().Format("Mon") == "Sun" { x = 1 } }
+-- texts in a map --
+//want invariant
+//tla:model
+func model() { jobs := map[string]int{"04:15": 1}; if jobs[time.Now().Format("15:04")] == 1 { x = 1 } }
+-- a text made by the program --
+//want invariant
+//tla:model
+func model() { h, m, _ := time.Now().Clock(); if fmt.Sprintf("%02d:%02d", h, m) == "09:30" { x = 1 } }
+-- between two texts --
+//want invariant
+//tla:model
+func model() { if at := time.Now().Format("15:04"); at > "12:00" && at < "12:02" { x = 1 } }
+-- the second of the day --
+//want invariant
+//tla:model
+func model() { h, m, s := time.Now().Clock(); if h*3600+m*60+s == 34215 { x = 1 } }
+-- the second of the day in a function --
+//want invariant
+//tla:model
+func model() { if secondOfDay(time.Now()) == 34215 { x = 1 } }
+-- the second of the day of a method --
+//want invariant
+//tla:model
+func model() { now := time.Now(); if now.Hour()*3600+now.Minute()*60+now.Second() > 86398 { x = 1 } }
+-- a second that is not in the code --
+//want invariant
+func parse(h, m int) int { return h*3600 + m*60 }
+//tla:model
+func model() { if secondOfDay(time.Now()) == parse(9, 30) { x = 1 } }
+-- a second in a variable --
+//want invariant
+//tla:model
+func model() { c := &config{second: 34215}; if secondOfDay(time.Now()) == c.second { x = 1 } }
+-- no such second --
+//want ok
+//tla:model
+func model() { if secondOfDay(time.Now()) >= 86400 { x = 1 } }
+-- a date as a number --
+//want invariant
+//tla:model
+func model() { y, m, d := time.Now().Date(); if y*10000+int(m)*100+d == 20240229 { x = 1 } }
+-- every night at a time --
+//want ok
+//tla:model
+func model() { for { time.Sleep(time.Hour); if time.Now().Format("15:04") == "24:00" { x = 1 } } }
