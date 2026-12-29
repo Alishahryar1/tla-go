@@ -321,11 +321,7 @@ func (c *compiler) convertToInt(expr string, target types.Type) string {
 // hasFloats reports whether TLA+'s equality may be wrong for values of type typ, because
 // there is a floating-point number in them.
 func (u *usage) hasFloats(typ types.Type) bool {
-	if isFloat(typ) || types.IsInterface(typ) && u.boxesFloats() {
-		return true
-	}
-
-	return anyCell(typ, isFloat) || u.boxesFloats() && anyCell(typ, types.IsInterface)
+	return anyCell(typ, isFloat) || anyCell(typ, types.IsInterface) && u.boxesFloats()
 }
 
 // boxesFloats reports whether an interface can hold a value with such a number.

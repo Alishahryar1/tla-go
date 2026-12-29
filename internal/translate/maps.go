@@ -357,8 +357,12 @@ func (c *compiler) endLoops(cur *run, here spot) string {
 func (c *compiler) hashCheck(cur *run, here spot, typ types.Type, key string) string {
 	c.noTime(typ, c.pos(here.instr))
 
-	why := c.unsupportedError(c.pos(here.instr), "a map key that holds a time.Time")
-	check := c.refuseIf(cur, c.uses.withTime(typ, key), why)
+	check := ""
+
+	if times := c.uses.withTime(typ, key); len(times) > 0 {
+		why := c.unsupportedError(c.pos(here.instr), "a map key that holds a time.Time")
+		check = c.refuseIf(cur, times, why)
+	}
 
 	conds := c.uses.unhashable(typ, key)
 	if len(conds) == 0 {

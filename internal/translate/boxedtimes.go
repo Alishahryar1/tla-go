@@ -24,7 +24,7 @@ func (u *usage) boxesTimes() bool {
 
 // withTime returns when the value expr of type typ has a time in it: any of these holds.
 func (u *usage) withTime(typ types.Type, expr string) []string {
-	if !u.boxesTimes() {
+	if !anyCell(typ, types.IsInterface) && !anyCell(typ, isMoment) || !u.boxesTimes() {
 		return nil
 	}
 
@@ -68,6 +68,9 @@ func (u *usage) timeOperator() string {
 // compared and that may compare times.
 func (c *compiler) sameTimes(cur *run, typ types.Type, pos token.Pos, left, right string) string {
 	lefts, rights := c.uses.withTime(typ, left), c.uses.withTime(typ, right)
+	if len(lefts) == 0 { // the error below takes long to make
+		return ""
+	}
 
 	both := make([]string, len(lefts))
 	for i := range lefts {
