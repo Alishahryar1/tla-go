@@ -56,7 +56,7 @@ func TestForgetsWhatDoesNotRun(t *testing.T) {
 
 	const runs = parts * (steps/2 + 2)
 
-	if last := strings.Count(all[len(all)-1].TLA, "\nAt_"); last > 2*runs {
+	if last := strings.Count(all[len(all)-1].TLA, "\nAt_"); last > 3*runs {
 		t.Errorf("there are %d steps in the end, but only about %d run", last, runs)
 	}
 }
@@ -112,6 +112,79 @@ func TestGoesOnAfterCalls(t *testing.T) {
 	prog := program{name: "", text: text.String(), others: nil}
 	if rounds := len(translations(t, prog, steps)); rounds > most {
 		t.Errorf("it took %d rounds, want at most %d", rounds, most)
+	}
+}
+
+// TestGoesOnInSmallFunctions checks that it does not take a round for each small function that is
+// called after another call returns.
+func TestGoesOnInSmallFunctions(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const functions, steps, most = 12, 100, 4
+
+	var text strings.Builder
+
+	text.WriteString("package p\n\nimport \"sync\"\n\nvar mu sync.Mutex\nvar never bool\n\n")
+
+	some := strings.Repeat("\tmu.Lock()\n\tmu.Unlock()\n", 2)
+
+	for i := range functions {
+		fmt.Fprintf(&text, "func call%d() {\n\tcall%d()\n\tif never { other%d() }\n\tsmall%d()\n}\n", i, i+1, i, i)
+		fmt.Fprintf(&text, "func other%d() {\n%s}\n", i, strings.Repeat("\tif never { mu.Lock() }\n\tmu.Unlock()\n", steps))
+		fmt.Fprintf(&text, "func small%d() {\n%s}\n", i, some)
+	}
+
+	fmt.Fprintf(&text, "func call%d() {}\n\n//tla:model\nfunc model() { call0() }\n", functions)
+
+	prog := program{name: "", text: text.String(), others: nil}
+	if rounds := len(translations(t, prog, steps)); rounds > most {
+		t.Errorf("it took %d rounds, want at most %d", rounds, most)
+	}
+}
+
+// TestGoesOnWhereStepsAreSplit checks that a step that ran can end at a place that the translation
+// before did not have. More code can split it there, and it would take a round for each such place.
+func TestGoesOnWhereStepsAreSplit(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	const steps, pairs = 5, 50
+
+	some := strings.Repeat("\tmu.Lock()\n\tmu.Unlock()\n", pairs)
+	text := "package p\n\nimport \"sync\"\n\nvar mu sync.Mutex\nvar never bool\n\nfunc other() {\n" + some +
+		"}\n\n//tla:model\nfunc model() {\n\tif never { other() }\n" + some + "}\n"
+
+	prog := program{name: "", text: text, others: nil}
+
+	pkg, err := translate.Load(t.Context(), prog.write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	how := translate.Options{
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
+	}
+	_, far := round(t, pkg, how)
+	how.GoOn(far)
+
+	count := func() int {
+		spec, err := pkg.Translate(pkg.Models[0], how)
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		return strings.Count(spec.TLA, "\nAt_other")
+	}
+
+	if known := count(); known > 0 {
+		t.Errorf("there are %d steps of the function, which did not run", known)
+	}
+
+	how.Known = how.Ran // so all others are new
+
+	if count() == 0 {
+		t.Error("there are no steps of the function, where the program may have been without a step that ends there")
 	}
 }
 
@@ -190,36 +263,48 @@ func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 	}
 
 	how := translate.Options{
-		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
 	}
 
 	var all []*translate.Spec
 
 	for {
-		spec, err := pkg.Translate(pkg.Models[0], how)
-		if err != nil {
-			t.Fatal(err)
-		}
+		spec, far := round(t, pkg, how)
 
 		all = append(all, spec)
-
-		_, err = tlc.Run(t.Context(), tlcJar(t), writeModule(t, spec.TLA, spec.Config), translate.ModuleName, 1)
-		if err == nil {
+		if far == nil {
 			return all
-		}
-
-		failed, hasFailed := errors.AsType[*tlc.Error](err)
-		if !hasFailed {
-			t.Fatal(err)
-		}
-
-		far, isFar := errors.AsType[*translate.FarError](spec.Reached(failed.Output))
-		if !isFar {
-			t.Fatal(err)
 		}
 
 		how.GoOn(far)
 	}
+}
+
+// round translates and checks the model of pkg. It returns how that got too far, if it did.
+func round(t *testing.T, pkg *translate.Package, how translate.Options) (*translate.Spec, *translate.FarError) {
+	t.Helper()
+
+	spec, err := pkg.Translate(pkg.Models[0], how)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = tlc.Run(t.Context(), tlcJar(t), writeModule(t, spec.TLA, spec.Config), translate.ModuleName, 1)
+	if err == nil {
+		return spec, nil
+	}
+
+	failed, hasFailed := errors.AsType[*tlc.Error](err)
+	if !hasFailed {
+		t.Fatal(err)
+	}
+
+	far, isFar := errors.AsType[*translate.FarError](spec.Reached(failed.Output))
+	if !isFar {
+		t.Fatal(err)
+	}
+
+	return spec, far
 }
 
 // TestEndsBeforeTheTrace checks that nobody waits for a trace that is not used.

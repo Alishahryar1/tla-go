@@ -12,7 +12,7 @@ func (p *Package) Missing() []string {
 	const steps = 1000
 
 	opts := Options{
-		Wide: false, Steps: steps, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
 	}
 
 	return p.attempt(p.Models[0], opts).more

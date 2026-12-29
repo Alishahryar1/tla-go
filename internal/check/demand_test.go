@@ -51,7 +51,7 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 	const limit = 10
 
 	opts := translate.Options{
-		Wide: false, Steps: limit, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: limit, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
 	}
 
 	spec, err := pkg.Translate(pkg.Models[0], opts)
@@ -78,7 +78,7 @@ func TestFindsStepsQuickly(t *testing.T) {
 	}
 
 	opts := translate.Options{
-		Wide: false, Steps: 1000, Rounds: 0, Around: nil, Others: nil, Ran: nil, Unset: nil, EveryOrder: false,
+		Wide: false, Steps: 1000, Around: nil, Others: nil, Ran: nil, Known: nil, Unset: nil, EveryOrder: false,
 	}
 
 	spec, err := pkg.Translate(pkg.Models[0], opts)

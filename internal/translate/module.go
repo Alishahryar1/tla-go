@@ -45,12 +45,14 @@ type Options struct {
 	// another one, it fails with a FarError. After that, they are more near its places, in
 	// Around, and then near the Others, where goroutines were or are about to go on. That is
 	// besides the ones in Ran, which has the places where goroutines have been in any check so
-	// far. The more Rounds there have been, the more they are.
+	// far. The more of these there are, the more are translated.
 	Steps  int
-	Rounds int
 	Around []string
 	Others [][]string
 	Ran    map[string]bool
+	// Known has the places that the last translation had. A step that ran then can now lead to
+	// others, as more code can split it.
+	Known map[string]bool
 	// Unset says why the initialization of variables is not supported, by their names. That
 	// matters only once a step or an invariant uses one of them, see UnsetError.
 	Unset map[string]UnsupportedError
