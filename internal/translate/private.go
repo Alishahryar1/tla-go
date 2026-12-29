@@ -23,11 +23,27 @@ func (c *compiler) private(val ssa.Value) bool {
 		owned := &ownership{
 			c: c, checked: map[ssa.Value]bool{}, lent: map[*ssa.Function]bool{}, returned: map[*ssa.Function]bool{},
 		}
-		known = owned.has(val) && !owned.givesBack()
+		known = !c.isPartOfVisible(val) && owned.has(val) && !owned.givesBack()
 		c.privates[val] = known
 	}
 
 	return known
+}
+
+// isPartOfVisible reports whether val is in, or a slice of, memory that is not private, so that it
+// is not private either. A table can have thousands of elements, and this saves going through all
+// uses of the table for each of them.
+func (c *compiler) isPartOfVisible(val ssa.Value) bool {
+	switch node := val.(type) {
+	case *ssa.FieldAddr:
+		return !c.private(node.X)
+	case *ssa.IndexAddr:
+		return !c.private(node.X)
+	case *ssa.Slice:
+		return !c.private(node.X)
+	default:
+		return false
+	}
 }
 
 // lend notes which parameters of function can refer to memory that is not private if it gets

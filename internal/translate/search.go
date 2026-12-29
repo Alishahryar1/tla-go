@@ -20,7 +20,7 @@ type numbered struct {
 
 // numberRules returns the numbers of all points, by pc.
 func (c *compiler) numberRules() string {
-	points := c.allPoints()
+	points := c.reached
 
 	numbers := make([]string, len(points))
 	for i, place := range points {

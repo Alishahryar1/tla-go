@@ -73,7 +73,7 @@ func (c *compiler) recoverRules() string {
 		wrappers, sites []string
 	)
 
-	for _, point := range c.allPoints() {
+	for _, point := range c.reached {
 		if point.kind != resume {
 			continue
 		}

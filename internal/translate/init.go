@@ -119,9 +119,26 @@ type code struct{ fn *ssa.Function }
 // outside marks other packages, which can keep a callback and call it later.
 type outside struct{}
 
+// newRelevance returns the groups of the initializers with the variables in use.
 func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
+	if c.pkg.facts.setup == nil {
+		c.pkg.facts.setup = c.trace(inits)
+	}
+
+	rel := *c.pkg.facts.setup
+	rel.used = map[any]bool{}
+
+	for _, global := range c.uses.globals {
+		rel.used[rel.find(global)] = true
+	}
+
+	return &rel
+}
+
+// trace finds the groups.
+func (c *compiler) trace(inits []*ssa.Function) *relevance {
 	rel := &relevance{
-		parent: map[any]any{}, rank: map[any]int{}, used: map[any]bool{}, vars: map[*ssa.Global]bool{},
+		parent: map[any]any{}, rank: map[any]int{}, used: nil, vars: map[*ssa.Global]bool{},
 		code: map[any]int{},
 	}
 	trace := &tracer{
@@ -134,10 +151,6 @@ func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 	}
 
 	for trace.connectReferences() { // which can find new ones
-	}
-
-	for _, global := range c.uses.globals {
-		rel.used[rel.find(global)] = true
 	}
 
 	for function := range trace.visited {

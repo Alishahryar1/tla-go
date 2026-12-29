@@ -228,7 +228,7 @@ NoStop ==
 func (m *module) addSteps(opts Options) {
 	if len(opts.Around) == 0 {
 		first := newNearest()
-		first.add(0, m.c.allPoints()...)
+		first.add(0, m.c.reached...)
 		m.addNearest(first, opts.Steps)
 	} else {
 		m.addRan(opts.Ran)
@@ -243,7 +243,7 @@ func (m *module) addSteps(opts Options) {
 		m.addNearest(m.initializing(), limit)
 	}
 
-	for _, place := range m.c.allPoints() {
+	for _, place := range m.c.reached {
 		if !place.done {
 			m.c.refused = append(m.c.refused, refusal{place.pc, ""})
 		}
@@ -267,7 +267,7 @@ func (m *module) addRan(ran map[string]bool) {
 	for again := true; again; { // as each step can lead to more of them
 		again = false
 
-		for _, place := range m.c.allPoints() {
+		for _, place := range m.c.reached {
 			if !place.done && (ran[place.name()] || place.alone && m.c.inits[place.block.Parent()] != nil) {
 				m.add(place)
 
@@ -282,7 +282,7 @@ func (m *module) addRan(ran map[string]bool) {
 func (m *module) waitingFor(known map[string]bool) *nearest {
 	points := newNearest()
 
-	for _, place := range m.c.allPoints() {
+	for _, place := range m.c.reached {
 		if !place.done && !known[place.name()] {
 			points.add(0, place)
 		}
@@ -297,7 +297,7 @@ const growth = 2
 // stack returns the points at places, which are those of a stack.
 func (m *module) stack(places []string) [][]*point {
 	named := make(map[string][]*point, len(places))
-	for _, place := range m.c.allPoints() {
+	for _, place := range m.c.reached {
 		named[place.name()] = append(named[place.name()], place)
 	}
 
@@ -313,7 +313,7 @@ func (m *module) stack(places []string) [][]*point {
 func (m *module) initializing() *nearest {
 	points := newNearest()
 
-	for _, place := range m.c.allPoints() {
+	for _, place := range m.c.reached {
 		if place.alone && !place.done {
 			points.add(0, place)
 		}

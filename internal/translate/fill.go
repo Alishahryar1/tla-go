@@ -212,23 +212,23 @@ func (c *compiler) holdLoad(cur *run, inst *ssa.UnOp) (string, bool) {
 
 // release puts the variables that are held back into memory, before the step goes on with next.
 // It returns the text for that.
-func (r *run) release(next ssa.Instruction) string {
-	if len(r.held) == 0 {
+func (c *compiler) release(cur *run, next ssa.Instruction) string {
+	if len(cur.held) == 0 {
 		return ""
 	}
 
 	var text strings.Builder
 
-	all := r.held
-	r.held, r.mem = nil, r.written
+	all := cur.held
+	cur.held, cur.mem = nil, cur.written
 
 	for _, variable := range all {
-		if isDone(variable.made, next) {
+		if c.pkg.facts.order.isDone(variable.made, next) {
 			continue
 		}
 
-		fmt.Fprintf(&text, "LET %s == %s IN\n", variable.name, r.free(strconv.Itoa(len(variable.cells))))
-		text.WriteString(r.extend(listed(elem(variable.made.Type()), variable.cells)))
+		fmt.Fprintf(&text, "LET %s == %s IN\n", variable.name, cur.free(strconv.Itoa(len(variable.cells))))
+		text.WriteString(cur.extend(listed(elem(variable.made.Type()), variable.cells)))
 	}
 
 	return text.String()
@@ -236,18 +236,37 @@ func (r *run) release(next ssa.Instruction) string {
 
 // isDone reports whether nothing uses a variable from next on, which is in the same block or
 // a later one, or in a function that this one calls.
-func isDone(made *ssa.Alloc, next ssa.Instruction) bool {
+func (o order) isDone(made *ssa.Alloc, next ssa.Instruction) bool {
 	block := made.Block()
 	if next.Block() != block {
 		return false
 	}
 
-	from := slices.Index(block.Instrs, next)
-	isBefore := func(use ssa.Instruction) bool {
-		return use.Block() == block && slices.Index(block.Instrs[:from], use) >= 0
+	from := o.index(next)
+
+	return onlyParts(made, func(use ssa.Instruction) bool { return use.Block() == block && o.index(use) < from })
+}
+
+// order has the indexes of the instructions in large blocks, which a table can have thousands of.
+type order map[*ssa.BasicBlock]map[ssa.Instruction]int
+
+// index returns the index of an instruction in its block.
+func (o order) index(instr ssa.Instruction) int {
+	const large = 32
+
+	block := instr.Block()
+	if len(block.Instrs) < large {
+		return slices.Index(block.Instrs, instr)
 	}
 
-	return onlyParts(made, isBefore)
+	if o[block] == nil {
+		o[block] = make(map[ssa.Instruction]int, len(block.Instrs))
+		for index, instr := range block.Instrs {
+			o[block][instr] = index
+		}
+	}
+
+	return o[block][instr]
 }
 
 // onlyParts reports whether all uses of the variable at addr read or write it, or parts of it

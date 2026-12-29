@@ -42,6 +42,7 @@ type Package struct {
 	set       map[types.Object]string // variables that no Go code sets, and the directive that does
 	oldTimers bool                    // whether timers behave as before Go 1.23
 	redirects bool                    // whether a logger of package log can print to a handler of log/slog
+	facts     facts
 }
 
 // UnsupportedError reports Go code that cannot be translated yet.
@@ -126,6 +127,7 @@ func (p *Package) load(paths []string) error {
 		set:        map[types.Object]string{},
 		oldTimers:  hasOldTimers(pkgs[0].Module),
 		redirects:  false,
+		facts:      newFacts(),
 	}
 
 	imports := map[string]*types.Package{}

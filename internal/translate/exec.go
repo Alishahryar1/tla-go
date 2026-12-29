@@ -41,7 +41,7 @@ func (c *compiler) exec(cur *run, here spot) (string, bool) {
 		return text, false
 	}
 
-	made := cur.release(here.instr)
+	made := c.release(cur, here.instr)
 	text, done := c.execNow(cur, here)
 
 	return made + text, done

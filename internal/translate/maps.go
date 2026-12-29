@@ -228,7 +228,7 @@ func (c *compiler) useMap(cur *run, instr ssa.Instruction, pick string) (string,
 
 		text := cur.setMem(fmt.Sprintf("%s(%s, %s, %s)", picked, cur.mem, loop, pick))
 		block := inst.Block()
-		after := spotAt(block, slices.Index(block.Instrs, instr)+1)
+		after := spotAt(block, c.pkg.facts.order.index(instr)+1)
 
 		return text + c.endLoops(cur, after), mapAccess(loop+"[1]", false, shimmed)
 	default:

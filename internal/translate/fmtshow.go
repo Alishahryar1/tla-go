@@ -241,7 +241,7 @@ func (c *compiler) writeUnseen(out *strings.Builder) {
 
 	var unseen, own []string
 
-	for _, place := range c.allPoints() {
+	for _, place := range c.reached {
 		switch function := place.block.Parent(); {
 		case isUnseen(function):
 			unseen = append(unseen, strconv.Quote(place.pc))
