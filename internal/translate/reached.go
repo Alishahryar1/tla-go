@@ -368,7 +368,7 @@ const later = 200
 // fork is how much further away points count each time that there are twice as many ways to go on.
 // The program takes only one of them, for example to one of the functions that a call through an
 // interface can go to.
-const fork = 8
+const fork = 12
 
 // nearest holds points by how many steps they are away.
 type nearest struct {

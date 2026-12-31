@@ -7,6 +7,7 @@ import (
 	"go/types"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/tools/go/ssa"
@@ -214,7 +215,7 @@ type run struct {
 	changes  int    // how often it has changed
 	maker    string // the goroutine that new variables belong to
 	branches int
-	defined  map[string]bool
+	defined  map[string]int      // the names, with the last number that each got after it, or 1
 	fresh    map[string]bool     // addresses that only this step knows
 	slots    map[string]slot     // those of parts of the variables that it made
 	held     []held              // the ones among these that are not in memory yet
@@ -231,7 +232,7 @@ type run struct {
 func newRun(purpose mode, base, maker string) *run {
 	return &run{
 		mode: purpose, base: base, frames: nil, mem: "mem", changes: 0, maker: maker, branches: 0,
-		defined: map[string]bool{}, fresh: map[string]bool{}, slots: map[string]slot{}, held: nil, written: "",
+		defined: map[string]int{}, fresh: map[string]bool{}, slots: map[string]slot{}, held: nil, written: "",
 		parts:  map[string][]string{},
 		atomic: 0, outer: 0, pairs: false, rounds: "0", unnamed: false, setting: nil,
 	}
@@ -264,14 +265,23 @@ func (r *run) clone() *run {
 
 // newName returns base, or base with a number if it is taken.
 func (r *run) newName(base string) string {
-	name := base
-	for i := 2; r.defined[name]; i++ {
-		name = fmt.Sprintf("%s_%d", base, i)
+	last := r.defined[base]
+	if last == 0 {
+		r.defined[base] = 1
+
+		return base
 	}
 
-	r.defined[name] = true
+	for { // some steps have thousands of names for memory
+		last++
 
-	return name
+		name := base + "_" + strconv.Itoa(last)
+		if r.defined[name] == 0 {
+			r.defined[base], r.defined[name] = last, 1
+
+			return name
+		}
+	}
 }
 
 // let returns TLA+ text that defines a name for expr, and the name.
