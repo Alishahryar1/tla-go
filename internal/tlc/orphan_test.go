@@ -31,7 +31,7 @@ func TestMain(m *testing.M) {
 	case "parent":
 		err := os.Setenv(roleVar, "tlc")
 		if err == nil {
-			_, err = tlc.Run(context.Background(), "none.jar", ".", "Model", 1)
+			_, err = tlc.Run(context.Background(), ".", "Model", tlc.Options{Jar: "none.jar", Workers: 1, Results: ""})
 		}
 
 		panic(err)

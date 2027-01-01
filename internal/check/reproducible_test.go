@@ -130,7 +130,7 @@ func TestSameFingerprints(t *testing.T) {
 	found := map[string]bool{}
 
 	for range times {
-		_, err := tlc.Run(t.Context(), tlcJar(t), t.TempDir(), "Missing", 1)
+		_, err := tlc.Run(t.Context(), t.TempDir(), "Missing", tlc.Options{Jar: tlcJar(t), Workers: 1, Results: ""})
 
 		failed, ok := errors.AsType[*tlc.Error](err)
 		if !ok {

@@ -291,7 +291,9 @@ func round(t *testing.T, pkg *translate.Package, how translate.Options) (*transl
 		t.Fatal(err)
 	}
 
-	_, err = tlc.Run(t.Context(), tlcJar(t), writeModule(t, spec.TLA, spec.Config), translate.ModuleName, 1)
+	opts := tlc.Options{Jar: tlcJar(t), Workers: 1, Results: os.Getenv("TLC_RESULTS")}
+
+	_, err = tlc.Run(t.Context(), writeModule(t, spec.TLA, spec.Config), translate.ModuleName, opts)
 	if err == nil {
 		return spec, nil
 	}
@@ -332,7 +334,7 @@ func TestEndsBeforeTheTrace(t *testing.T) {
 			t.Parallel()
 
 			dir := writeModule(t, fmt.Sprintf(module, test.last), config)
-			_, err := tlc.Run(t.Context(), tlcJar(t), dir, "Model", 1)
+			_, err := tlc.Run(t.Context(), dir, "Model", tlc.Options{Jar: tlcJar(t), Workers: 1, Results: ""})
 
 			failed, ok := errors.AsType[*tlc.Error](err)
 			if !ok {

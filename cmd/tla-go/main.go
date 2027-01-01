@@ -147,7 +147,7 @@ type options struct {
 func parse(ctx context.Context, args []string, stderr io.Writer) (*options, error) {
 	opts := &options{
 		dirs: nil, timeout: 0, github: false,
-		check: check.Options{Jar: "", Workers: 0, SpecDir: "", EveryOrder: false},
+		check: check.Options{Jar: "", Workers: 0, SpecDir: "", Results: "", EveryOrder: false},
 	}
 
 	flags := flag.NewFlagSet("tla-go "+checkCommand, flag.ContinueOnError)

@@ -1,5 +1,5 @@
 name: Set up TLC
-description: Installs Java and downloads TLC to .tools
+description: Installs Java and downloads TLC to .tools, unless it is there
 runs:
   using: composite
   steps:
@@ -13,6 +13,8 @@ runs:
       shell: bash
       run: |
         mkdir -p .tools
-        curl -fsSL --retry 3 -o .tools/tla2tools.jar \
-          https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+        if [ ! -f .tools/tla2tools.jar ]; then
+          curl -fsSL --retry 3 -o .tools/tla2tools.jar \
+            https://github.com/tlaplus/tlaplus/releases/download/v1.8.0/tla2tools.jar
+        fi
         sha256sum .tools/tla2tools.jar

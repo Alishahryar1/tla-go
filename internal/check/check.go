@@ -34,6 +34,7 @@ type Options struct {
 	Jar     string // path to tla2tools.jar
 	Workers int    // how many threads TLC can use; 0 means one for each processor
 	SpecDir string // if set, the generated TLA+ is kept here
+	Results string // if set, a directory where TLC's results are kept, see tlc.Options
 	// EveryOrder tries every order of the steps, see translate.Options.
 	EveryOrder bool
 }
@@ -191,7 +192,9 @@ func runIn(ctx context.Context, dir, model string, spec *translate.Spec, opts Op
 		return Result{}, fmt.Errorf("writing the module: %w", err)
 	}
 
-	found, err := tlc.Run(ctx, opts.Jar, dir, translate.ModuleName, opts.Workers)
+	how := tlc.Options{Jar: opts.Jar, Workers: opts.Workers, Results: opts.Results}
+
+	found, err := tlc.Run(ctx, dir, translate.ModuleName, how)
 	if err != nil {
 		return Result{}, reason(spec, err)
 	}

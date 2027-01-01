@@ -33,10 +33,14 @@ func tlcJar(t *testing.T) string {
 	return jar
 }
 
+// options returns those for most tests. They can use results that are stored in $TLC_RESULTS. That
+// skips only TLC, and only if it gets the same as before.
 func options(t *testing.T) check.Options {
 	t.Helper()
 
-	return check.Options{Jar: tlcJar(t), Workers: 1, SpecDir: "", EveryOrder: false}
+	return check.Options{
+		Jar: tlcJar(t), Workers: 1, SpecDir: "", Results: os.Getenv("TLC_RESULTS"), EveryOrder: false,
+	}
 }
 
 // checkOne checks a package that has exactly one model.

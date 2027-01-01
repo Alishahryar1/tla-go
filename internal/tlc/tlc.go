@@ -65,24 +65,31 @@ var (
 // traceFile is where TLC writes the trace, in its directory for states.
 const traceFile = "trace.json"
 
-// Run checks module.tla with module.cfg in dir. It uses up to as many threads as workers says,
-// or as there are processors if that is 0. They make no difference to what it returns.
-func Run(ctx context.Context, jar, dir, module string, workers int) (*Result, error) {
-	jar, err := filepath.Abs(jar)
+// Options say how to run TLC. They make no difference to what Run returns.
+type Options struct {
+	Jar     string // path to tla2tools.jar
+	Workers int    // how many threads TLC can use; 0 means one for each processor
+	Results string // if set, a directory for results, which Run uses instead of running TLC again
+}
+
+// Run checks module.tla with module.cfg in dir.
+func Run(ctx context.Context, dir, module string, opts Options) (*Result, error) {
+	jar, err := filepath.Abs(opts.Jar)
 	if err != nil {
 		return nil, fmt.Errorf("finding TLC: %w", err)
 	}
 
+	workers := opts.Workers
 	if workers < 1 {
 		workers = runtime.GOMAXPROCS(0)
 	}
 
-	one := command{jar: jar, module: module, workers: 1}
+	one := command{jar: jar, module: module, results: opts.Results, workers: 1}
 	if workers == one.workers {
 		return one.run(ctx, dir, nil)
 	}
 
-	many := command{jar: jar, module: module, workers: workers}
+	many := command{jar: jar, module: module, results: opts.Results, workers: workers}
 
 	return inTurns(ctx,
 		func(ctx context.Context, begun func()) (*Result, error) { return one.run(ctx, dir, begun) },
@@ -92,6 +99,7 @@ func Run(ctx context.Context, jar, dir, module string, workers int) (*Result, er
 // command is a call of TLC.
 type command struct {
 	jar, module string
+	results     string // as in Options
 	workers     int
 }
 
@@ -115,8 +123,19 @@ func (c command) arguments(meta string) []string {
 	}
 }
 
-// run runs the command in dir. It calls begun, unless that is nil, once TLC has read the module.
+// run returns the result of the command in dir. It calls begun, unless that is nil, once TLC has
+// read the module.
 func (c command) run(ctx context.Context, dir string, begun func()) (*Result, error) {
+	said, err := c.answerIn(ctx, dir, begun)
+	if err != nil {
+		return nil, err
+	}
+
+	return said.result()
+}
+
+// ask runs the command in dir.
+func (c command) ask(ctx context.Context, dir string, begun func()) (*answer, error) {
 	meta, err := os.MkdirTemp("", "tla-go-states-")
 	if err != nil {
 		return nil, fmt.Errorf("making a directory for TLC: %w", err)
@@ -125,12 +144,12 @@ func (c command) run(ctx context.Context, dir string, begun func()) (*Result, er
 	out := new(output)
 	out.begun = begun
 
-	result, err := runIn(ctx, meta, dir, c, out)
+	said, err := runIn(ctx, meta, dir, c, out)
 
-	return result, errors.Join(err, os.RemoveAll(meta))
+	return said, errors.Join(err, os.RemoveAll(meta))
 }
 
-func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*Result, error) {
+func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*answer, error) {
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 
@@ -144,7 +163,7 @@ func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*Re
 	err := runWithUs(java)
 
 	if errors.Is(context.Cause(ctx), errStopped) {
-		return nil, &Error{out.code, out.text.String()}
+		return &answer{out.code, out.text.String(), nil}, nil
 	}
 
 	if ctx.Err() != nil {
@@ -155,21 +174,35 @@ func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*Re
 		return nil, fmt.Errorf("running TLC: %w", err)
 	}
 
-	text, code := out.text.String(), java.ProcessState.ExitCode()
+	said := &answer{java.ProcessState.ExitCode(), out.text.String(), nil}
 
-	result, ok := parse(text, code)
+	if found, ok := parse(said.Output, said.Code); ok && found.Outcome != Passed {
+		said.Trace, err = os.ReadFile(filepath.Join(filepath.Clean(meta), traceFile))
+		if err != nil {
+			return nil, fmt.Errorf("reading TLC's trace: %w", err)
+		}
+	}
+
+	return said, nil
+}
+
+// result returns what the answer means. The error is an *Error if TLC failed.
+func (a *answer) result() (*Result, error) {
+	result, ok := parse(a.Output, a.Code)
 	if !ok {
-		return nil, &Error{code, text}
+		return nil, &Error{a.Code, a.Output}
 	}
 
 	if result.Outcome == Passed {
 		return result, nil
 	}
 
-	result.Trace, err = readTrace(meta)
+	trace, err := readTrace(a.Trace)
 	if err != nil {
 		return nil, fmt.Errorf("reading TLC's trace: %w", err)
 	}
+
+	result.Trace = trace
 
 	return result, nil
 }
@@ -225,20 +258,15 @@ func parse(output string, code int) (*Result, bool) {
 	}
 }
 
-// readTrace reads the trace that TLC wrote in the directory meta.
-func readTrace(meta string) ([]State, error) {
-	data, err := os.ReadFile(filepath.Join(filepath.Clean(meta), traceFile))
-	if err != nil {
-		return nil, fmt.Errorf("TLC wrote none: %w", err)
-	}
-
+// readTrace returns the states in a trace that TLC wrote.
+func readTrace(data []byte) ([]State, error) {
 	var doc struct {
 		Counterexample struct {
 			State [][2]json.RawMessage `json:"state"` // number and variables
 		} `json:"counterexample"`
 	}
 
-	err = json.Unmarshal(data, &doc)
+	err := json.Unmarshal(data, &doc)
 	if err != nil {
 		return nil, fmt.Errorf("parsing it: %w", err)
 	}
