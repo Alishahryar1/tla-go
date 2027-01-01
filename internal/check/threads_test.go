@@ -35,6 +35,7 @@ func model() { go count(&a); go count(&b); count(&c) }
 `, limit), others: nil}
 			dir := prog.write(t)
 			opts := options(t)
+			opts.Results = "" // as this is about TLC itself
 
 			var results [2][]check.Result
 

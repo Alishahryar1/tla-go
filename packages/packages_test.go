@@ -74,7 +74,7 @@ func outcome(t *testing.T, dir string) string {
 
 	jar, threads := tlc()
 
-	opts := check.Options{Jar: jar, Workers: threads, SpecDir: "", EveryOrder: false}
+	opts := check.Options{Jar: jar, Workers: threads, SpecDir: "", Results: "", EveryOrder: false}
 
 	results, err := check.Check(t.Context(), dir, opts)
 

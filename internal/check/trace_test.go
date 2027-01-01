@@ -42,7 +42,9 @@ func model() {
 		t.Fatalf("got %+v, want a panic", violation)
 	}
 
-	found, err := tlc.Run(t.Context(), opts.Jar, filepath.Join(opts.SpecDir, "model"), translate.ModuleName, 1)
+	how := tlc.Options{Jar: opts.Jar, Workers: 1, Results: opts.Results}
+
+	found, err := tlc.Run(t.Context(), filepath.Join(opts.SpecDir, "model"), translate.ModuleName, how)
 	if err != nil {
 		t.Fatal(err)
 	}

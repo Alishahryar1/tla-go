@@ -1,11 +1,17 @@
 name: CI
 
-# A pull request is tested as it will be on main, since it has to be up to date, so
-# there is nothing new to test after merging it. Each night, the tests run with the
-# newest TLC, and also with the oldest Go that go.mod allows. tla-go reads the source
-# of the standard library, so another Go can change what it does.
+# The tests store what TLC says, under a fingerprint of all that it depends on. So pull
+# requests only run TLC for what they change. They cannot change what others use, and are
+# tested as they will be on main, since they have to be up to date. So the tests only run
+# again after a merge to store the new results for the next ones.
+#
+# Each night, all tests run TLC, which is the newest one then. They also run with the
+# oldest Go that go.mod allows. tla-go reads the source of the standard library, so
+# another Go can change what it does.
 on:
   pull_request:
+  push:
+    branches: [main]
   schedule:
     - cron: "41 3 * * *"
   workflow_dispatch:
@@ -14,11 +20,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   GO_VERSION: 1.27.5 # for the tests, as in packages.yml; other jobs use the oldest
+  FRESH: ${{ github.event_name != 'pull_request' && github.event_name != 'push' }} # without stored results
   TEST_SHARDS: 19 # how many machines share the tests; GitHub runs 20 jobs at once, and speed is one
 
 # The jobs go build, go test, golangci-lint, go mod tidy and go fmt are required
@@ -27,6 +34,7 @@ env:
 jobs:
   build:
     name: go build
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -48,7 +56,7 @@ jobs:
       - id: list # such as go=["1.27.5","1.26.0"] and shard=["1/2","2/2"]
         run: |
           versions=("$GO_VERSION")
-          if [ "$GITHUB_EVENT_NAME" != pull_request ]; then
+          if [ "$FRESH" = true ]; then
             versions+=("$(awk '$1 == "go" { print $2 }' go.mod)")
           fi
           list() { jq -Rnc '[inputs]'; }
@@ -69,13 +77,29 @@ jobs:
     timeout-minutes: 20
     env:
       TEST_SHARD: ${{ matrix.shard }}
+      TLC_RESULTS: ${{ github.workspace }}/.tools/results
+      STORED: tlc-${{ matrix.go }}-${{ matrix.shard }}- # for the parts of the cache
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: ${{ matrix.go }}
+      - name: Get TLC and its results
+        if: env.FRESH != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: ${{ env.STORED }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ env.STORED }}
       - uses: ./.github/actions/tlc
       - run: go test ./...
+      # Results are right even if a test fails. But on main, a new TLC has to pass first.
+      - name: Store TLC and its results
+        if: ${{ !cancelled() && (success() || github.event_name == 'pull_request') }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .tools
+          key: ${{ env.STORED }}${{ github.run_id }}-${{ github.run_attempt }}
 
   test:
     name: go test
@@ -90,6 +114,7 @@ jobs:
 
   lint:
     name: golangci-lint
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -105,6 +130,7 @@ jobs:
 
   tidy:
     name: go mod tidy
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -117,6 +143,7 @@ jobs:
 
   fmt:
     name: go fmt
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
