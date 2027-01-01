@@ -95,8 +95,9 @@ jobs:
       - uses: ./.github/actions/tlc
       - run: go test ./...
       # Not if a test fails, so that pull requests do not get a new TLC that breaks them.
+      # They never use the oldest Go.
       - name: Store TLC and its results
-        if: success() && github.ref == 'refs/heads/main'
+        if: success() && github.ref == 'refs/heads/main' && matrix.go == env.GO_VERSION
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
