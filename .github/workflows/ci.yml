@@ -1,9 +1,10 @@
 name: CI
 
 # The tests store what TLC says, under a fingerprint of all that it depends on. So pull
-# requests only run TLC for what they change. They cannot change what others use, and are
-# tested as they will be on main, since they have to be up to date. So the tests only run
-# again after a merge to store the new results for the next ones.
+# requests only run TLC for what they change. They are tested as they will be on main,
+# since they have to be up to date. So the tests only run again after a merge to store the
+# new results for the next ones. Pull requests store none: one of their commits could store
+# wrong results for the next, which nobody would see in the changes.
 #
 # Each night, all tests run TLC, which is the newest one then. They also run with the
 # oldest Go that go.mod allows. tla-go reads the source of the standard library, so
@@ -93,9 +94,9 @@ jobs:
           restore-keys: ${{ env.STORED }}
       - uses: ./.github/actions/tlc
       - run: go test ./...
-      # Results are right even if a test fails. But on main, a new TLC has to pass first.
+      # Not if a test fails, so that pull requests do not get a new TLC that breaks them.
       - name: Store TLC and its results
-        if: ${{ !cancelled() && (success() || github.event_name == 'pull_request') }}
+        if: success() && github.ref == 'refs/heads/main'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .tools
