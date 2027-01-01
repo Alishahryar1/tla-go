@@ -52,6 +52,7 @@ type compiler struct {
 	guesses   bool // whether the program may never get to that step
 	ran       bool // whether it got there in an earlier round
 	formats   bool // whether it got to the source of package fmt in one
+	logs      bool // whether it has got to the text of a logger
 	guessed   bool // whether a step stops early because of that
 	chains    bool // whether local steps also do those after them, see chains.go
 	setup     *relevance
@@ -90,6 +91,7 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		guesses:   false,
 		ran:       false,
 		formats:   false,
+		logs:      false,
 		guessed:   false,
 		chains:    false,
 		setup:     nil,

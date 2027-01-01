@@ -169,11 +169,11 @@ func model() { f, err := os.Create("a"); must(err); _ = changed("a"); for { f.Tr
 //tla:model
 func model() { _ = changed(".") }
 -- a log in a file --
-//want error: a logger is supported only if it writes to
+//want ok
 //tla:model
 func model() { f, err := os.Create("a"); must(err); log.SetOutput(f); log.Print("a"); if read("a") == "" { panic("empty") } }
 -- a logger for a file --
-//want error: a logger is supported only if it writes to
+//want ok
 //tla:model
 func model() { f, err := os.Create("a"); must(err); l := log.New(f, "", 0); l.Print("a"); if read("a") == "" { panic("empty") } }
 -- a log that goes nowhere --

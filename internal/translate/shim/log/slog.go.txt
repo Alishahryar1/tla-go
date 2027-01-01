@@ -1,6 +1,6 @@
 // Package slog stands in for parts of the standard package in models: for the handlers that
-// write text. They write only to the terminal or nowhere, so that nobody in the program sees
-// the text. But the program sees which methods they call and which variables they read.
+// write text, if that goes to the terminal or nowhere, so that nobody in the program sees it.
+// But the program sees which methods they call and which variables they read.
 package slog
 
 import (
@@ -78,8 +78,19 @@ func kindOf(w writer) string {
 	return "file"
 }
 
-// refuse stops the check once the program looks at its result.
-func refuse() bool
+// isHeard reports whether a logger can write to something else. The translator knows it.
+func isHeard() bool
+
+// isDefaultQuiet reports whether nobody sees what the standard logger of package log writes.
+func isDefaultQuiet() bool
+
+// isSeen reports whether the program can see what is written to w.
+func isSeen(w writer) bool { return isHeard() && kindOf(w) != nowhere }
+
+// These are the original functions.
+func original_commonHandler_handle(h *commonHandler, r slog.Record) error
+func original_defaultHandler_Handle(h *defaultHandler, ctx any, r slog.Record) error
+func original_commonHandler_withAttrs(h *commonHandler, attrs []slog.Attr) *commonHandler
 
 // inner_stack returns what the original does if it finds no callers.
 func inner_stack(skip, frames int) string { return "(no stack)" }
@@ -87,42 +98,51 @@ func inner_stack(skip, frames int) string { return "(no stack)" }
 // The original takes a time apart, to save memory.
 func TimeValue(t time.Time) Value { return Value{any: boxAs("timeTime", t)} }
 
-func TextHandler_Handle(h *TextHandler, _ any, r slog.Record) error {
-	h.handle(r, false)
-	return nil
-}
+func TextHandler_Handle(h *TextHandler, _ any, r slog.Record) error { return h.handle(r, false) }
 
-func JSONHandler_Handle(h *JSONHandler, _ any, r slog.Record) error {
-	h.handle(r, true)
-	return nil
-}
+func JSONHandler_Handle(h *JSONHandler, _ any, r slog.Record) error { return h.handle(r, true) }
 
-func defaultHandler_Handle(h *defaultHandler, _ any, r slog.Record) error {
+func defaultHandler_Handle(h *defaultHandler, ctx any, r slog.Record) error {
+	if !isDefaultQuiet() {
+		return original_defaultHandler_Handle(h, ctx, r)
+	}
 	h.ch.showAll(r, false)
-	return h.output(r.PC, nil)
+	return nil
 }
 
 func TextHandler_WithAttrs(h *TextHandler, attrs []slog.Attr) slog.Handler {
-	h.showNew(attrs, false)
-	return asText(&TextHandler{h.commonHandler})
+	return asText(&TextHandler{h.with(attrs, false)})
 }
 
 func JSONHandler_WithAttrs(h *JSONHandler, attrs []slog.Attr) slog.Handler {
-	h.showNew(attrs, true)
-	return asJSON(&JSONHandler{h.commonHandler})
+	return asJSON(&JSONHandler{h.with(attrs, true)})
 }
 
-// commonHandler_inner_withAttrs is what the default handler calls.
+// commonHandler_inner_withAttrs is what the default handler calls. Where that writes can change
+// later.
 func commonHandler_inner_withAttrs(h *commonHandler, attrs []slog.Attr) *commonHandler {
-	h.showNew(attrs, false)
+	if isHeard() {
+		return original_commonHandler_withAttrs(h, attrs)
+	}
+	return h.with(attrs, false)
+}
+
+// with returns a handler that also has attrs.
+func (h *commonHandler) with(attrs []slog.Attr, json bool) *commonHandler {
+	if isSeen(h.w) {
+		return original_commonHandler_withAttrs(h, attrs)
+	}
+	for _, attr := range attrs {
+		h.show(h.groups, attr, json)
+	}
 	return h
 }
 
 // handle leaves out the lock around the writer. It would only put goroutines in an order,
 // and they can also come in the other one.
-func (h *commonHandler) handle(r slog.Record, json bool) {
-	if kindOf(h.w) != nowhere && refuse() {
-		return
+func (h *commonHandler) handle(r slog.Record, json bool) error {
+	if isSeen(h.w) {
+		return original_commonHandler_handle(h, r)
 	}
 	if h.opts.ReplaceAttr != nil {
 		if !r.Time.IsZero() {
@@ -135,6 +155,7 @@ func (h *commonHandler) handle(r slog.Record, json bool) {
 		h.show(nil, slog.String(slog.MessageKey, r.Message), json)
 	}
 	h.showAll(r, json)
+	return nil
 }
 
 func (h *commonHandler) showAll(r slog.Record, json bool) {
@@ -142,13 +163,6 @@ func (h *commonHandler) showAll(r slog.Record, json bool) {
 		h.show(h.groups, attr, json)
 		return true
 	})
-}
-
-// showNew shows the attributes that a new handler has.
-func (h *commonHandler) showNew(attrs []slog.Attr, json bool) {
-	for _, attr := range attrs {
-		h.show(h.groups, attr, json)
-	}
 }
 
 // show does what a handler does to get the text of attr, which is in groups.

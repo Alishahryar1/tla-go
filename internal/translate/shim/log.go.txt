@@ -1,12 +1,14 @@
-// Package log stands in for parts of the standard package in models. Loggers write only
-// to the terminal or nowhere, and not to files, so that nobody in the program sees their
-// text. Direct calls that print get functions of their own, like those of package fmt.
+// Package log stands in for parts of the standard package in models. Nobody in the program
+// sees what loggers write to the terminal or nowhere, so these only do what others may notice.
+// Others make the whole text. Direct calls that print get functions of their own, like those
+// of package fmt.
 package log
 
 import (
 	"errors"
 	"log"
 	"os"
+	"sync"
 )
 
 // writer is an io.Writer.
@@ -18,8 +20,8 @@ type writer interface {
 //
 //tla-go:mirror
 type Logger struct {
-	_   bool // the lock
-	out writer
+	outMu sync.Mutex
+	out   writer
 }
 
 // loggerOf only changes the type.
@@ -27,6 +29,13 @@ func loggerOf(l *log.Logger) *Logger
 
 // typeName returns the name of the type of what v holds. The translator knows it.
 func typeName(v any) string
+
+// isHeard reports whether a logger can write to something else than the terminal or nowhere.
+// The translator knows it, and leaves out what depends on it if not.
+func isHeard() bool
+
+// logTime returns the time for the start of a line. It is in package time.
+func logTime(day, clock, micro bool) string
 
 // nowhere is the kind of a writer whose text nobody in the program sees.
 const nowhere = "io.discard"
@@ -47,111 +56,118 @@ func kindOf(w writer) string {
 	return "file"
 }
 
-// refuse stops the check, as nothing here knows the time that is in the text, once
-// the program looks at its result.
-func refuse() bool
+// IsQuiet reports whether nobody in the program sees what l writes, or the standard logger if l
+// is nil.
+func IsQuiet(l *log.Logger) bool {
+	if !isHeard() {
+		return true
+	}
+	if l == nil {
+		l = log.Default()
+	}
+	return kindOf(loggerOf(l).out) == nowhere
+}
 
-// redirects reports whether the program has log/slog, so that a logger can print to a handler
-// of that. The translator knows it, and leaves out what depends on it if not.
-func redirects() bool
+func DefaultIsQuiet() bool { return IsQuiet(nil) }
+
+// Write writes a line with text if somebody sees it.
+func Write(l *log.Logger, text string) error {
+	if IsQuiet(l) {
+		return nil
+	}
+	if l == nil {
+		l = log.Default()
+	}
+	flag, prefix := l.Flags(), l.Prefix()
+	line := ""
+	if flag&log.Lmsgprefix == 0 {
+		line = prefix
+	}
+	if flag&(log.Ldate|log.Ltime|log.Lmicroseconds) != 0 {
+		line += logTime(flag&log.Ldate != 0, flag&(log.Ltime|log.Lmicroseconds) != 0, flag&log.Lmicroseconds != 0)
+	}
+	switch { // like runtime.Caller in models, which does not know where the program is
+	case flag&log.Lshortfile != 0:
+		line += "unknown.go:1: "
+	case flag&log.Llongfile != 0:
+		line += "/unknown.go:1: "
+	}
+	if flag&log.Lmsgprefix != 0 {
+		line += prefix
+	}
+	line += text
+	if line == "" || line[len(line)-1] != '\n' {
+		line += "\n"
+	}
+	own := loggerOf(l)
+	own.outMu.Lock()
+	defer own.outMu.Unlock()
+	_, err := own.out.Write([]byte(line))
+	return err
+}
 
 func Logger_SetOutput(l *log.Logger, w writer) {
-	kind := kindOf(w)
-	if redirects() {
-		redirect(l, kind)
-		loggerOf(l).out = w
+	own := loggerOf(l)
+	if !isHeard() {
+		own.out = w
 		return
 	}
-	if kind != nowhere && refuse() {
-		return
-	}
-	loggerOf(l).out = w
+	own.outMu.Lock()
+	defer own.outMu.Unlock()
+	own.out = w
 }
-
-// redirect notes whether l prints to a handler of log/slog, given the kind of its writer.
-func redirect(l *log.Logger, kind string) {
-	switch kind {
-	case nowhere:
-		if l == log.Default() {
-			errors.Redirect(nil)
-		}
-	case handler:
-		if l == log.Default() || refuse() {
-			errors.Redirect(l)
-		}
-	default:
-		if refuse() {
-			return
-		}
-	}
-}
-
-// handler is the type of a writer that gives what is printed to a handler of log/slog.
-const handler = "*slog.handlerWriter"
 
 func Logger_Writer(l *log.Logger) writer { return loggerOf(l).out }
 
 func Logger_Output(l *log.Logger, calldepth int, s string) error {
 	exists(l)
-	return nil
+	return Write(l, s)
 }
 
 // Logger_inner_output is what the default handler of log/slog calls.
 func Logger_inner_output(l *log.Logger, pc uintptr, calldepth int, text func([]byte) []byte) error {
 	exists(l)
-	return nil
-}
-
-func Output(calldepth int, s string) error {
-	notRedirected()
-	return nil
-}
-
-// exists panics if l is nil. It stops the check if l prints to a handler of log/slog, as
-// nothing here gives that the text.
-func exists(l *log.Logger) {
-	out := loggerOf(l).out
-	if redirects() && typeName(out) == handler && refuse() {
-		return
+	if IsQuiet(l) {
+		return nil
 	}
+	return Write(l, string(text(nil)))
 }
 
-// notRedirected does so for the standard logger.
-func notRedirected() {
-	if redirects() {
-		exists(log.Default())
-	}
-}
+func Output(calldepth int, s string) error { return Write(nil, s) }
+
+// exists panics if l is nil.
+func exists(l *log.Logger) { _ = loggerOf(l).out }
 
 func Logger_Print(l *log.Logger, v ...any) {
 	exists(l)
-	errors.Print_All(v)
+	if IsQuiet(l) {
+		errors.Print_All(v)
+	} else {
+		Write(l, errors.Sprint(v))
+	}
 }
 
 func Logger_Println(l *log.Logger, v ...any) {
 	exists(l)
-	errors.Print_All(v)
+	if IsQuiet(l) {
+		errors.Print_All(v)
+	} else {
+		Write(l, errors.Sprintln(v))
+	}
 }
 
 func Logger_Printf(l *log.Logger, format string, v ...any) {
 	exists(l)
-	errors.Print_All(v)
+	if IsQuiet(l) {
+		errors.Print_All(v)
+	} else {
+		Write(l, errors.Sprintf(format, v))
+	}
 }
 
-func Print(v ...any) {
-	notRedirected()
-	errors.Print_All(v)
-}
-
-func Println(v ...any) {
-	notRedirected()
-	errors.Print_All(v)
-}
-
-func Printf(format string, v ...any) {
-	notRedirected()
-	errors.Print_All(v)
-}
+func Print(v ...any)                 { Logger_Print(log.Default(), v...) }
+func Println(v ...any)               { Logger_Println(log.Default(), v...) }
+func Printf(format string, v ...any) { Logger_Printf(log.Default(), format, v...) }
 
 func Logger_Fatal(l *log.Logger, v ...any) {
 	Logger_Print(l, v...)

@@ -282,6 +282,7 @@ func (m *module) addRan(ran map[string]bool) {
 				m.add(place)
 
 				m.c.formats = m.c.formats || inPackage(place.block.Parent(), pathFmt)
+				m.c.logs = m.c.logs || makesLog(place.block.Parent())
 				again = true
 			}
 		}
@@ -420,7 +421,7 @@ func (m *module) addNearestIn(points *nearest, limit int, isIn func(*point) bool
 			further := 1 + fork*bits.Len(uint(max(place.ways()-1, 0)))
 
 			for _, lead := range place.leads {
-				if m.c.formats || !place.startsFormat(lead) {
+				if m.c.isWorthIt(place, lead) {
 					points.add(further, lead)
 				}
 			}
@@ -439,6 +440,11 @@ func (p *point) ways() int {
 	}
 
 	return len(places)
+}
+
+// isWorthIt reports whether to guess that the program goes on from place to lead.
+func (c *compiler) isWorthIt(place, lead *point) bool {
+	return (c.formats || !place.startsFormat(lead)) && (c.logs || !makesLog(lead.block.Parent()))
 }
 
 // startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.

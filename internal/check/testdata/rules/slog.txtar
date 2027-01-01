@@ -1,7 +1,7 @@
 -- header --
 package p
 
-import ("bytes"; "context"; "io"; "log"; "log/slog"; "os"; "sync")
+import ("bytes"; "context"; "io"; "log"; "log/slog"; "os"; "strings"; "sync")
 
 type quiet struct{}
 
@@ -9,6 +9,10 @@ func (quiet) Enabled(context.Context, slog.Level) bool  { return false }
 func (quiet) Handle(context.Context, slog.Record) error { panic("called") }
 func (h quiet) WithAttrs([]slog.Attr) slog.Handler      { return h }
 func (h quiet) WithGroup(string) slog.Handler           { return h }
+
+type strict struct{ quiet }
+
+func (strict) Enabled(context.Context, slog.Level) bool { return true }
 
 type named struct { n int }
 
@@ -25,6 +29,7 @@ var _ = bytes.NewBuffer
 var _ = io.Discard
 var _ = os.Stderr
 var _ = log.Print
+var _ = strings.HasSuffix
 -- several goroutines --
 //want ok
 //tla:model
@@ -74,9 +79,9 @@ func model() {
 	go l.Info("a"); l.Info("b")
 }
 -- a handler that writes to memory --
-//want ErrLog
+//want ok
 //tla:model
-func model() { var b bytes.Buffer; slog.New(slog.NewTextHandler(&b, nil)).Info("a") }
+func model() { var b bytes.Buffer; slog.New(slog.NewTextHandler(&b, nil)).Info("a"); if s := b.String(); !strings.HasSuffix(s, "Z level=INFO msg=a\n") { panic(s) } }
 -- a handler of the program --
 //want ok
 //tla:model
@@ -86,7 +91,7 @@ func model() { l := slog.New(quiet{}); go l.Info("a", "n", 1); l.With("n", 2).Wi
 //tla:model
 func model() { slog.SetDefault(slog.New(quiet{})); go slog.SetDefault(slog.New(quiet{})); slog.Info("a") }
 -- the default logger changes while the first one is in use --
-//want ErrLog
+//want ok
 //tla:model
 func model() { go slog.SetDefault(slog.New(quiet{})); slog.Info("a") }
 -- a value that is an attribute --
@@ -94,9 +99,13 @@ func model() { go slog.SetDefault(slog.New(quiet{})); slog.Info("a") }
 //tla:model
 func model() { v := &named{1}; mu.Lock(); slog.Info("a", "v", []any{slog.Any("w", v)}[0]); mu.Unlock() }
 -- package log after a change of the default logger --
-//want ErrLog
+//want ok
 //tla:model
 func model() { slog.SetDefault(slog.New(quiet{})); log.Print("a") }
+-- package log calls the new default handler --
+//want panic: called
+//tla:model
+func model() { slog.SetDefault(slog.New(strict{})); log.Print("a") }
 -- another logger of package log after that --
 //want ok
 //tla:model
@@ -106,14 +115,14 @@ func model() { slog.SetDefault(slog.New(quiet{})); log.New(os.Stderr, "", 0).Pri
 //tla:model
 func model() { slog.SetDefault(slog.New(quiet{})); log.SetOutput(os.Stderr); log.Print("a") }
 -- the first logger after a change of the default logger --
-//want ErrLog
+//want ok
 //tla:model
 func model() { l := slog.Default(); slog.SetDefault(slog.New(quiet{})); l.Info("a") }
 -- a logger of package log for a handler --
-//want ErrLog
+//want panic: called
 //tla:model
-func model() { slog.NewLogLogger(quiet{}, slog.LevelInfo).Print("a") }
+func model() { slog.NewLogLogger(strict{}, slog.LevelInfo).Print("a") }
 -- a file --
-//want error: a logger is supported only if it writes to
+//want ok
 //tla:model
-func model() { f, err := os.Create("a"); if err != nil { panic(err) }; slog.New(slog.NewTextHandler(f, nil)).Info("a") }
+func model() { f, err := os.Create("a"); if err != nil { panic(err) }; slog.New(slog.NewTextHandler(f, nil)).Info("a"); if b, _ := os.ReadFile("a"); !strings.HasSuffix(string(b), "Z level=INFO msg=a\n") { panic(string(b)) } }

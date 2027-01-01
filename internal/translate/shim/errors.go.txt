@@ -407,21 +407,21 @@ func Print_All(args []any) {
 	}
 }
 
-// redirected holds the logger of package log that prints to a handler of log/slog, if one does.
-var redirected any
-
-func Redirect(l any) { redirected = l }
-
-// checkLogger stops the check if l, or the standard logger if it is nil, is that logger, as
-// nothing here gives the handler the text.
-func checkLogger(l any) {
-	if redirected != nil && (l == nil || l == redirected) && refuse() {
-		return
-	}
+// These return the text of the arguments of such a logger.
+func Sprint(args []any) string {
+	print_Elems(args)
+	return sprint(args)
 }
 
-// refuse stops the check once the program looks at its result.
-func refuse() bool
+func Sprintln(args []any) string {
+	print_Elems(args)
+	return sprintln(args)
+}
+
+func Sprintf(format string, args []any) string {
+	print_Elems(args)
+	return formatAll(format, args)
+}
 
 // look reads the elements of s. The translator does so in one step.
 func look[T any](s []T) {}

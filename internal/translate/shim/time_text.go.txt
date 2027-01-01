@@ -401,6 +401,21 @@ func Time_Format(t time.Time, layout string) string {
 	return format(layout, c.year, c.month, c.day, c.weekday, c.yearDay, secondOf(t), c.nsec)
 }
 
+// LogTime returns the time that package log puts in front of a line.
+func LogTime(day, clock, micro bool) string {
+	switch {
+	case micro && day:
+		return Time_Format(Now(), "2006/01/02 15:04:05.000000 ")
+	case micro:
+		return Time_Format(Now(), "15:04:05.000000 ")
+	case clock && day:
+		return Time_Format(Now(), "2006/01/02 15:04:05 ")
+	case clock:
+		return Time_Format(Now(), "15:04:05 ")
+	}
+	return Time_Format(Now(), "2006/01/02 ")
+}
+
 // clockFormat is the same for a layout without a date, and weekFormat for one with days of the
 // week.
 func clockFormat(t time.Time, layout string) string {
@@ -963,6 +978,9 @@ func Time_Round(t time.Time, d time.Duration) time.Time {
 // These are for durations in the code that divide a day or a week.
 
 func clockTruncate(t time.Time, d time.Duration) time.Time {
+	if d <= 0 {
+		return t
+	}
 	everyDay()
 	return marked(floored(t, d))
 }
@@ -973,6 +991,9 @@ func weekTruncate(t time.Time, d time.Duration) time.Time {
 }
 
 func clockRound(t time.Time, d time.Duration) time.Time {
+	if d <= 0 {
+		return t
+	}
 	everyDay()
 	return marked(rounded(t, d))
 }

@@ -169,8 +169,8 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `errors`          | Everything                                                                                                                                                                                                      |                                                 |
 | `reflect`         | All but what the next column has: types, reading and setting values, `DeepEqual`                                                                                                                                | `Call`, methods, `Select`, `TypeAssert`         |
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
-| `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
-| `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
+| `log`             | Everything. The file and line in a text are always the same                                                                                                                                                     |                                                 |
+| `log/slog`        | Everything                                                                                                                                                                                                      | Structs as values                               |
 | `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`, `Chtimes`. `Stdout` and `Stderr`, and `Stdin` if unread. On Linux, if they are terminals                 | Directories, renaming and deleting              |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
@@ -243,6 +243,8 @@ the bug
   a Sunday, 29 February, the text `03:00` or the second 34200 of a day.
 - **Texts of times** are as in Go, but that of a time from `time.Now` is without the reading
   of the monotonic clock, `m=`.
+- **Logs** that go to the terminal or nowhere cost little, as nobody in the program sees their
+  text. If a handler of `log/slog` writes to a file or a buffer, each line takes much longer.
 - **Times of files** can be a little before a time that the program read earlier, as on a real
   Linux, where they come from a clock that moves only every few milliseconds.
 - **Deadlines of contexts** make a check much slower if several contexts with

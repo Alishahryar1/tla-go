@@ -37,14 +37,17 @@ func ofFmt(function *ssa.Function) string {
 	switch function.Name() {
 	case anyText:
 		return "Sprintf"
-	case "anyError":
+	case anyError:
 		return "Errorf"
 	default:
 		return ""
 	}
 }
 
-const anyText = "anyText"
+const (
+	anyText  = "anyText"
+	anyError = "anyError"
+)
 
 // formatCall is what a function of package fmt or log does.
 type formatCall struct {
@@ -398,10 +401,22 @@ type formatter struct {
 	body    strings.Builder // what comes before the text
 }
 
-// callFormat writes a function that does what a call of package fmt does.
-func (g *generator) callFormat(req *request, call formatCall) {
+func (g *generator) formatter(req *request, call formatCall) *formatter {
 	out := new(formatter)
 	out.generator, out.req, out.call, out.args = g, req, call, req.call.Args
+
+	return out
+}
+
+// callFormat writes a function that does what a call of package fmt does.
+func (g *generator) callFormat(req *request, call formatCall) {
+	if call.logs && g.heard {
+		g.callLogger(req, call)
+
+		return
+	}
+
+	out := g.formatter(req, call)
 
 	writer := ""
 
@@ -411,15 +426,6 @@ func (g *generator) callFormat(req *request, call formatCall) {
 
 	if call.method {
 		out.addLogger()
-	}
-
-	if call.logs && g.redirects {
-		logger := "nil"
-		if call.method {
-			logger = "l"
-		}
-
-		fmt.Fprintf(&out.body, "\tcheckLogger(%s)\n", logger)
 	}
 
 	out.silent = call.isSilent(writer, g.ignored[req.call])
@@ -582,7 +588,7 @@ func (f *formatter) isWhole() bool {
 
 	format := f.pkg.TypesInfo.Types[f.args[0]].Value
 	if format == nil {
-		return !f.silent
+		return !f.silent || f.call.returns == returnsString
 	}
 
 	return !fits(constant.StringVal(format), len(f.args)-1)
