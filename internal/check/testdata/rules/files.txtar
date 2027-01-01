@@ -8,14 +8,18 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"runtime"
 	"sync"
+	"time"
 )
 
 var x, seen int
 var wg sync.WaitGroup
 var _ = errors.Is
 var _ fs.FileInfo
+var _ = runtime.GOOS
 var _ = log.Print
+func changed(name string) time.Time { i, err := os.Stat(name); must(err); return i.ModTime() }
 func must(err error) { if err != nil { panic(err) } }
 func read(name string) string { b, err := os.ReadFile(name); must(err); return string(b) }
 -- not on the real disk --
@@ -133,9 +137,37 @@ func model() { must(os.WriteFile(os.DevNull, []byte("a"), 0o600)); if read(os.De
 //tla:model
 func model() { os.Stdout.Close() }
 -- when it was changed --
-//want unsupported: calling os.fileTimes, which has no model
+//want ok
 //tla:model
-func model() { must(os.WriteFile("a", nil, 0o600)); i, err := os.Stat("a"); must(err); _ = i.ModTime() }
+func model() { must(os.WriteFile("a", nil, 0o600)); t := changed("a"); must(os.WriteFile("b", nil, 0o600)); if u := changed("b"); u.Before(t) || !changed("a").Equal(t) || u.After(time.Now()) { panic("time") } }
+-- two changes at the same time --
+//want panic: missed
+//tla:model
+func model() { must(os.WriteFile("a", []byte("a"), 0o600)); t := changed("a"); must(os.WriteFile("a", []byte("b"), 0o600)); if changed("a").Equal(t) { panic("missed") } }
+-- a change after some time --
+//want panic: later
+//tla:model
+func model() { must(os.WriteFile("a", []byte("a"), 0o600)); t := changed("a"); must(os.WriteFile("a", []byte("b"), 0o600)); if changed("a").After(t) { panic("later") } }
+-- a change is later than the clock before --
+//want panic: later
+//tla:model
+func model() { t := time.Now(); must(os.WriteFile("a", nil, 0o600)); if changed("a").After(t) { panic("later") } }
+-- a change is earlier than the clock before, unless on Windows --
+//want panic: earlier
+//tla:model
+func model() { t := time.Now(); must(os.WriteFile("a", nil, 0o600)); if changed("a").Before(t) || runtime.GOOS == "windows" { panic("earlier") } }
+-- a change long after another --
+//want ok
+//tla:model
+func model() { must(os.WriteFile("a", nil, 0o600)); t := changed("a"); time.Sleep(time.Second); must(os.WriteFile("a", nil, 0o600)); if changed("a").Sub(t) < time.Second/2 { panic("time") } }
+-- changes in a loop --
+//want ok
+//tla:model
+func model() { f, err := os.Create("a"); must(err); _ = changed("a"); for { f.Truncate(1) } }
+-- when a directory was changed --
+//want unsupported: calling os.directoryTimes, which has no model
+//tla:model
+func model() { _ = changed(".") }
 -- a log in a file --
 //want error: a logger is supported only if it writes to
 //tla:model

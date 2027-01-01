@@ -262,10 +262,9 @@ func (im importer) time() *types.Package {
 		im.addTime(pkg, "Time", "TimeValue")
 	case pathOS:
 		im.addTime(pkg, "Time", "Chtimes")
-	case pathReflect: // it only needs a type of which one can tell that it is this one
-		obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
-		types.NewNamed(obj, types.Typ[types.Int64], nil)
-		pkg.Scope().Insert(obj)
+		addDuration(pkg)
+	case pathReflect:
+		addDuration(pkg)
 	default:
 		if im.original.Path() == pathSignal {
 			im.original = im.others[pathContext]
@@ -278,6 +277,14 @@ func (im importer) time() *types.Package {
 	pkg.MarkComplete()
 
 	return pkg
+}
+
+// addDuration adds a type Duration to pkg, for replacements that only need to tell that it is
+// this one.
+func addDuration(pkg *types.Package) {
+	obj := types.NewTypeName(token.NoPos, pkg, "Duration", nil)
+	types.NewNamed(obj, types.Typ[types.Int64], nil)
+	pkg.Scope().Insert(obj)
 }
 
 // addTime adds to pkg, as name, the type of the last parameter of a function.
@@ -332,6 +339,11 @@ func isAtomic(function *ssa.Function) bool {
 // shownStep is what a function of a replacement that runs in one step does.
 type shownStep struct{ function, text string }
 
+// changesFile reports whether the step of this name can change a file, at some time.
+func changesFile(name string) bool {
+	return slices.Contains([]string{"atomicOpen", "atomicWrite", "atomicTruncate", "atomicTruncatePath"}, name)
+}
+
 func fileSteps() []shownStep {
 	return []shownStep{
 		{"atomicOpen", "open a file"},
@@ -342,6 +354,7 @@ func fileSteps() []shownStep {
 		{"atomicTruncatePath", "truncate a file"},
 		{"atomicSync", "Sync of a file"},
 		{"atomicClose", "close a file"},
+		{"atomicChtimes", "Chtimes of a file"},
 		{"atomicStat", "look at a file"},
 		{"atomicFileStat", "look at a file"},
 		{"atomicNumber", "Fd of a file"},

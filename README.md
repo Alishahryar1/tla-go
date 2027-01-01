@@ -171,7 +171,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Printing, `Panic`, `Fatal` and settings of loggers that write to `os.Stdout`, `os.Stderr` or `io.Discard`                                                                                                       | Other writers                                   |
 | `log/slog`        | Everything, with handlers of the program, or those of the package that write to the same files as `log`                                                                                                         | Structs as values                               |
-| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`. `Stdout` and `Stderr`, and `Stdin` if unread. On Linux, if they are terminals                            | Directories, renaming and deleting, `ModTime`   |
+| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`, `Chtimes`. `Stdout` and `Stderr`, and `Stdin` if unread. On Linux, if they are terminals                 | Directories, renaming and deleting              |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `net`             | Addresses, networks, `SplitHostPort`, `Pipe`, errors, and all of `net/netip` and `net/url`                                                                                                                      | Real connections, looking up names              |
@@ -243,6 +243,8 @@ the bug
   a Sunday, 29 February, the text `03:00` or the second 34200 of a day.
 - **Texts of times** are as in Go, but that of a time from `time.Now` is without the reading
   of the monotonic clock, `m=`.
+- **Times of files** can be a little before a time that the program read earlier, as on a real
+  Linux, where they come from a clock that moves only every few milliseconds.
 - **Deadlines of contexts** make a check much slower if several contexts with
   timeouts are nested, so they are kept only if the program calls `Deadline` or
   `WithDeadline`.
