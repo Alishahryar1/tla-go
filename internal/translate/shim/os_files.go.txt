@@ -16,11 +16,60 @@ import (
 type node struct {
 	mode os.FileMode
 	text string
+
+	changed time.Time // only if keepsTimes
 }
 
 // The paths of what is on the disk, without a volume and with slashes, so the root is empty.
 var paths = []string{"", temporary()}
 var nodes = []*node{{mode: os.ModeDir | 0o755}, {mode: os.ModeDir | 0o777}}
+
+// keepsTimes reports whether the disk knows when files were changed. It does if anything calls
+// needTimes, and then there is a clock.
+func keepsTimes() bool
+func needTimes()
+
+// These are like in package time. clock returns the same moment as the last call of readClock.
+func readClock(lasting bool) time.Duration
+func clock() time.Duration
+func timeAt(era int16, d time.Duration) time.Time
+func era(t time.Time) int16
+func offset(t time.Time) time.Duration
+func later(t time.Time, d time.Duration) time.Time
+
+// zeroEra is that of the zero time.
+const zeroEra = -16
+
+// lastChange is the time of the last change of any file.
+var lastChange = timeAt(0, 0)
+
+// changeTime returns the time for a change that is made now. Steps call it before they do
+// anything else, as they start with the choice of a moment.
+//
+// Unless on Windows, the times of files come from a clock that only moves every few
+// milliseconds, so the time of a change can be before one that the program read earlier. But it
+// is never before that of an earlier change.
+func changeTime() time.Time {
+	if !keepsTimes() {
+		return time.Time{}
+	}
+	before := clock()
+	now := timeAt(0, readClock(true))
+	if !isWindows && offset(now) == before {
+		now = later(now, -1)
+	}
+	if offset(now) < offset(lastChange) {
+		return lastChange
+	}
+	return now
+}
+
+// touch notes that n changed at some time.
+func (n *node) touch(now time.Time) {
+	if keepsTimes() {
+		n.changed, lastChange = now, now
+	}
+}
 
 func temporary() string {
 	if isWindows {
@@ -238,6 +287,10 @@ func newMode(perm os.FileMode) os.FileMode {
 
 // atomicOpen opens the file called name. The size of the file is there too.
 func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err syscall.Errno) {
+	var now time.Time
+	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
+		now = changeTime()
+	}
 	if isNull(name) {
 		return &file{name: name, node: &node{}, flag: flag}, 0, 0
 	}
@@ -260,6 +313,7 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 			return nil, 0, windowsDirectory
 		}
 		found = &node{mode: newMode(perm)}
+		found.touch(now)
 		paths, nodes = append(paths, path), append(nodes, found)
 		return &file{name: name, node: found, flag: flag}, 0, 0
 	}
@@ -279,6 +333,7 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 			return nil, 0, number(syscall.EACCES, windowsDenied)
 		}
 		found.text = ""
+		found.touch(now)
 	}
 	return &file{name: name, node: found, flag: flag}, len(found.text), 0
 }
@@ -422,6 +477,7 @@ func zeros(n int) string {
 
 // atomicWrite writes text at a place, or where the last write ended if that is negative.
 func atomicWrite(f *file, at int, text string) (code int) {
+	now := changeTime()
 	switch {
 	case f.closed:
 		return isClosed
@@ -444,6 +500,7 @@ func atomicWrite(f *file, at int, text string) (code int) {
 		text += all[end:]
 	}
 	f.node.text = all[:start] + text
+	f.node.touch(now)
 	if at < 0 {
 		f.at = end
 	}
@@ -544,6 +601,7 @@ func File_Seek(f *os.File, offset int64, whence int) (ret int64, err error) {
 }
 
 func atomicTruncate(f *file, size int) (code int) {
+	now := changeTime()
 	switch {
 	case f.closed:
 		return isClosed
@@ -552,15 +610,16 @@ func atomicTruncate(f *file, size int) (code int) {
 	case size < 0:
 		return int(number(syscall.EINVAL, windowsParameter))
 	}
-	return cut(f.node, size)
+	return cut(f.node, size, now)
 }
 
-func cut(n *node, size int) (code int) {
+func cut(n *node, size int, now time.Time) (code int) {
 	if size <= len(n.text) {
 		n.text = n.text[:size]
 	} else {
 		n.text += zeros(size - len(n.text))
 	}
+	n.touch(now)
 	return noErrors
 }
 
@@ -576,6 +635,7 @@ func File_Truncate(f *os.File, size int64) error {
 }
 
 func atomicTruncatePath(name string, size int) syscall.Errno {
+	now := changeTime()
 	found, err := lookUp(name)
 	switch {
 	case err != 0:
@@ -587,7 +647,7 @@ func atomicTruncatePath(name string, size int) syscall.Errno {
 	case !allowed(found.mode, os.O_WRONLY):
 		return syscall.EACCES
 	}
-	cut(found, size)
+	cut(found, size, now)
 	return 0
 }
 
@@ -774,12 +834,35 @@ func WriteFile(name string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
+// atomicChtimes changes when the file called name was changed last.
+func atomicChtimes(name string, to time.Time) syscall.Errno {
+	found, err := lookUp(name)
+	if err == 0 && (era(to) != zeroEra || offset(to) != 0) && keepsTimes() {
+		found.changed = to
+	}
+	return err
+}
+
+func Chtimes(name string, atime time.Time, mtime time.Time) error {
+	if isNull(name) {
+		noPlace()
+	}
+	if err := atomicChtimes(name, mtime); err != 0 {
+		if isWindows && name == "" {
+			err = windowsNoPath
+		}
+		return failed("chtimes", name, err)
+	}
+	return nil
+}
+
 // fileStat is an os.FileInfo.
 type fileStat struct {
-	name string
-	size int
-	mode os.FileMode
-	node *node
+	name    string
+	size    int
+	mode    os.FileMode
+	node    *node
+	changed time.Time
 }
 
 func (s *fileStat) Name() string      { return s.name }
@@ -787,13 +870,16 @@ func (s *fileStat) Size() int64       { return int64(s.size) }
 func (s *fileStat) Mode() os.FileMode { return s.mode }
 func (s *fileStat) IsDir() bool       { return s.mode&os.ModeDir != 0 }
 
-// fileTimes and systemInfo stand for what models do not have.
-func fileTimes()
+// directoryTimes and systemInfo stand for what models do not have.
+func directoryTimes()
 func systemInfo()
 
 func (s *fileStat) ModTime() time.Time {
-	fileTimes()
-	return time.Time{}
+	if s.mode&(os.ModeDir|os.ModeDevice) != 0 {
+		directoryTimes()
+	}
+	needTimes()
+	return s.changed
 }
 
 func (s *fileStat) Sys() any {
@@ -813,7 +899,7 @@ func infoOf(name string, is node, at *node) os.FileInfo {
 	if mode&os.ModeDir != 0 && !isWindows {
 		size = 4096
 	}
-	return &fileStat{base(name), size, mode, at}
+	return &fileStat{base(name), size, mode, at, is.changed}
 }
 
 func stat(op, name string) (os.FileInfo, error) {

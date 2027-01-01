@@ -151,6 +151,7 @@ type clockUse struct {
 	exact    bool // whether it can tell how far apart two times are, however far
 
 	deadlines bool // whether contexts keep their deadlines
+	files     bool // whether files have the time when they were changed
 	boxed     bool // whether interfaces can hold times
 	phase     bool // whether the program looks at the nanoseconds of times
 
@@ -170,13 +171,25 @@ func (u *clockUse) size() int {
 	num := 1 + len(u.lengths) + len(u.nanos) + len(u.units) + len(u.kinds) + len(u.dates) +
 		len(u.turns) + u.calendar.size() + int(u.cycle/int64(day))
 
-	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.boxed, u.phase, u.late} {
+	for _, is := range []bool{u.mixed, u.ticks, u.fromInts, u.exact, u.deadlines, u.files, u.boxed, u.phase, u.late} {
 		if is {
 			num++
 		}
 	}
 
 	return num
+}
+
+// has reports whether there is a clock and, depending on the question, something else that needs one.
+func (u *clockUse) has(question string) bool {
+	switch question {
+	case "hasDeadlines":
+		return u.deadlines
+	case "keepsTimes":
+		return u.files
+	default:
+		return u.used
+	}
 }
 
 // mention notes that the code has the given duration in it, or its opposite.
@@ -250,11 +263,11 @@ func (c *compiler) clockCall(cur *run, call *ssa.Call, name string) (string, boo
 	arg := func(i int) string { return c.operand(cur, call.Call.Args[i], c.pos(call)) }
 
 	switch name {
-	case "timed", "hasDeadlines":
-		cur.top().env[call] = boolean(c.uses.clock.used && (name == "timed" || c.uses.clock.deadlines))
+	case "timed", "hasDeadlines", "keepsTimes":
+		cur.top().env[call] = boolean(c.uses.clock.has(name))
 
 		return "", true
-	case seesDay, seesWeek, seesAll, "needDeadlines", "counts":
+	case seesDay, seesWeek, seesAll, "needDeadlines", "needTimes", "counts":
 		c.uses.clock.use(call, name)
 
 		return "", true
@@ -396,6 +409,10 @@ func (u *clockUse) use(call *ssa.Call, name string) {
 		u.used, u.deadlines = true, true
 
 		return
+	case "needTimes":
+		u.used, u.files = true, true
+
+		return
 	case seesDay, seesWeek, seesAll:
 		u.sees(name)
 
@@ -417,6 +434,8 @@ func clockValue(name string, cur *run, arg func(int) string) (string, bool) {
 	)
 
 	switch name {
+	case "clock":
+		return cur.mem + "[1][Clock].now", true
 	case eraCall:
 		return cur.part(arg(0), partEra), true
 	case "offset":

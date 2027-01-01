@@ -313,7 +313,7 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 		place.key = c.uses.formatItem // for PoolTake
 		place.Text = shimText(name)
 		place.Idle = name == "atomicFire"
-		place.clock = strings.HasPrefix(name, "atomicReadClock")
+		place.clock = strings.HasPrefix(name, "atomicReadClock") || c.uses.clock.files && changesFile(name)
 		c.describeRandom(place, call)
 	}
 }
