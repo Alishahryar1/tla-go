@@ -1,7 +1,7 @@
 -- header --
 package p
 
-import ("bytes"; "context"; "io"; "log"; "log/slog"; "os"; "strings"; "sync")
+import ("bytes"; "context"; "io"; "log"; "log/slog"; "os"; "strings"; "sync"; "time")
 
 type quiet struct{}
 
@@ -30,6 +30,7 @@ var _ = io.Discard
 var _ = os.Stderr
 var _ = log.Print
 var _ = strings.HasSuffix
+var _ time.Time
 -- several goroutines --
 //want ok
 //tla:model
@@ -82,6 +83,10 @@ func model() {
 //want ok
 //tla:model
 func model() { var b bytes.Buffer; slog.New(slog.NewTextHandler(&b, nil)).Info("a"); if s := b.String(); !strings.HasSuffix(s, "Z level=INFO msg=a\n") { panic(s) } }
+-- two handlers for the same writer --
+//want data race
+//tla:model
+func model() { var b bytes.Buffer; r := slog.NewRecord(time.Time{}, 0, "a", 0); go slog.NewTextHandler(&b, nil).Handle(nil, r); slog.NewTextHandler(&b, nil).Handle(nil, r) }
 -- a handler of the program --
 //want ok
 //tla:model
