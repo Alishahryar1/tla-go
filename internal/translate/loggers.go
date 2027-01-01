@@ -1,0 +1,212 @@
+package translate
+
+import (
+	"fmt"
+	"go/ast"
+	"go/types"
+	"slices"
+	"strings"
+
+	"golang.org/x/tools/go/packages"
+	"golang.org/x/tools/go/ssa"
+	"golang.org/x/tools/go/types/typeutil"
+)
+
+// Most programs write their logs to the terminal. Nobody in the program sees that, so a check
+// need not put the text together. If a logger can write to something else, each call finds out
+// where its logger does.
+
+// setsWriter reports whether function decides where a logger writes to.
+func setsWriter(function *types.Func) bool {
+	return slices.Contains([]string{
+		"log.New", "log.SetOutput", "(*log.Logger).SetOutput", "log/slog.NewTextHandler", "log/slog.NewJSONHandler",
+		"log/slog.SetDefault", "log/slog.NewLogLogger",
+	}, function.FullName())
+}
+
+// hearsLogs reports whether pkg can give a logger a writer that is not clearly the terminal or
+// io.Discard.
+func hearsLogs(pkg *packages.Package) bool {
+	if pkg.PkgPath == pathLog || pkg.PkgPath == pathSlog { // they only do so if others call them
+		return false
+	}
+
+	num := 0 // of the uses where the writer can be another one
+
+	for _, used := range pkg.TypesInfo.Uses {
+		if function, ok := used.(*types.Func); ok && setsWriter(function) {
+			num++
+		}
+	}
+
+	for _, file := range pkg.Syntax {
+		ast.Inspect(file, func(node ast.Node) bool {
+			if call, ok := node.(*ast.CallExpr); ok && staysQuiet(pkg.TypesInfo, call) {
+				num--
+			}
+
+			return true
+		})
+	}
+
+	return num > 0
+}
+
+// staysQuiet reports whether call gives a logger a writer whose text nobody sees.
+func staysQuiet(info *types.Info, call *ast.CallExpr) bool {
+	function, ok := typeutil.Callee(info, call).(*types.Func)
+
+	return ok && setsWriter(function) && len(call.Args) > 0 && goesNowhere(info, call.Args[0])
+}
+
+// goesNowhere reports whether writer is the terminal or io.Discard.
+func goesNowhere(info *types.Info, writer ast.Expr) bool {
+	name, ok := ast.Unparen(writer).(*ast.SelectorExpr)
+	if !ok {
+		return false
+	}
+
+	used := info.Uses[name.Sel]
+
+	return isTerminalVar(used) ||
+		used != nil && used.Pkg() != nil && used.Pkg().Path() == pathIO && used.Name() == "Discard"
+}
+
+// textPrefix starts the names of the functions that return the text for a logger.
+const textPrefix = "text_"
+
+// addLoggers declares the functions of the replacement of package log that those for its calls use.
+// They need the type of loggers, since each type that an interface can hold makes checks slower.
+func (g *generator) addLoggers(log *types.Package) {
+	if g.loggers {
+		return
+	}
+
+	g.loggers = true
+	logger := g.alias(types.NewPointer(log.Scope().Lookup("Logger").Type()))
+
+	fmt.Fprintf(g.src[pathErrors], "func isQuiet(l %s) bool\nfunc writeLog(l %s, text string) error\n\n", logger, logger)
+}
+
+// callLogger writes the functions for a call of package log that prints, if the program can
+// see what loggers write. One of them only does what others may notice, and one returns the
+// text.
+func (g *generator) callLogger(req *request, call formatCall) {
+	var plain formatCall
+
+	plain.format, plain.line, plain.returns = call.format, call.line, returnsString
+
+	g.addLoggers(as[types.Func](typeutil.Callee(g.pkg.TypesInfo, req.call)).Pkg())
+
+	text := g.formatter(req, plain)
+	text.addText()
+
+	names := make([]string, len(text.params))
+	for i, param := range text.params {
+		names[i], _, _ = strings.Cut(param, " ")
+	}
+
+	args, params := strings.Join(names, ", "), strings.Join(text.params, ", ")
+	src := g.src[pathErrors]
+	body := text.body.String() + text.result("")
+	fmt.Fprintf(src, "func %s%s(%s) string {\n%s}\n\n", textPrefix, req.name, params, body)
+
+	out, logger := g.formatter(req, call), "nil"
+	if call.method {
+		out.addLogger()
+
+		logger = "l"
+	}
+
+	if call.panics {
+		fmt.Fprintf(&out.body, "\ttext := %s%s(%s)\n\twriteLog(%s, text)\n\tpanic(text)\n",
+			textPrefix, req.name, args, logger)
+	} else {
+		silent := g.formatter(req, plain)
+		silent.silent = true
+		silent.addText()
+		fmt.Fprintf(src, "func %s%s(%s) {\n%s}\n\n", printer, req.name, params, silent.body.String())
+
+		fmt.Fprintf(&out.body, "\tif isQuiet(%s) {\n\t\t%s%s(%s)\n\t} else {\n\t\twriteLog(%s, %s%s(%s))\n\t}\n",
+			logger, printer, req.name, args, logger, textPrefix, req.name, args)
+	}
+
+	if call.exits {
+		out.body.WriteString("\tExit(1)\n")
+	}
+
+	fmt.Fprintf(src, "func %s(%s) {\n%s}\n\n",
+		req.name, strings.Join(append(out.params, text.params...), ", "), out.body.String())
+}
+
+// makesLog reports whether function is one of those that the text of a logger starts with, if
+// somebody sees that. Like the source of package fmt, this is much code that most programs with
+// loggers do not get to, so it is not worth a guess until the program does.
+func makesLog(function *ssa.Function) bool {
+	switch name := function.Name(); {
+	case inPackage(function, shimPath+pathErrors):
+		return strings.HasPrefix(name, textPrefix)
+	case inPackage(function, shimPath+pathLog):
+		return name == "Write"
+	case inPackage(function, pathSlog):
+		return name == "handle" || name == "withAttrs" || name == "Handle" && !isShim(function)
+	default:
+		return false
+	}
+}
+
+// originalPrefix starts the names of functions in a replacement that stand for those of the
+// original, which has the rest as the name of its replacement.
+const originalPrefix = "original_"
+
+// standsFor returns the function in another package, or in the original, that a function without
+// a body in a replacement stands for, if it does.
+func (p *Package) standsFor(function *ssa.Function) *ssa.Function {
+	if !isShim(function) || len(function.Blocks) > 0 {
+		return nil
+	}
+
+	if name := ofFmt(function); name != "" {
+		if pkg := function.Prog.ImportedPackage(pathFmt); pkg != nil {
+			return pkg.Func(name)
+		}
+
+		return nil
+	}
+
+	if name, ok := strings.CutPrefix(function.Name(), originalPrefix); ok {
+		return originalMethod(function.Prog, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath), name)
+	}
+
+	path, name := elsewhere(function.Name())
+	if pkg := p.shims[path]; pkg != nil {
+		return pkg.Func(name)
+	}
+
+	return nil
+}
+
+// elsewhere returns where the function is that one of this name in a replacement stands for, if
+// it is in another replacement.
+func elsewhere(name string) (string, string) {
+	switch name {
+	case "isDefaultQuiet":
+		return pathLog, "DefaultIsQuiet"
+	case "isQuiet":
+		return pathLog, "IsQuiet"
+	case "writeLog":
+		return pathLog, "Write"
+	case "logTime":
+		return pathTime, "LogTime"
+	default:
+		return "", ""
+	}
+}
+
+// originalMethod returns the method M of the type T in the package at path, given T_M.
+func originalMethod(prog *ssa.Program, path, name string) *ssa.Function {
+	typ, method, _ := strings.Cut(name, "_")
+	pkg := prog.ImportedPackage(path)
+
+	return prog.LookupMethod(types.NewPointer(pkg.Type(typ).Type()), pkg.Pkg, method)
+}

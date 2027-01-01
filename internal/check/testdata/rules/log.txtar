@@ -71,9 +71,39 @@ func model() { log.New(os.Stderr, "", 0).Panicln("no") }
 //tla:model
 func model() { log.SetFlags(log.Lshortfile); log.SetPrefix("a"); go log.SetPrefix("a"); log.SetOutput(io.Discard); if log.Flags() != log.Lshortfile || log.Prefix() != "a" || log.Writer() != io.Discard || log.Default().Prefix() != "a" { panic("wrong") } }
 -- a logger that writes to memory --
-//want ErrLog
+//want ok
 //tla:model
-func model() { var b bytes.Buffer; log.New(&b, "", 0).Print("a") }
+func model() { var b bytes.Buffer; log.New(&b, "", 0).Print("a"); if b.String() != "a\n" { panic(b.String()) } }
+-- a logger with a lock for its writer --
+//want ok
+//tla:model
+func model() { var b bytes.Buffer; l := log.New(&b, "", 0); go l.Print("a"); l.Print("b") }
+-- two loggers for the same writer --
+//want data race
+//tla:model
+func model() { var b bytes.Buffer; go log.New(&b, "", 0).Print("a"); log.New(&b, "", 0).Print("b") }
+-- reading what a logger writes --
+//want data race
+//tla:model
+func model() { var b bytes.Buffer; l := log.New(&b, "", 0); go l.Print("a"); _ = b.Len() }
+-- a writer that logs --
+//want deadlock
+type again struct { l *log.Logger }
+func (a *again) Write(b []byte) (int, error) { a.l.Print("again"); return len(b), nil }
+//tla:model
+func model() { a := new(again); a.l = log.New(a, "", 0); a.l.Print("a") }
+-- a writer that changes while others log --
+//want ok
+//tla:model
+func model() { var a, b bytes.Buffer; l := log.New(&a, "", 0); go l.SetOutput(&b); l.Print("a"); }
+-- the time in a log --
+//want ok
+//tla:model
+func model() { var b bytes.Buffer; log.New(&b, "", log.LstdFlags|log.LUTC).Print("a"); if b.String() != "2023/11/14 22:13:20 a\n" { panic(b.String()) } }
+-- the next second --
+//want panic
+//tla:model
+func model() { var b bytes.Buffer; l := log.New(&b, "", log.LstdFlags); l.Print("a"); b.Reset(); l.Print("b"); if s := b.String(); s != "2023/11/14 22:13:20 b\n" { panic(s[:len(s)-1]) } }
 -- the terminal as a writer --
 //want ok
 func hello(w io.Writer) (int, error) { return io.WriteString(w, "hello") }

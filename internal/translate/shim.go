@@ -27,7 +27,7 @@ const shimPath = "tla-go/"
 // addShims adds the replacements of the packages that p imports, and the
 // functions of gen.
 func (p *Package) addShims(imports map[string]*types.Package, gen *generator) error {
-	p.shims, p.calls, p.redirects = map[string]*ssa.Package{}, gen.calls, gen.redirects
+	p.shims, p.calls, p.heard = map[string]*ssa.Package{}, gen.calls, gen.heard
 
 	for _, path := range shimmed() {
 		original := imports[path]
@@ -192,7 +192,9 @@ type importer struct {
 // that they all can.
 func neededBy(path string) []string {
 	switch path {
-	case pathLog, pathSlog:
+	case pathLog:
+		return []string{pathOS, pathSync}
+	case pathSlog:
 		return []string{pathOS}
 	case pathOS:
 		return []string{pathIO, pathSyscall}
@@ -429,10 +431,8 @@ func (p *Package) function(function *ssa.Function) *ssa.Function {
 		return function
 	}
 
-	if pkg := function.Prog.ImportedPackage(pathFmt); pkg != nil {
-		if original := pkg.Func(ofFmt(function)); original != nil {
-			return original
-		}
+	if other := p.standsFor(function); other != nil {
+		return other
 	}
 
 	if shim := p.shims[function.Pkg.Pkg.Path()]; shim != nil {

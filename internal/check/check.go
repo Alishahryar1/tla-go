@@ -81,9 +81,6 @@ var (
 	ErrFormat = errors.New("a value that is formatted with %v, %#v, %s or %T is not supported there " +
 		"(for %v and %s, an interface can hold numbers, strings, booleans and types with an Error or String method)")
 
-	// ErrLog means that a logger writes where the program can see its text, which has the time.
-	ErrLog = errors.New("a logger is supported only if it writes to os.Stdout, os.Stderr or io.Discard")
-
 	// ErrFloat means that the result of something depends on the processor, or has no model.
 	ErrFloat = errors.New("a floating-point number does not fit the integer type that it is converted to, " +
 		"or NaN or -0 is the key of a map")
@@ -244,7 +241,6 @@ func reason(spec *translate.Spec, err error) error {
 		{translate.PanicError, ErrPanic},
 		{translate.WriteError, ErrWrite},
 		{translate.FormatError, ErrFormat},
-		{translate.LogError, ErrLog},
 		{translate.FloatError, ErrFloat},
 		{translate.LoopError, ErrEndless},
 		{"StackOverflowError", ErrEndless},

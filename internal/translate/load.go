@@ -47,7 +47,7 @@ type Package struct {
 	linked    map[string]bool            // whether one does, by their names
 	embedded  map[types.Object]*embedded // variables that hold files
 	oldTimers bool                       // whether timers behave as before Go 1.23
-	redirects bool                       // whether a logger of package log can print to a handler of log/slog
+	heard     bool                       // whether the program can see what a logger writes
 	facts     facts
 }
 
@@ -184,7 +184,7 @@ func (p *Package) reset(pkg *ssa.Package, mod *packages.Module) {
 		linked:     map[string]bool{},
 		embedded:   map[types.Object]*embedded{},
 		oldTimers:  hasOldTimers(mod),
-		redirects:  false,
+		heard:      false,
 		facts:      newFacts(),
 	}
 }

@@ -19,7 +19,7 @@ concurrency:
 
 env:
   GO_VERSION: 1.27.5 # for the tests, as in packages.yml; other jobs use the oldest
-  TEST_SHARDS: 12 # how many machines share the tests
+  TEST_SHARDS: 19 # how many machines share the tests; GitHub runs 20 jobs at once, and speed is one
 
 # The jobs go build, go test, golangci-lint, go mod tidy and go fmt are required
 # checks in the rules of the main branch: renaming one here blocks merging until

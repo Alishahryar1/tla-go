@@ -1,0 +1,38 @@
+Functions: memory flags prefixes files calls panics own nested discards formats spreads behindInterface shared writers outputs texts json groups replaced defaults swapped levels logLogger
+-- programs --
+func sum(n int, s string) int { for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
+func must(err error) { if err != nil { panic(err) } }
+type point struct { X, Y int }
+func (p point) String() string { return fmt.Sprintf("<%d %d>", p.X, p.Y) }
+type loud struct { n int; last string }
+func (w *loud) Write(b []byte) (int, error) { w.n++; w.last = string(b); if w.n > 2 { return 0, errors.New("full") }; return len(b), nil }
+func noTime(groups []string, a slog.Attr) slog.Attr { if a.Key == slog.TimeKey && len(groups) == 0 { return slog.Attr{} }; return a }
+var quiet = &slog.HandlerOptions{ReplaceAttr: noTime}
+func memory() int { var b bytes.Buffer; l := log.New(&b, "p: ", 0); l.Print("a", 1, 2, "b"); l.Println("c", 3); l.Printf("%d-%s", 4, "d"); l.Print("x\n"); l.Print(); return sum(b.Len(), b.String()) }
+func flags() int { var b strings.Builder; l := log.New(&b, "p: ", log.Lmsgprefix); l.Print("a"); l.SetFlags(log.LstdFlags); l.Print("b"); s := b.String(); if len(s) != len("p: a\n2023/11/14 22:13:20 b\n")+3 { return -len(s) }; return sum(l.Flags(), s[:5]) }
+func prefixes() int { var b strings.Builder; l := log.New(&b, "p: ", 0); l.Print("a"); l.SetPrefix("q: "); l.Print("b"); l.SetFlags(log.Lmsgprefix); l.Print("c"); return sum(0, b.String()+l.Prefix()) }
+func files() int { f, err := os.Create("log1"); must(err); l := log.New(f, "", 0); l.Print("one"); l.Printf("two %v", point{1, 2}); must(f.Close()); l.Print("three"); b, err := os.ReadFile("log1"); must(err); return sum(0, string(b)) }
+func calls() int { old := log.Writer(); defer log.SetOutput(old); var b strings.Builder; log.SetOutput(&b); log.SetFlags(0); log.SetPrefix("z"); log.Print("a"); log.Println("b", 2); log.Printf("%v", 3); log.SetPrefix(""); return sum(0, b.String()) }
+func panics() (n int) { var b strings.Builder; defer func() { n = sum(0, b.String()+recover().(string)) }(); log.New(&b, "", 0).Panicf("bad %d", 7); return 0 }
+func own() int { w := new(loud); l := log.New(w, "", 0); l.Print("a"); l.Print("b"); err := l.Output(1, "c"); if err == nil { return -1 }; return sum(w.n, w.last+err.Error()) }
+func nested() int { var b strings.Builder; l := log.New(&b, "in ", 0); outer := log.New(l.Writer(), "out ", 0); l.Print("a"); outer.Print("b"); return sum(0, b.String()) }
+func discards() int { l := log.New(io.Discard, "", 0); l.Print("a"); var b strings.Builder; l.SetOutput(&b); l.Print("b"); l.SetOutput(io.Discard); l.Print("c"); return sum(0, b.String()) }
+func formats() int { var b strings.Builder; l := log.New(&b, "", 0); f := "%d%%"; l.Printf(f, 5); l.Printf("%d"); l.Printf("%5.2f|%-4s|%x", 1.5, "a", "hi"); l.Println(nil, true, []int{1}, errors.New("e")); return sum(0, b.String()) }
+func spreads() int { var b strings.Builder; l := log.New(&b, "", 0); args := []any{1, "a", 2, 3}; l.Print(args...); l.Println(args...); l.Printf("%v %v %v %v", args...); return sum(0, b.String()) }
+type printer interface { Printf(format string, args ...any); Println(args ...any) }
+func behindInterface() int { var b strings.Builder; var p printer = log.New(&b, "", 0); p.Printf("%d", 1); p.Println("a", 2); f := p.Printf; f("%s", "x"); return sum(0, b.String()) }
+func shared() int { var b strings.Builder; l := log.New(&b, "", 0); var wg sync.WaitGroup; for range 2 { wg.Go(func() { l.Print("ab") }) }; wg.Wait(); return sum(0, b.String()) }
+func writers() int { var a, b strings.Builder; l := log.New(io.MultiWriter(&a, &b), "", 0); l.Print("x"); w := bufio.NewWriter(&a); l.SetOutput(w); l.Print("y"); n := a.Len(); w.Flush(); return sum(n, a.String()+b.String()) }
+func outputs() int { var b strings.Builder; l := log.New(&b, "", 0); must(l.Output(2, "a")); must(l.Output(1, "")); fmt.Fprint(l.Writer(), "b"); return sum(0, b.String()) }
+// show gives h a record without a time, as each time that the clock can have would repeat the rest.
+func show(h slog.Handler, level slog.Level, msg string, args ...any) { r := slog.NewRecord(time.Time{}, level, msg, 0); r.Add(args...); must(h.Handle(nil, r)) }
+func texts() int { var b strings.Builder; show(slog.NewTextHandler(&b, nil), slog.LevelInfo, "a b", "n", 1, "d", time.Second, "p", point{1, 2}, "s", secret("pw"), "b", []byte("xy"), "odd"); return sum(0, b.String()) }
+func json() int { var b bytes.Buffer; h := slog.NewJSONHandler(&b, nil).WithAttrs([]slog.Attr{slog.Int("a", 1)}).WithGroup("g"); show(h, slog.LevelWarn+1, "a \"x\"", "s", "a\nb", "t", false, "e", errors.New("no")); return sum(0, b.String()) }
+func groups() int { var b strings.Builder; h := slog.NewTextHandler(&b, nil).WithGroup("g").WithAttrs([]slog.Attr{slog.Int("a", 1)}); show(h, slog.LevelInfo, "m", slog.Group("i", "c", 3), slog.Group("empty")); return sum(0, b.String()) }
+func replaced() int { var b strings.Builder; up := func(groups []string, a slog.Attr) slog.Attr { if a.Key == slog.LevelKey { a.Value = slog.StringValue("L") }; if a.Key == "pw" { return slog.String("pw", "***") }; return a }; show(slog.NewTextHandler(&b, &slog.HandlerOptions{ReplaceAttr: up}), slog.LevelInfo, "m", "pw", "secret"); return sum(0, b.String()) }
+func defaults() int { var b strings.Builder; log.SetFlags(0); log.SetOutput(&b); slog.With("k", "v w").Warn("c", "n", 2); slog.Debug("no"); log.SetOutput(os.Stderr); return sum(0, b.String()) }
+func swapped() int { var b strings.Builder; slog.SetDefault(slog.New(slog.NewTextHandler(&b, quiet))); log.Print("from log"); return sum(0, b.String()) }
+func levels() int { var b strings.Builder; v := new(slog.LevelVar); h := slog.NewTextHandler(&b, &slog.HandlerOptions{Level: v}); debug := func(msg string) { if h.Enabled(nil, slog.LevelDebug) { show(h, slog.LevelDebug, msg) } }; debug("a"); v.Set(slog.LevelDebug); debug("b"); v.Set(slog.LevelError); debug("c"); return sum(0, b.String()+v.Level().String()) }
+func logLogger() int { var b strings.Builder; l := slog.NewLogLogger(slog.NewTextHandler(&b, quiet), slog.LevelWarn); l.Println("b", 1); return sum(0, b.String()) }
+type secret string
+func (secret) LogValue() slog.Value { return slog.StringValue("hidden") }
