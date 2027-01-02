@@ -133,19 +133,19 @@ func pretendGo(t *testing.T) string {
 	return dir
 }
 
-// TestBuildTags checks that code without assembly is chosen, besides what the build tags of
-// the user choose, wherever they set these.
+// TestBuildTags checks that code without assembly and C is chosen, besides what the build tags of
+// the user choose, wherever they set these. Without one, a constant is missing.
 func TestBuildTags(t *testing.T) {
 	const program = `package p
 
 //tla:model
-func model() { if !pure || !mine { panic("others") } }
+func model() { _, _, _ = pure, goOnly, mine }
 `
 
 	others := map[string]string{
-		"pure.go":     "//go:build purego\n\npackage p\n\nconst pure = true\n",
-		"assembly.go": "//go:build !purego\n\npackage p\n\nconst pure = false\n",
-		"mine.go":     "//go:build mine\n\npackage p\n\nconst mine = true\n",
+		"pure.go": "//go:build purego\n\npackage p\n\nconst pure = true\n",
+		"go.go":   "//go:build netgo && osusergo\n\npackage p\n\nconst goOnly = true\n",
+		"mine.go": "//go:build mine\n\npackage p\n\nconst mine = true\n",
 	}
 
 	for _, flags := range []string{
