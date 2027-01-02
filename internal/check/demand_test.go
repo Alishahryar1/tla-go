@@ -1,6 +1,8 @@
 package check_test
 
 import (
+	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -35,6 +37,32 @@ func TestTranslatesUntilTheEnd(t *testing.T) {
 	}
 }
 
+// TestTranslationEndsInTime checks that translating much code heeds the time limit, as TLC does.
+func TestTranslationEndsInTime(t *testing.T) {
+	shard.Select(t)
+	t.Parallel()
+
+	prog := program{name: "", text: long(""), others: nil}
+
+	pkg, err := translate.Load(t.Context(), prog.write(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	opts := translate.Options{
+		Wide: false, Steps: 1, Around: nil, Others: nil, Ran: nil, Known: nil,
+		Unset: nil, Limits: nil, EveryOrder: false,
+	}
+
+	_, err = pkg.Translate(ctx, pkg.Models[0], opts)
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("err = %v, want %v", err, context.Canceled)
+	}
+}
+
 // TestTranslatesOnlyWhatIsNear checks that a program of any size takes no longer than the
 // part of it that runs.
 func TestTranslatesOnlyWhatIsNear(t *testing.T) {
@@ -55,7 +83,7 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 		Unset: nil, Limits: nil, EveryOrder: false,
 	}
 
-	spec, err := pkg.Translate(pkg.Models[0], opts)
+	spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +111,7 @@ func TestFindsStepsQuickly(t *testing.T) {
 		Unset: nil, Limits: nil, EveryOrder: false,
 	}
 
-	spec, err := pkg.Translate(pkg.Models[0], opts)
+	spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -2,6 +2,7 @@ package translate
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"maps"
@@ -67,10 +68,10 @@ type Options struct {
 }
 
 // Translate translates model and the invariants of p to TLA+.
-func (p *Package) Translate(model *ssa.Function, opts Options) (*Spec, error) {
+func (p *Package) Translate(ctx context.Context, model *ssa.Function, opts Options) (*Spec, error) {
 	for {
 		// Loading more packages replaces all functions, also the model.
-		result := p.attempt(p.ssa.Func(model.Name()), opts)
+		result := p.attempt(ctx, p.ssa.Func(model.Name()), opts)
 		if errors.Is(result.err, errTooLarge) {
 			opts.Wide = true
 
@@ -92,11 +93,12 @@ func (p *Package) Translate(model *ssa.Function, opts Options) (*Spec, error) {
 }
 
 // attempt translates model.
-func (p *Package) attempt(model *ssa.Function, opts Options) *attempt {
+func (p *Package) attempt(ctx context.Context, model *ssa.Function, opts Options) *attempt {
 	result := new(attempt)
 
 	func() {
 		uses := newUsage(opts)
+		uses.timeUp = ctx.Err
 
 		defer func() {
 			result.stopped(recover())

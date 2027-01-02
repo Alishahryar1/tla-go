@@ -57,7 +57,7 @@ func model() { x = size(true) }`,
 				Unset: nil, Limits: nil, EveryOrder: false,
 			}
 
-			spec, err := pkg.Translate(pkg.Models[0], opts)
+			spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -110,6 +110,7 @@ type relevance struct {
 	used   map[any]bool         // the roots of the groups of the variables in use
 	vars   map[*ssa.Global]bool // all variables that the initializers can use
 	code   map[any]int          // how many functions the groups have, by root
+	names  map[any][]string     // those of the variables of the groups, by root
 }
 
 // code marks the body of a function, as opposed to a reference to it: having a
@@ -139,7 +140,7 @@ func (c *compiler) newRelevance(inits []*ssa.Function) *relevance {
 func (c *compiler) trace(inits []*ssa.Function) *relevance {
 	rel := &relevance{
 		parent: map[any]any{}, rank: map[any]int{}, used: nil, vars: map[*ssa.Global]bool{},
-		code: map[any]int{},
+		code: map[any]int{}, names: map[any][]string{},
 	}
 	trace := &tracer{
 		c: c, rel: rel, inits: inits, visited: map[*ssa.Function]bool{},
@@ -155,6 +156,16 @@ func (c *compiler) trace(inits []*ssa.Function) *relevance {
 
 	for function := range trace.visited {
 		rel.code[rel.find(code{function})]++
+	}
+
+	for global := range rel.vars {
+		root := rel.find(global)
+		rel.names[root] = append(rel.names[root], global.String())
+	}
+
+	for root, names := range rel.names {
+		slices.Sort(names)
+		rel.names[root] = slices.Clip(names) // as many stops share it
 	}
 
 	return rel
@@ -196,19 +207,7 @@ func (rel *relevance) join(one, other any) bool {
 }
 
 // varsWith returns the names of the variables in the group of node.
-func (rel *relevance) varsWith(node any) []string {
-	var names []string
-
-	for global := range rel.vars {
-		if rel.find(global) == rel.find(node) {
-			names = append(names, global.String())
-		}
-	}
-
-	slices.Sort(names)
-
-	return names
-}
+func (rel *relevance) varsWith(node any) []string { return rel.names[rel.find(node)] }
 
 // has reports whether node is in the group of a variable in use.
 func (rel *relevance) has(node any) bool { return rel.used[rel.find(node)] }

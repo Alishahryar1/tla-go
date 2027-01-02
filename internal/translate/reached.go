@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"math/bits"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -58,6 +57,13 @@ type stop struct {
 	why  UnsupportedError
 	vars []string // that the package initializer sets there, if that is known
 	deep bool     // whether the stack of the goroutine tells which these are
+}
+
+// stopKey is the same for stops that are equal.
+type stopKey struct {
+	why   UnsupportedError
+	first string // the first of the variables, as each is in only one group
+	deep  bool
 }
 
 // UnsetError reports that TLC got to code that is not supported in the initialization of
@@ -481,6 +487,8 @@ func (m *module) add(place *point) {
 
 	place.done = true
 
+	m.c.checkTime()
+
 	if place.kind == crash {
 		m.crashes = append(m.crashes, strconv.Quote(place.pc))
 	}
@@ -582,10 +590,15 @@ func (c *compiler) refuseAt(place *point, why *UnsupportedError) string {
 }
 
 func (c *compiler) stopWith(found stop) string {
-	index := slices.IndexFunc(c.stops, func(other stop) bool { return reflect.DeepEqual(other, found) })
-	if index < 0 {
+	key := stopKey{found.why, "", found.deep}
+	if len(found.vars) > 0 {
+		key.first = found.vars[0]
+	}
+
+	index, known := c.stopNumber[key]
+	if !known {
 		index = len(c.stops)
-		c.stops = append(c.stops, found)
+		c.stopNumber[key], c.stops = index, append(c.stops, found)
 	}
 
 	message := fmt.Sprintf("\"%s%d\"", stopped, index)

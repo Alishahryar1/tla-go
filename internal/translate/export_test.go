@@ -1,6 +1,7 @@
 package translate
 
 import (
+	"context"
 	"go/ast"
 	"go/types"
 
@@ -16,7 +17,7 @@ func (p *Package) Missing() []string {
 		Unset: nil, Limits: nil, EveryOrder: false,
 	}
 
-	return p.attempt(p.Models[0], opts).more
+	return p.attempt(context.Background(), p.Models[0], opts).more
 }
 
 // MayNotEnd reports whether a function has a loop that may go on forever without

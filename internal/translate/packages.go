@@ -2,6 +2,7 @@ package translate
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -25,8 +26,9 @@ import (
 type graph map[string]*packages.Package
 
 // list finds the packages of the program.
-func (p *Package) list(tags string) error {
+func (p *Package) list(ctx context.Context, tags string) error {
 	cfg := new(packages.Config)
+	cfg.Context = ctx
 	cfg.Dir = p.dir
 	cfg.Env = environment()
 	cfg.BuildFlags = buildFlags(tags)
@@ -119,6 +121,17 @@ func readable() []string {
 		pathSlog, pathReflect, pathCPU, pathUnique, pathNet, pathPoll, "hash/crc32",
 		"crypto/internal/fips140hash", "crypto/internal/fips140/subtle",
 	}
+}
+
+// importers returns what those of the graph do. It looks only once, as programs can have many packages.
+func (p *Package) importers(path string) []string {
+	found, known := p.importing[path]
+	if !known {
+		found = p.graph.importers(path)
+		p.importing[path] = found
+	}
+
+	return found
 }
 
 // importers returns the packages that import path, directly or not, in order.
@@ -334,7 +347,7 @@ func (c *compiler) require(paths ...string) {
 	}
 }
 
-// loadError is what translation panics with when loading packages fails.
+// loadError is what translation panics with when loading packages fails or takes too long.
 type loadError struct{ error }
 
 // needsBody makes sure that function can be translated.
