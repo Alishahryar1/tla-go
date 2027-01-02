@@ -1,4 +1,4 @@
-Functions: memory flags prefixes files calls panics own nested discards formats spreads behindInterface shared writers outputs texts json groups replaced defaults swapped levels logLogger appendsText appendsJSON insideText
+Functions: memory flags prefixes files calls panics own nested discards formats spreads behindInterface shared writers outputs texts json groups replaced defaults swapped levels logLogger appendsText appendsJSON insideText quotes quotesJSON numbers numbersJSON odd oddJSON emptied emptiedJSON grouped groupedJSON wrong wrongJSON moments momentsJSON
 -- programs --
 func sum(n int, s string) int { for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
 func must(err error) { if err != nil { panic(err) } }
@@ -46,5 +46,34 @@ func (v part) String() string { *v.called += "s"; return "p" }
 type exact struct{ called *string }
 func (v *exact) Format(f fmt.State, verb rune) { *v.called += "f"; f.Write([]byte("x")) }
 func insideText() int { var s string; show(slog.NewTextHandler(io.Discard, nil), slog.LevelInfo, "m", "v", struct{ P part }{part{&s}}, "w", &exact{&s}); return sum(0, s) }
+// line returns what a handler writes for a record with args.
+func line(json bool, opts *slog.HandlerOptions, with func(slog.Handler) slog.Handler, args ...any) int { var b strings.Builder; var h slog.Handler = slog.NewTextHandler(&b, opts); if json { h = slog.NewJSONHandler(&b, opts) }; if with != nil { h = with(h) }; show(h, slog.LevelInfo, "m", args...); return sum(0, b.String()) }
+var texting = []any{"", "a=b", "q\"", "b\\", "n\nt\t", "\x01\x7f", "é", "x y", "\xff", "<&>"}
+func quotes() int { return line(false, nil, nil, texting...) }
+func quotesJSON() int { return line(true, nil, nil, texting...) }
+var counting = []any{"a", -5, "b", uint64(1 << 40), "c", 2.5, "c", 1234567.0, "d", 1e21, "d", 1e-7, "e", true, "f", 1500 * time.Millisecond, "g", nil, "h", slog.LevelWarn, "i", slog.KindBool}
+func numbers() int { return line(false, nil, nil, counting...) }
+func numbersJSON() int { return line(true, nil, nil, counting...) }
+type hollow struct{}
+func (hollow) LogValue() slog.Value { return slog.GroupValue() }
+func odd() int { return line(false, nil, nil, "a", hollow{}, "", 1, slog.Group("", "b", 2), slog.Group("g", "c", 3, slog.Group("h", "d e", 4)), slog.Attr{}) }
+func oddJSON() int { return line(true, nil, nil, "a", hollow{}, "", 1, slog.Group("", "b", 2), slog.Group("g", "c", 3, slog.Group("h", "d e", 4)), slog.Attr{}) }
+// drop leaves out some attributes, so that groups can end up empty.
+var drop = &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr { if a.Key == "x" { return slog.Attr{} }; if a.Key == "y" { a.Key = strings.Join(groups, "/") }; return a }}
+func inGroup(h slog.Handler) slog.Handler { return h.WithGroup("o").WithAttrs([]slog.Attr{slog.Int("x", 1)}).WithGroup("p") }
+func emptied() int { return line(false, drop, inGroup, slog.Group("g", "x", 1), "y", 2, slog.Group("h", "y", 3)) }
+func emptiedJSON() int { return line(true, drop, inGroup, slog.Group("g", "x", 1), "y", 2, slog.Group("h", "y", 3)) }
+func deep(h slog.Handler) slog.Handler { return h.WithAttrs([]slog.Attr{slog.Int("a", 1)}).WithGroup("g h").WithAttrs([]slog.Attr{slog.Bool("b", true)}).WithGroup("i").WithAttrs([]slog.Attr{slog.Int("c", 2)}) }
+func grouped() int { return line(false, nil, deep, "d", 3) + line(false, nil, deep)*7 }
+func groupedJSON() int { return line(true, nil, deep, "d", 3) + line(true, nil, deep)*7 }
+type failing struct{}
+func (failing) MarshalText() ([]byte, error) { return nil, errors.New("no text") }
+type panicking struct{}
+func (panicking) MarshalText() ([]byte, error) { panic("oh no") }
+func (p *point) MarshalText() ([]byte, error) { return []byte{byte('0' + p.X)}, nil }
+func wrong() int { return line(false, nil, nil, "a", failing{}, "b", panicking{}, "c", (*point)(nil), "d", &point{1, 2}) }
+func wrongJSON() int { return line(true, nil, nil, "a", errors.New("x"), "b", &point{1, 2}) }
+func moments() int { t := time.Unix(1700000005, 123456789).UTC(); return line(false, nil, nil, "t", t, "u", t.Add(time.Hour)) }
+func momentsJSON() int { t := time.Unix(1700000005, 123456789).UTC(); return line(true, nil, nil, "t", t, "u", t.Truncate(time.Second)) }
 type secret string
 func (secret) LogValue() slog.Value { return slog.StringValue("hidden") }

@@ -1,11 +1,13 @@
 // Package slog stands in for parts of the standard package in models: for the handlers that
-// write text, if that goes to the terminal or nowhere, so that nobody in the program sees it.
-// But the program sees which methods they call and which variables they read.
+// write text. If that goes to the terminal or nowhere, nobody in the program sees it, but the
+// program sees which methods they call and which variables they read. Otherwise, they make the
+// same text as the original does with bytes, in far fewer steps.
 package slog
 
 import (
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 )
 
@@ -18,14 +20,14 @@ type writer interface {
 //
 //tla-go:mirror
 type commonHandler struct {
-	_      bool // whether it writes JSON, or how
-	opts   slog.HandlerOptions
-	_      []byte
-	_      string
-	groups []string
-	_      int
-	_      *int
-	w      writer
+	json              bool
+	opts              slog.HandlerOptions
+	preformattedAttrs []byte
+	groupPrefix       string
+	groups            []string
+	nOpenGroups       int // how many of them are in the attributes above
+	mu                *sync.Mutex
+	w                 writer
 }
 
 //tla-go:mirror
@@ -47,9 +49,23 @@ type Value struct {
 	any any
 }
 
-// asText and asJSON only change the type.
+// Record is an slog.Record.
+//
+//tla-go:mirror
+type Record struct {
+	_      time.Time
+	_      string
+	_      slog.Level
+	_      uintptr
+	front  [5]slog.Attr
+	nFront int // the first ones are there, and the others in back
+	back   []slog.Attr
+}
+
+// These only change the type.
 func asText(h *TextHandler) *slog.TextHandler
 func asJSON(h *JSONHandler) *slog.JSONHandler
+func recordOf(r slog.Record) Record
 
 // boxAs returns v with the type of the package that has this name instead of its own.
 func boxAs(name string, v any) any
@@ -104,11 +120,6 @@ func isDefaultQuiet() bool
 // isSeen reports whether the program can see what is written to w.
 func isSeen(w writer) bool { return isHeard() && kindOf(w) != nowhere }
 
-// These are the original functions.
-func original_commonHandler_handle(h *commonHandler, r slog.Record) error
-func original_defaultHandler_Handle(h *defaultHandler, ctx any, r slog.Record) error
-func original_commonHandler_withAttrs(h *commonHandler, attrs []slog.Attr) *commonHandler
-
 // inner_stack returns what the original does if it finds no callers.
 func inner_stack(skip, frames int) string { return "(no stack)" }
 
@@ -121,7 +132,7 @@ func JSONHandler_Handle(h *JSONHandler, _ any, r slog.Record) error { return h.h
 
 func defaultHandler_Handle(h *defaultHandler, ctx any, r slog.Record) error {
 	if !isDefaultQuiet() {
-		return original_defaultHandler_Handle(h, ctx, r)
+		return h.writeLine(r)
 	}
 	h.ch.showAll(r, false)
 	return nil
@@ -139,7 +150,7 @@ func JSONHandler_WithAttrs(h *JSONHandler, attrs []slog.Attr) slog.Handler {
 // later.
 func commonHandler_inner_withAttrs(h *commonHandler, attrs []slog.Attr) *commonHandler {
 	if isHeard() {
-		return original_commonHandler_withAttrs(h, attrs)
+		return h.withText(attrs)
 	}
 	return h.with(attrs, false)
 }
@@ -147,7 +158,7 @@ func commonHandler_inner_withAttrs(h *commonHandler, attrs []slog.Attr) *commonH
 // with returns a handler that also has attrs.
 func (h *commonHandler) with(attrs []slog.Attr, json bool) *commonHandler {
 	if isSeen(h.w) {
-		return original_commonHandler_withAttrs(h, attrs)
+		return h.withText(attrs)
 	}
 	for _, attr := range attrs {
 		h.show(h.groups, attr, json)
@@ -159,7 +170,7 @@ func (h *commonHandler) with(attrs []slog.Attr, json bool) *commonHandler {
 // and they can also come in the other one.
 func (h *commonHandler) handle(r slog.Record, json bool) error {
 	if isSeen(h.w) {
-		return original_commonHandler_handle(h, r)
+		return h.writeLine(r)
 	}
 	if h.opts.ReplaceAttr != nil {
 		if !r.Time.IsZero() {
@@ -303,4 +314,544 @@ func showJSON(v any) {
 			marshal(v)
 		}
 	}
+}
+
+// These are from package errors: the texts for %v and %+v, and that of a number, string or boolean.
+func formatV(v any) string
+func formatPlus(v any) string
+func basicText(v any) string
+func itoa(n int) string
+func isText(v any) bool
+
+// isNil reports whether v is a nil pointer, and isBytes whether it is a slice of bytes, which
+// bytesIn returns. The translator knows them.
+func isNil(v any) bool
+func isBytes(v any) bool
+func bytesIn(v any) []byte
+
+// These are strconv.FormatFloat and strconv.Quote, and functions in the original. Those with
+// strings are for more than ASCII.
+func strconvFormatFloat(x float64, format byte, precision, bits int) string
+func strconvQuote(s string) string
+func needsQuoting(s string) bool
+func appendEscapedJSONString(b []byte, s string) []byte
+func appendJSONMarshal(b *[]byte, v any) error
+
+// line is a text that a handler makes, like handleState. It has a copy of the handler, which does
+// not change, so that it takes only one step to read that. The line itself belongs to the function
+// that makes it. As that only lends it to others, no other goroutine can see it, and what
+// these do with it takes no steps that TLC has to try in all orders.
+type line struct {
+	h      commonHandler
+	text   string
+	sep    string   // what comes before the next key
+	prefix string   // what keys start with, if the text is not JSON
+	groups []string // the open ones, for ReplaceAttr
+}
+
+// openBefore returns the groups that are open where a line starts, for ReplaceAttr.
+func (h *commonHandler) openBefore() []string {
+	if h.opts.ReplaceAttr == nil {
+		return nil
+	}
+	return h.groups[:h.nOpenGroups:h.nOpenGroups]
+}
+
+func separator(json bool) string {
+	if json {
+		return ","
+	}
+	return " "
+}
+
+// after returns the separator after attributes.
+func after(attrs string, json bool) string {
+	if json && attrs[len(attrs)-1] == '{' {
+		return ""
+	}
+	return separator(json)
+}
+
+// withText returns a handler that also has the text of attrs.
+func (h *commonHandler) withText(attrs []slog.Attr) *commonHandler {
+	if areEmpty(attrs) {
+		return h
+	}
+	l := line{h: *h}
+	l.text, l.prefix, l.groups = string(l.h.preformattedAttrs), l.h.groupPrefix, l.h.openBefore()
+	if l.text != "" {
+		l.sep = after(l.text, l.h.json)
+	}
+	before := l.text
+	l.openAll()
+	added := l.addAll(attrs)
+	other := l.h
+	if added {
+		other.groupPrefix, other.nOpenGroups = l.prefix, len(l.h.groups)
+	} else {
+		l.text = before
+	}
+	other.preformattedAttrs = []byte(l.text)
+	return &other
+}
+
+// areEmpty reports whether all of attrs are groups without attributes.
+func areEmpty(attrs []slog.Attr) bool {
+	for _, attr := range attrs {
+		if attr.Value.Kind() != slog.KindGroup || len(attr.Value.Group()) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (h *commonHandler) writeLine(r slog.Record) error {
+	l := line{h: *h}
+	if l.h.json {
+		l.text = "{"
+	}
+	replaces := l.h.opts.ReplaceAttr != nil
+	if !r.Time.IsZero() {
+		if replaces {
+			l.add(slog.Time(slog.TimeKey, r.Time))
+		} else {
+			l.addPlain(slog.TimeKey)
+			l.text += timeText(r.Time, l.h.json)
+		}
+	}
+	if replaces {
+		l.add(slog.Any(slog.LevelKey, r.Level))
+	} else {
+		l.addPlain(slog.LevelKey)
+		l.text += levelText(r.Level, l.h.json)
+	}
+	if l.h.opts.AddSource {
+		source := r.Source()
+		if source == nil {
+			source = &slog.Source{}
+		}
+		l.add(slog.Any(slog.SourceKey, source))
+	}
+	if replaces {
+		l.add(slog.String(slog.MessageKey, r.Message))
+	} else {
+		l.addPlain(slog.MessageKey)
+		l.text += quoted(r.Message, l.h.json)
+	}
+	l.groups = l.h.openBefore()
+	l.addRecord(recordOf(r))
+	return l.h.write([]byte(l.text + "\n"))
+}
+
+func (h commonHandler) write(b []byte) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, err := h.w.Write(b)
+	return err
+}
+
+func (h *defaultHandler) writeLine(r slog.Record) error {
+	l := line{h: *h.ch, text: r.Level.String() + " " + r.Message, sep: " "}
+	l.addRecord(recordOf(r))
+	return h.output(r.PC, []byte(l.text))
+}
+
+// addRecord adds the attributes of the handler and of r.
+func (l *line) addRecord(r Record) {
+	if attrs := string(l.h.preformattedAttrs); attrs != "" {
+		l.text += l.sep + attrs
+		l.sep = after(attrs, l.h.json)
+	}
+	open := l.h.nOpenGroups
+	if r.nFront > 0 {
+		l.prefix += l.h.groupPrefix
+		before := l.text
+		l.openAll()
+		added := false
+		for i := range r.nFront {
+			if l.add(r.front[i]) {
+				added = true
+			}
+		}
+		if l.addAll(r.back) {
+			added = true
+		}
+		if added {
+			open = len(l.h.groups)
+		} else {
+			l.text = before
+		}
+	}
+	if l.h.json {
+		for range open + 1 {
+			l.text += "}"
+		}
+	}
+}
+
+// openAll opens the groups of the handler that are not in the text of its attributes.
+func (l *line) openAll() {
+	for _, name := range l.h.groups[l.h.nOpenGroups:] {
+		l.open(name)
+	}
+}
+
+func (l *line) open(name string) {
+	if l.h.json {
+		l.addKey(name)
+		l.text += "{"
+		l.sep = ""
+	} else {
+		l.prefix += name + "."
+	}
+	if l.h.opts.ReplaceAttr != nil {
+		l.groups = append(l.groups, name)
+	}
+}
+
+func (l *line) close(name string) {
+	if l.h.json {
+		l.text += "}"
+	} else {
+		l.prefix = l.prefix[:len(l.prefix)-len(name)-1]
+	}
+	l.sep = separator(l.h.json)
+	if l.h.opts.ReplaceAttr != nil {
+		l.groups = l.groups[:len(l.groups)-1]
+	}
+}
+
+// addAll reports whether it added something, and so does add.
+func (l *line) addAll(attrs []slog.Attr) bool {
+	added := false
+	for _, attr := range attrs {
+		if l.add(attr) {
+			added = true
+		}
+	}
+	return added
+}
+
+func (l *line) add(attr slog.Attr) bool {
+	attr.Value = resolved(attr.Value)
+	if replace := l.h.opts.ReplaceAttr; replace != nil && attr.Value.Kind() != slog.KindGroup {
+		attr = replace(l.groups, attr)
+		attr.Value = resolved(attr.Value)
+	}
+	if attr.Value.Kind() == slog.KindAny {
+		v := attr.Value.Any()
+		if v == nil && attr.Key == "" {
+			return false
+		}
+		if source, ok := v.(*slog.Source); ok {
+			if source == nil || *source == (slog.Source{}) {
+				return false
+			}
+			attr.Value = sourceValue(source, l.h.json)
+		}
+	}
+	if attr.Value.Kind() != slog.KindGroup {
+		l.addKey(attr.Key)
+		l.text += valueText(attr.Value, l.h.json)
+		return true
+	}
+	attrs := attr.Value.Group()
+	if len(attrs) == 0 {
+		return true
+	}
+	before := l.text
+	if attr.Key != "" {
+		l.open(attr.Key)
+	}
+	if !l.addAll(attrs) { // like the original, this does not close the group
+		l.text = before
+		return false
+	}
+	if attr.Key != "" {
+		l.close(attr.Key)
+	}
+	return true
+}
+
+// resolved returns v.Resolve(), which takes more steps.
+func resolved(v slog.Value) slog.Value {
+	if v.Kind() == slog.KindLogValuer {
+		return v.Resolve()
+	}
+	return v
+}
+
+// sourceValue returns the value that stands for s.
+func sourceValue(s *slog.Source, json bool) slog.Value {
+	if !json {
+		return slog.StringValue(s.File + ":" + itoa(s.Line))
+	}
+	var attrs []slog.Attr
+	if s.Function != "" {
+		attrs = append(attrs, slog.String("function", s.Function))
+	}
+	if s.File != "" {
+		attrs = append(attrs, slog.String("file", s.File))
+	}
+	if s.Line != 0 {
+		attrs = append(attrs, slog.Int("line", s.Line))
+	}
+	return slog.GroupValue(attrs...)
+}
+
+// addPlain adds a key that needs no quotes, outside of groups.
+func (l *line) addPlain(key string) {
+	if l.h.json {
+		l.text += l.sep + "\"" + key + "\":"
+	} else {
+		l.text += l.sep + key + "="
+	}
+	l.sep = separator(l.h.json)
+}
+
+func (l *line) addKey(key string) {
+	l.text += l.sep
+	l.sep = separator(l.h.json)
+	switch {
+	case l.h.json:
+		l.text += quoted(key, true) + ":"
+	case l.prefix == "":
+		l.text += quoted(key, false) + "="
+	case needsQuotes(l.prefix) || needsQuotes(key):
+		l.text += quote(l.prefix+key) + "="
+	default:
+		l.text += l.prefix + key + "="
+	}
+}
+
+// quoted returns s as it is in the text, with quotes if it needs them.
+func quoted(s string, json bool) string {
+	switch {
+	case !json:
+		if needsQuotes(s) {
+			return quote(s)
+		}
+		return s
+	case atomicLook(s) == other:
+		return "\"" + string(appendEscapedJSONString(nil, s)) + "\""
+	}
+	return "\"" + atomicEscape(s, true) + "\""
+}
+
+func needsQuotes(s string) bool {
+	if kind := atomicLook(s); kind != other {
+		return kind == special
+	}
+	return needsQuoting(s)
+}
+
+func quote(s string) string {
+	if atomicLook(s) == other {
+		return strconvQuote(s)
+	}
+	return "\"" + atomicEscape(s, false) + "\""
+}
+
+// What atomicLook returns: whether a text needs no quotes, needs some, or has more than ASCII.
+const (
+	plain = iota
+	special
+	other
+)
+
+func atomicLook(s string) int {
+	kind := plain
+	if s == "" {
+		kind = special
+	}
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c >= 0x80:
+			return other
+		case c <= ' ' || c == '"' || c == '=' || c == 0x7f:
+			kind = special
+		}
+	}
+	return kind
+}
+
+// atomicEscape returns s, which is ASCII, as it is between quotes in JSON or in Go.
+func atomicEscape(s string, json bool) string {
+	const digits = "0123456789abcdef"
+	text := ""
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == '"' || c == '\\':
+			text += "\\" + s[i:i+1]
+		case c == '\n':
+			text += `\n`
+		case c == '\r':
+			text += `\r`
+		case c == '\t':
+			text += `\t`
+		case json && c < ' ':
+			text += `\u00` + digits[c/16:c/16+1] + digits[c%16:c%16+1]
+		case !json && 7 <= c && c <= 12:
+			text += `\` + "abtnvf"[c-7:c-6]
+		case !json && (c < ' ' || c == 0x7f):
+			text += `\x` + digits[c/16:c/16+1] + digits[c%16:c%16+1]
+		default:
+			text += s[i : i+1]
+		}
+	}
+	return text
+}
+
+func valueText(v slog.Value, json bool) string {
+	switch v.Kind() {
+	case slog.KindString:
+		return quoted(v.Any().(string), json)
+	case slog.KindInt64, slog.KindUint64, slog.KindBool:
+		return basicText(v.Any())
+	case slog.KindFloat64:
+		return floatText(v.Float64(), json)
+	case slog.KindDuration:
+		if json {
+			return basicText(int64(v.Duration()))
+		}
+		return v.Duration().String()
+	case slog.KindTime:
+		return timeText(v.Time(), json)
+	}
+	return safeText(v.Any(), json)
+}
+
+// floatText returns the text of x. That in JSON has an exponent for other numbers, without zeros.
+func floatText(x float64, json bool) string {
+	switch size := max(x, -x); {
+	case !json:
+		return strconvFormatFloat(x, 'g', -1, 64)
+	case x-x != 0: // infinite, or not a number
+		return marshaled(x)
+	case size == 0 || 1e-6 <= size && size < 1e21:
+		return strconvFormatFloat(x, 'f', -1, 64)
+	}
+	text := strconvFormatFloat(x, 'e', -1, 64)
+	if n := len(text); n >= 4 && text[n-4:n-1] == "e-0" {
+		return text[:n-2] + text[n-1:]
+	}
+	return text
+}
+
+func timeText(t time.Time, json bool) string {
+	if !json {
+		return t.Format("2006-01-02T15:04:05.000Z07:00")
+	}
+	if y := t.Year(); y < 0 || y >= 10000 {
+		return quoted("!ERROR:time.Time year outside of range [0,9999]", true)
+	}
+	return "\"" + t.Format("2006-01-02T15:04:05.999999999Z07:00") + "\""
+}
+
+// safeText returns the text of any value. If a method of it panics, the text says so.
+func safeText(v any, json bool) (text string) {
+	if level, ok := v.(slog.Level); ok {
+		return levelText(level, json)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			text = panicText(v, r, json)
+		}
+	}()
+	if json {
+		return textInJSON(v)
+	}
+	return shownText(v)
+}
+
+// levelText returns the text of a level, which needs no quotes but in JSON.
+func levelText(level slog.Level, json bool) string {
+	if json {
+		return "\"" + level.String() + "\""
+	}
+	return level.String()
+}
+
+func panicText(v, r any, json bool) string {
+	if isNil(v) {
+		return quoted("<nil>", json)
+	}
+	return quoted("!PANIC: "+formatV(r), json)
+}
+
+func errorText(err error, json bool) string { return quoted("!ERROR:"+formatV(err), json) }
+
+func shownText(v any) string {
+	text, _, ok, err := marshaledText(v, appendsText())
+	switch {
+	case err != nil:
+		return errorText(err, false)
+	case ok:
+		return quoted(text, false)
+	case isBytes(v):
+		return quote(string(bytesIn(v)))
+	}
+	return quoted(formatPlus(v), false)
+}
+
+// marshaledText returns the text that v encodes itself as, and the method that does, if it has one.
+func marshaledText(v any, appends bool) (text, method string, ok bool, err error) {
+	if v, ok := v.(interface{ AppendText(b []byte) ([]byte, error) }); ok && appends {
+		b, err := v.AppendText(nil)
+		return string(b), "AppendText", true, err
+	}
+	if v, ok := v.(interface{ MarshalText() ([]byte, error) }); ok {
+		b, err := v.MarshalText()
+		return string(b), "MarshalText", true, err
+	}
+	return "", "", false, nil
+}
+
+func textInJSON(v any) string {
+	if v == nil {
+		return "null"
+	}
+	if _, ok := v.(interface{ MarshalJSON() ([]byte, error) }); ok {
+		return marshaled(v)
+	}
+	if err, ok := v.(error); ok {
+		return quoted(err.Error(), true)
+	}
+	if appendsJSON() && marshalsTo(v) {
+		return marshaled(v)
+	}
+	if isNil(v) {
+		return "null"
+	}
+	text, method, ok, err := marshaledText(v, appendsJSON())
+	switch {
+	case err != nil:
+		return quoted("!ERROR:json: error calling " + method + " for type " + typeName(v) + ": " + formatV(err), true)
+	case ok:
+		return quoted(text, true)
+	case isText(v):
+		return quoted(stringText(v), true)
+	case isInteger(v):
+		return numberText(v)
+	case isBool(v):
+		return boolText(v)
+	}
+	return marshaled(v)
+}
+
+// These are for values of other types than those of an slog.Value, which can have a method String.
+func isInteger(v any) bool
+func isBool(v any) bool
+func stringText(v any) string
+func numberText(v any) string
+func boolText(v any) string
+
+// marshaled leaves v to package json.
+func marshaled(v any) string {
+	var b []byte
+	if err := appendJSONMarshal(&b, v); err != nil {
+		return errorText(err, true)
+	}
+	return string(b)
 }

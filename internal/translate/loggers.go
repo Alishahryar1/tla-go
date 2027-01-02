@@ -5,6 +5,7 @@ import (
 	"go/ast"
 	"go/types"
 	"go/version"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -149,16 +150,23 @@ func makesLog(function *ssa.Function) bool {
 		return strings.HasPrefix(name, textPrefix)
 	case inPackage(function, shimPath+pathLog):
 		return name == "Write"
-	case inPackage(function, pathSlog):
-		return name == "handle" || name == "withAttrs" || name == "Handle" && !isShim(function)
+	case inPackage(function, shimPath+pathSlog):
+		return name == "writeLine" || name == "withText" || receives(function, "line")
 	default:
 		return false
 	}
 }
 
-// originalPrefix starts the names of functions in a replacement that stand for those of the
-// original, which has the rest as the name of its replacement.
-const originalPrefix = "original_"
+// receives reports whether function is a method of the type of this name, or in one.
+func receives(function *ssa.Function, name string) bool {
+	for function.Parent() != nil {
+		function = function.Parent()
+	}
+
+	recv := function.Signature.Recv()
+
+	return recv != nil && isPointer(recv.Type()) && as[types.Named](elem(recv.Type())).Obj().Name() == name
+}
 
 // standsFor returns the function in another package, or in the original, that a function without
 // a body in a replacement stands for, if it does.
@@ -175,15 +183,17 @@ func (p *Package) standsFor(function *ssa.Function) *ssa.Function {
 		return nil
 	}
 
-	if name, ok := strings.CutPrefix(function.Name(), originalPrefix); ok {
-		return originalMethod(function.Prog, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath), name)
-	}
-
 	switch function.Name() {
 	case "sprintf":
 		return function.Prog.ImportedPackage(pathFmt).Func("Sprintf")
 	case "marshal":
 		return function.Prog.ImportedPackage(pathJSON).Func("Marshal")
+	case "strconvFormatFloat", "strconvQuote":
+		return function.Prog.ImportedPackage("strconv").Func(strings.TrimPrefix(function.Name(), "strconv"))
+	}
+
+	if isLeftToSlog(function.Name()) {
+		return function.Prog.ImportedPackage(pathSlog).Func(function.Name())
 	}
 
 	path, name := elsewhere(function.Name())
@@ -192,6 +202,11 @@ func (p *Package) standsFor(function *ssa.Function) *ssa.Function {
 	}
 
 	return nil
+}
+
+// isLeftToSlog reports whether the replacement of slog uses the original function of this name.
+func isLeftToSlog(name string) bool {
+	return slices.Contains([]string{"needsQuoting", "appendEscapedJSONString", "appendJSONMarshal"}, name)
 }
 
 // elsewhere returns where the function is that one of this name in a replacement stands for, if
@@ -204,6 +219,8 @@ func elsewhere(name string) (string, string) {
 		return pathLog, "IsQuiet"
 	case "writeLog":
 		return pathLog, "Write"
+	case "formatV", "formatPlus":
+		return pathErrors, name
 	case "logTime":
 		return pathTime, "LogTime"
 	default:
@@ -211,19 +228,13 @@ func elsewhere(name string) (string, string) {
 	}
 }
 
-// originalMethod returns the method M of the type T in the package at path, given T_M.
-func originalMethod(prog *ssa.Program, path, name string) *ssa.Function {
-	typ, method, _ := strings.Cut(name, "_")
-	pkg := prog.ImportedPackage(path)
-
-	return prog.LookupMethod(types.NewPointer(pkg.Type(typ).Type()), pkg.Pkg, method)
-}
-
 // callLog translates the call of a function without a body in the replacement of a package with
 // loggers, if name is that of one that is translated here.
 func (c *compiler) callLog(cur *run, call *ssa.Call, name string) (string, bool) {
-	holds := func(is func(types.Type) bool) string {
-		return c.uses.holds(c.operand(cur, call.Call.Args[0], c.pos(call)), is)
+	arg := func() string { return c.operand(cur, call.Call.Args[0], c.pos(call)) }
+
+	if is := loggedTypes(name); is != nil {
+		return c.bind(cur, call, c.uses.holds(arg(), is)), true
 	}
 
 	switch name {
@@ -233,18 +244,32 @@ func (c *compiler) callLog(cur *run, call *ssa.Call, name string) (string, bool)
 		return c.bind(cur, call, boolean(c.pkg.appendsText())), true
 	case "appendsJSON":
 		return c.bind(cur, call, boolean(c.pkg.appendsJSON())), true
-	case "marshalsTo":
-		return c.bind(cur, call, holds(marshalsTo)), true
-	case "isFlat":
-		return c.bind(cur, call, holds(func(typ types.Type) bool {
-			return isFlat(typ, append(formatMethods(), "AppendText", "MarshalText"))
-		})), true
-	case "isFlatJSON":
-		return c.bind(cur, call, holds(func(typ types.Type) bool {
-			return isFlat(typ, []string{"AppendText", "MarshalText", "MarshalJSON", marshalTo, "IsZero"})
-		})), true
+	case "isNil":
+		val := arg()
+
+		return c.bind(cur, call, fmt.Sprintf(`(%s /\ %s[2] = 0)`, c.uses.holds(val, isPointer), val)), true
+	case "bytesIn":
+		return c.bind(cur, call, arg()+"[2]"), true
 	default:
 		return "", false
+	}
+}
+
+// loggedTypes returns which types a function of those replacements asks about, or nil.
+func loggedTypes(name string) func(types.Type) bool {
+	switch name {
+	case "marshalsTo":
+		return marshalsTo
+	case "isBytes":
+		return func(typ types.Type) bool { return isSlice(typ) && kindOf(sliceType(typ).Elem()) == reflect.Uint8 }
+	case "isFlat":
+		return func(typ types.Type) bool { return isFlat(typ, append(formatMethods(), "AppendText", "MarshalText")) }
+	case "isFlatJSON":
+		return func(typ types.Type) bool {
+			return isFlat(typ, []string{"AppendText", "MarshalText", "MarshalJSON", marshalTo, "IsZero"})
+		}
+	default:
+		return nil
 	}
 }
 
