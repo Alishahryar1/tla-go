@@ -1,0 +1,990 @@
+package os
+
+import (
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"syscall"
+	"time"
+)
+
+// Directories are nodes too. What is in them follows from the paths, which are sorted, so that
+// the order in which a program makes files does not matter.
+
+func (n *node) isDir() bool { return n.mode&os.ModeDir != 0 }
+
+// add puts n on the disk at path, and drop removes what is there. Both change the directory.
+func add(path string, n *node, now time.Time) {
+	insert(path, n)
+	find(parent(path)).touch(now)
+}
+
+func drop(path string, now time.Time) {
+	for i, other := range paths {
+		if path == other {
+			cutOut(i)
+			break
+		}
+	}
+	find(parent(path)).touch(now)
+}
+
+func insert(path string, n *node) {
+	i := len(paths)
+	paths, nodes = append(paths, path), append(nodes, n)
+	for ; paths[i-1] > path; i-- {
+		paths[i], nodes[i] = paths[i-1], nodes[i-1]
+	}
+	paths[i], nodes[i] = path, n
+}
+
+func cutOut(i int) {
+	last := len(paths) - 1
+	for ; i < last; i++ {
+		paths[i], nodes[i] = paths[i+1], nodes[i+1]
+	}
+	paths[last], nodes[last] = "", nil
+	paths, nodes = paths[:last], nodes[:last]
+}
+
+func isBelow(path, dir string) bool { return len(path) > len(dir) && path[:len(dir)+1] == dir+"/" }
+
+func isEmpty(dir string) bool {
+	for _, path := range paths {
+		if isBelow(path, dir) {
+			return false
+		}
+	}
+	return true
+}
+
+// pathOf returns where n is, unless it was deleted.
+func pathOf(n *node) (path string, ok bool) {
+	for i, other := range nodes {
+		if n == other {
+			return paths[i], true
+		}
+	}
+	return "", false
+}
+
+// work is the working directory, if it is not the root.
+var work *node
+
+// deletedDirectory stands for the use of relative paths after the working directory was deleted.
+func deletedDirectory()
+
+// changeable reports whether the program can add or remove what is at path.
+func changeable(path string) bool { return find(parent(path)).mode&0o200 != 0 }
+
+// isFixed reports whether name ends in a way that is not the name of a file that it can add or remove.
+func isFixed(name string) bool {
+	last := base(name)
+	return last == "." || last == ".." || last == "/"
+}
+
+func atomicMkdir(name string, perm os.FileMode) syscall.Errno {
+	now := changeTime()
+	return mkdir(name, perm, now)
+}
+
+func mkdir(name string, perm os.FileMode, now time.Time) syscall.Errno {
+	if isNull(name) {
+		return syscall.EEXIST
+	}
+	path, _, err := place(name)
+	switch {
+	case err != 0:
+		return err
+	case find(path) != nil:
+		return syscall.EEXIST
+	case !changeable(path):
+		return syscall.EACCES
+	}
+	made := &node{mode: os.ModeDir | newMode(perm) | perm&os.ModeSticky}
+	made.touch(now)
+	add(path, made, now)
+	return 0
+}
+
+func Mkdir(name string, perm os.FileMode) error {
+	if err := atomicMkdir(name, perm); err != 0 {
+		return failed("mkdir", name, err)
+	}
+	return nil
+}
+
+func MkdirAll(path string, perm os.FileMode) error {
+	if is, err, _ := atomicStat(path); err == 0 {
+		if is.isDir() {
+			return nil
+		}
+		return failed("mkdir", path, syscall.ENOTDIR)
+	}
+	i := len(path) - 1
+	for i >= 0 && path[i] == '/' {
+		i--
+	}
+	for i >= 0 && path[i] != '/' {
+		i--
+	}
+	if i > 0 {
+		if err := MkdirAll(path[:i], perm); err != nil {
+			return err
+		}
+	}
+	err := Mkdir(path, perm)
+	if err != nil {
+		if is, err, _ := atomicStat(path); err == 0 && is.isDir() {
+			return nil
+		}
+	}
+	return err
+}
+
+// at returns the path of name in dir, like the calls of the system for files in an open directory.
+func at(dir *node, name string) (path string, err syscall.Errno) {
+	path, ok := pathOf(dir)
+	switch {
+	case !dir.isDir():
+		return "", syscall.ENOTDIR
+	case hasZero(name):
+		return "", syscall.EINVAL
+	case !ok:
+		return "", syscall.ENOENT
+	case dir.mode&0o100 == 0:
+		return "", syscall.EACCES
+	case name == "..":
+		return parent(path), 0
+	}
+	return path + "/" + name, 0
+}
+
+func hasZero(name string) bool {
+	for i := 0; i < len(name); i++ {
+		if name[i] == 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// unlink deletes a file, which isFixed and slashed say about the name of.
+func unlink(path string, fixed, slashed bool, now time.Time) syscall.Errno {
+	found := find(path)
+	switch {
+	case fixed:
+		return syscall.EISDIR
+	case found == nil:
+		return syscall.ENOENT
+	case slashed && !found.isDir():
+		return syscall.ENOTDIR
+	case !changeable(path):
+		return syscall.EACCES
+	case found.isDir():
+		return syscall.EISDIR
+	}
+	drop(path, now)
+	return 0
+}
+
+// rmdir deletes a directory. last is the last part of its name.
+func rmdir(path, last string, now time.Time) syscall.Errno {
+	found := find(path)
+	switch {
+	case last == ".":
+		return syscall.EINVAL
+	case last == "..":
+		return syscall.ENOTEMPTY
+	case last == "/":
+		return syscall.EBUSY
+	case found == nil:
+		return syscall.ENOENT
+	case !changeable(path):
+		return syscall.EACCES
+	case !found.isDir():
+		return syscall.ENOTDIR
+	case !isEmpty(path):
+		return syscall.ENOTEMPTY
+	}
+	drop(path, now)
+	return 0
+}
+
+func atomicUnlink(name string) syscall.Errno {
+	now := changeTime()
+	if isNull(name) {
+		return syscall.EACCES
+	}
+	path, slashed, err := place(name)
+	if err != 0 {
+		return err
+	}
+	return unlink(path, isFixed(name), slashed, now)
+}
+
+func atomicRmdir(name string) syscall.Errno {
+	now := changeTime()
+	if isNull(name) {
+		return syscall.EACCES
+	}
+	path, _, err := place(name)
+	if err != 0 {
+		return err
+	}
+	return rmdir(path, base(name), now)
+}
+
+// Remove asks the system twice, like the original, which does not know what name is.
+func Remove(name string) error {
+	err := atomicUnlink(name)
+	if err == 0 {
+		return nil
+	}
+	other := atomicRmdir(name)
+	if other == 0 {
+		return nil
+	}
+	if other != syscall.ENOTDIR {
+		err = other
+	}
+	return failed("remove", name, err)
+}
+
+func atomicUnlinkAt(dir *node, name string) syscall.Errno {
+	now := changeTime()
+	path, err := at(dir, name)
+	if err != 0 {
+		return err
+	}
+	return unlink(path, name == "..", false, now)
+}
+
+func atomicRmdirAt(dir *node, name string) syscall.Errno {
+	now := changeTime()
+	path, err := at(dir, name)
+	if err != 0 {
+		return err
+	}
+	return rmdir(path, name, now)
+}
+
+// atomicNamesAt returns the directory called name in dir, and the names of what is there. The
+// original opens it before that, but what others do in between could as well be earlier or later.
+func atomicNamesAt(dir *node, name string) (found *node, names map[string]bool, err syscall.Errno) {
+	path, err := at(dir, name)
+	if err != 0 {
+		return nil, nil, err
+	}
+	found = find(path)
+	switch {
+	case found == nil:
+		return nil, nil, syscall.ENOENT
+	case !found.isDir():
+		return nil, nil, syscall.ENOTDIR
+	case !allowed(found.mode, os.O_RDONLY):
+		return nil, nil, syscall.EACCES
+	}
+	names = map[string]bool{}
+	for _, other := range paths {
+		if isBelow(other, path) && parent(other) == path {
+			names[other[len(path)+1:]] = true
+		}
+	}
+	return found, names, 0
+}
+
+// RemoveAll does the same steps as the original, as others can change the files in between.
+func RemoveAll(path string) error {
+	if path == "" {
+		return nil
+	}
+	if path == "." || len(path) > 1 && path[len(path)-2:] == "/." {
+		return failed("RemoveAll", path, syscall.EINVAL)
+	}
+	if err := Remove(path); err == nil || IsNotExist(err) {
+		return nil
+	}
+	end := len(path)
+	for end > 1 && path[end-1] == '/' {
+		end--
+	}
+	start := end
+	for start > 0 && path[start-1] != '/' {
+		start--
+	}
+	name, dir := path[start:end], "."
+	if start > 0 {
+		for start > 1 && path[start-1] == '/' {
+			start--
+		}
+		dir = path[:start]
+	}
+	from, _, err := atomicOpen(dir, os.O_RDONLY, 0)
+	if err != 0 {
+		if err == syscall.ENOENT {
+			return nil
+		}
+		return failed("open", dir, err)
+	}
+	if from.node == nil {
+		noPlace()
+	}
+	if op, below, err := removeIn(from.node, name); err != 0 {
+		return failed(op, dir+"/"+below, err)
+	}
+	return nil
+}
+
+// removeIn deletes all of name in dir. If it cannot, it returns what failed first and where.
+func removeIn(dir *node, name string) (op, path string, err syscall.Errno) {
+	err = atomicUnlinkAt(dir, name)
+	if err == 0 || err == syscall.ENOENT {
+		return "", "", 0
+	}
+	if err != syscall.EISDIR && err != syscall.EACCES {
+		return "unlinkat", name, err
+	}
+	found, names, listErr := atomicNamesAt(dir, name)
+	switch listErr {
+	case 0:
+		for other := range names { // the disk may have them in any order
+			if failedOp, below, failure := removeIn(found, other); failure != 0 && op == "" {
+				op, path, err = failedOp, name+"/"+below, failure
+			}
+		}
+	case syscall.ENOENT:
+		return "", "", 0
+	case syscall.ENOTDIR:
+		return "unlinkat", name, err
+	default:
+		op, path, err = "openfdat", name, listErr
+	}
+	last := atomicRmdirAt(dir, name)
+	switch {
+	case last == 0 || last == syscall.ENOENT:
+		return "", "", 0
+	case op != "":
+		return op, path, err
+	}
+	return "unlinkat", name, last
+}
+
+func atomicRename(from, to string) syscall.Errno {
+	now := changeTime()
+	if isNull(from) || isNull(to) {
+		return syscall.EACCES
+	}
+	path, slashed, err := place(from)
+	if err != 0 {
+		return err
+	}
+	target, targetSlashed, err := place(to)
+	if err != 0 {
+		return err
+	}
+	moved, replaced := find(path), find(target)
+	switch {
+	case isFixed(from) || isFixed(to):
+		return syscall.EBUSY
+	case moved == nil:
+		return syscall.ENOENT
+	case !moved.isDir() && (slashed || targetSlashed):
+		return syscall.ENOTDIR
+	case isBelow(target, path):
+		return syscall.EINVAL
+	case isBelow(path, target):
+		return syscall.ENOTEMPTY
+	case moved == replaced:
+		return 0
+	case !changeable(path) || !changeable(target):
+		return syscall.EACCES
+	case replaced != nil && moved.isDir() && !replaced.isDir():
+		return syscall.ENOTDIR
+	case replaced != nil && !moved.isDir() && replaced.isDir():
+		return syscall.EISDIR
+	case moved.isDir() && parent(path) != parent(target) && moved.mode&0o200 == 0:
+		return syscall.EACCES
+	case replaced != nil && moved.isDir() && !isEmpty(target):
+		return syscall.ENOTEMPTY
+	}
+	if replaced != nil {
+		drop(target, now)
+	}
+	move(path, target)
+	find(parent(path)).touch(now)
+	find(parent(target)).touch(now)
+	return 0
+}
+
+// move changes the paths of what is at path and below.
+func move(path, target string) {
+	var names []string
+	var found []*node
+	for i := 0; i < len(paths); {
+		if paths[i] != path && !isBelow(paths[i], path) {
+			i++
+			continue
+		}
+		names, found = append(names, target+paths[i][len(path):]), append(found, nodes[i])
+		cutOut(i)
+	}
+	for i, name := range names {
+		insert(name, found[i])
+	}
+}
+
+func Rename(oldpath, newpath string) error {
+	fail := func(err syscall.Errno) error {
+		return &os.LinkError{Op: "rename", Old: oldpath, New: newpath, Err: err}
+	}
+	if is, err, there := atomicStat(newpath); err == 0 && is.isDir() {
+		_, err, from := atomicStat(oldpath)
+		if err != 0 {
+			return fail(err)
+		}
+		if newpath == oldpath || from != there {
+			return fail(syscall.EEXIST)
+		}
+	}
+	if err := atomicRename(oldpath, newpath); err != 0 {
+		return fail(err)
+	}
+	return nil
+}
+
+func atomicChdir(name string) syscall.Errno {
+	path, _, err := place(name)
+	if err != 0 {
+		return err
+	}
+	return enterAs(path)
+}
+
+func enterAs(path string) syscall.Errno {
+	if err := enter(path); err != 0 {
+		return err
+	}
+	work = nil
+	if path != "" {
+		work = find(path)
+	}
+	return 0
+}
+
+func Chdir(dir string) error {
+	if err := atomicChdir(dir); err != 0 {
+		return failed("chdir", dir, err)
+	}
+	return nil
+}
+
+func atomicFileChdir(f *file) (code int) {
+	if f.closed {
+		return isClosed
+	}
+	path, ok := pathOf(f.node)
+	switch {
+	case !f.node.isDir():
+		return int(syscall.ENOTDIR)
+	case !ok:
+		deletedDirectory()
+	}
+	return int(enterAs(path))
+}
+
+func File_Chdir(f *os.File) error {
+	own, err := opened(f)
+	if err != nil {
+		return err
+	}
+	if own.node == nil {
+		noPlace()
+	}
+	return errorOf(own, "chdir", atomicFileChdir(own))
+}
+
+func atomicGetwd() (dir string, ok bool) {
+	if work == nil {
+		return "/", true
+	}
+	return pathOf(work)
+}
+
+func Getwd() (dir string, err error) {
+	if dir := Getenv("PWD"); dir != "" && dir[0] == '/' { // the original uses it if it is right
+		_, err, here := atomicStat(".")
+		if err != 0 {
+			return "", failed("stat", ".", err)
+		}
+		if _, err, there := atomicStat(dir); err == 0 && here == there {
+			return dir, nil
+		}
+	}
+	dir, ok := atomicGetwd()
+	if !ok {
+		return "", NewSyscallError("getwd", syscall.ENOENT)
+	}
+	return dir, nil
+}
+
+func (n *node) chmod(mode os.FileMode) {
+	const bits = os.ModePerm | os.ModeSetuid | os.ModeSetgid | os.ModeSticky
+	n.mode = n.mode&^bits | mode&bits
+}
+
+func atomicChmod(name string, mode os.FileMode) syscall.Errno {
+	if isNull(name) {
+		return syscall.EPERM
+	}
+	found, err := lookUp(name)
+	if err == 0 {
+		found.chmod(mode)
+	}
+	return err
+}
+
+func Chmod(name string, mode os.FileMode) error {
+	if err := atomicChmod(name, mode); err != 0 {
+		return failed("chmod", name, err)
+	}
+	return nil
+}
+
+func atomicFileChmod(f *file, mode os.FileMode) (code int) {
+	switch {
+	case f.closed:
+		return isClosed
+	case isNull(f.name):
+		return int(syscall.EPERM)
+	}
+	f.node.chmod(mode)
+	return noErrors
+}
+
+func File_Chmod(f *os.File, mode os.FileMode) error {
+	own, err := opened(f)
+	if err != nil {
+		return err
+	}
+	if own.node == nil {
+		noPlace()
+	}
+	return errorOf(own, "chmod", atomicFileChmod(own, mode))
+}
+
+// entry is an os.DirEntry.
+type entry struct {
+	dir, name string
+	mode      os.FileMode
+}
+
+func (e *entry) Name() string               { return e.name }
+func (e *entry) IsDir() bool                { return e.mode&os.ModeDir != 0 }
+func (e *entry) Type() os.FileMode          { return e.mode & os.ModeType }
+func (e *entry) Info() (os.FileInfo, error) { return Lstat(e.dir + "/" + e.name) }
+
+func (e *entry) String() string {
+	if e.IsDir() {
+		return "d " + e.name + "/"
+	}
+	return "- " + e.name
+}
+
+// atomicList returns what is in the directory f if nobody has asked that yet.
+func atomicList(f *file) (found []*entry, code int) {
+	path, ok := pathOf(f.node)
+	switch {
+	case f.closed:
+		return nil, isClosed
+	case f.listed:
+		return nil, noErrors
+	case !f.node.isDir():
+		return nil, int(syscall.ENOTDIR)
+	case !ok:
+		return nil, int(syscall.ENOENT)
+	}
+	for i, other := range paths {
+		if isBelow(other, path) && parent(other) == path {
+			found = append(found, &entry{f.name, other[len(path)+1:], nodes[i].mode})
+		}
+	}
+	return found, noErrors
+}
+
+// atomicKeep notes what the next calls return.
+func atomicKeep(f *file, entries []*entry) {
+	if !f.listed {
+		f.entries, f.listed = entries, true
+	}
+}
+
+// atomicTake returns up to limit of the next entries, or all if that is negative.
+func atomicTake(f *file, limit int) (entries []*entry, code int) {
+	entries = f.entries
+	if limit >= 0 && limit < len(entries) {
+		f.entries = entries[limit:]
+		return entries[:limit:limit], noErrors
+	}
+	f.entries = nil
+	if _, ok := pathOf(f.node); !ok && limit != len(entries) { // the original looks if there are more
+		code = int(syscall.ENOENT)
+	}
+	return entries, code
+}
+
+// list returns the next entries of f. The disk has them in any order, which stays the same.
+func list(f *os.File, limit int) ([]*entry, *file, error) {
+	own, err := opened(f)
+	if err != nil {
+		return nil, nil, err
+	}
+	if own.node == nil {
+		return nil, own, failed("readdirent", own.name, syscall.ENOTDIR)
+	}
+	found, code := atomicList(own)
+	switch code {
+	case noErrors:
+	case isClosed:
+		return nil, own, failed("readdirent", own.name, errors.New("use of closed file"))
+	default:
+		return nil, own, errorOf(own, "readdirent", code)
+	}
+	if len(found) > 1 {
+		left := map[int]bool{}
+		for i := range found {
+			left[i] = true
+		}
+		var mixed []*entry
+		for i := range left {
+			mixed = append(mixed, found[i])
+		}
+		found = mixed
+	}
+	atomicKeep(own, found)
+	if limit <= 0 {
+		limit = -1
+	}
+	entries, code := atomicTake(own, limit)
+	return entries, own, errorOf(own, "readdirent", code)
+}
+
+func File_Readdirnames(f *os.File, n int) (names []string, err error) {
+	entries, own, err := list(f, n)
+	if own == nil {
+		return nil, err
+	}
+	names = []string{}
+	for _, entry := range entries {
+		names = append(names, entry.name)
+	}
+	if err == nil && n > 0 && len(names) == 0 {
+		err = io.EOF
+	}
+	return names, err
+}
+
+func File_ReadDir(f *os.File, n int) ([]os.DirEntry, error) {
+	entries, own, err := list(f, n)
+	if own == nil {
+		return nil, err
+	}
+	dirs := []os.DirEntry{}
+	for _, entry := range entries {
+		dirs = append(dirs, entry)
+	}
+	if err == nil && n > 0 && len(dirs) == 0 {
+		err = io.EOF
+	}
+	return dirs, err
+}
+
+func File_Readdir(f *os.File, n int) ([]os.FileInfo, error) {
+	infos := []os.FileInfo{}
+	for {
+		entries, own, err := list(f, n-len(infos))
+		if own == nil {
+			return nil, err
+		}
+		for _, entry := range entries {
+			info, err := entry.Info()
+			if IsNotExist(err) { // deleted since then
+				continue
+			}
+			if err != nil {
+				return infos, err
+			}
+			infos = append(infos, info)
+		}
+		switch {
+		case err != nil || n <= 0 || len(infos) == n:
+			return infos, err
+		case len(entries) == 0 && len(infos) == 0:
+			return infos, io.EOF
+		case len(entries) == 0:
+			return infos, nil
+		}
+	}
+}
+
+func ReadDir(name string) ([]os.DirEntry, error) {
+	f, _, err := atomicOpen(name, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err == 0 && f.node == nil {
+		err = syscall.ENOTDIR
+	}
+	if err != 0 {
+		return nil, failed("open", name, err)
+	}
+	entries, code := atomicList(f) // sorted by name
+	dirs := []os.DirEntry{}
+	for _, entry := range entries {
+		dirs = append(dirs, entry)
+	}
+	return dirs, errorOf(f, "readdirent", code)
+}
+
+// numbered is how many names there were for temporary files. Go chooses them at random.
+var numbered int
+
+func itoa(n int) string
+
+func nextName(prefix, suffix string) string {
+	numbered++
+	return prefix + itoa(1_000_000_000+numbered) + suffix
+}
+
+func atomicOpenTemp(prefix, suffix string) (f *file, name string, err syscall.Errno) {
+	now := changeTime()
+	name = nextName(prefix, suffix)
+	f, _, err = open(name, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600, now)
+	return f, name, err
+}
+
+func atomicMkdirTemp(prefix, suffix string) (name string, err syscall.Errno) {
+	now := changeTime()
+	name = nextName(prefix, suffix)
+	return name, mkdir(name, 0o700, now)
+}
+
+// aroundNumber returns what comes before and after the number in the names of temporary files.
+func aroundNumber(dir, pattern string) (prefix, suffix string, err error) {
+	star := len(pattern)
+	for i := 0; i < len(pattern); i++ {
+		switch pattern[i] {
+		case '/':
+			return "", "", errors.New("pattern contains path separator")
+		case '*':
+			star = i
+		}
+	}
+	prefix = pattern[:star]
+	if star < len(pattern) {
+		suffix = pattern[star+1:]
+	}
+	if dir == "" {
+		dir = TempDir()
+	}
+	if dir[len(dir)-1] != '/' {
+		dir += "/"
+	}
+	return dir + prefix, suffix, nil
+}
+
+func CreateTemp(dir, pattern string) (*os.File, error) {
+	prefix, suffix, err := aroundNumber(dir, pattern)
+	if err != nil {
+		return nil, failed("createtemp", pattern, err)
+	}
+	for {
+		f, name, err := atomicOpenTemp(prefix, suffix)
+		switch err {
+		case 0:
+			return asFile(&File{f}), nil
+		case syscall.EEXIST:
+		default:
+			return nil, failed("open", name, err)
+		}
+	}
+}
+
+func MkdirTemp(dir, pattern string) (string, error) {
+	prefix, suffix, err := aroundNumber(dir, pattern)
+	if err != nil {
+		return "", failed("mkdirtemp", pattern, err)
+	}
+	for {
+		name, err := atomicMkdirTemp(prefix, suffix)
+		switch err {
+		case 0:
+			return name, nil
+		case syscall.EEXIST:
+			continue
+		case syscall.ENOENT:
+			if dir == "" {
+				dir = TempDir()
+			}
+			if _, err := Stat(dir); IsNotExist(err) {
+				return "", err
+			}
+		}
+		return "", failed("mkdir", name, err)
+	}
+}
+
+// dirFS is what DirFS returns.
+type dirFS string
+
+func DirFS(dir string) fs.FS { return dirFS(dir) }
+
+// join returns the path of name, which has to be as package fs wants it.
+func (dir dirFS) join(name string) (string, error) {
+	if dir == "" {
+		return "", errors.New("os: DirFS with empty root")
+	}
+	if !isValid(name) {
+		return "", os.ErrInvalid
+	}
+	if dir[len(dir)-1] == '/' {
+		return string(dir) + name, nil
+	}
+	return string(dir) + "/" + name, nil
+}
+
+// isValid does what fs.ValidPath does, and refuses zeros too.
+func isValid(name string) bool {
+	if name == "." {
+		return true
+	}
+	start := 0
+	for i := 0; i <= len(name); i++ {
+		if i < len(name) && name[i] == 0 {
+			return false
+		}
+		if i < len(name) && name[i] != '/' {
+			continue
+		}
+		if part := name[start:i]; part == "" || part == "." || part == ".." {
+			return false
+		}
+		start = i + 1
+	}
+	return true
+}
+
+// named returns an error about name instead of the whole path.
+func named(err error, name string) error {
+	if err, ok := err.(*os.PathError); ok {
+		err.Path = name
+	}
+	return err
+}
+
+func (dir dirFS) Open(name string) (fs.File, error) {
+	path, err := dir.join(name)
+	if err != nil {
+		return nil, failed("open", name, err)
+	}
+	f, err := Open(path)
+	if err != nil {
+		return nil, named(err, name)
+	}
+	return f, nil
+}
+
+func (dir dirFS) ReadFile(name string) ([]byte, error) {
+	path, err := dir.join(name)
+	if err != nil {
+		return nil, failed("readfile", name, err)
+	}
+	b, err := ReadFile(path)
+	if err != nil {
+		return nil, named(err, name)
+	}
+	return b, nil
+}
+
+func (dir dirFS) ReadDir(name string) ([]os.DirEntry, error) {
+	path, err := dir.join(name)
+	if err != nil {
+		return nil, failed("readdir", name, err)
+	}
+	entries, err := ReadDir(path)
+	if err != nil {
+		return nil, named(err, name)
+	}
+	return entries, nil
+}
+
+func (dir dirFS) Stat(name string) (os.FileInfo, error) {
+	path, err := dir.join(name)
+	if err != nil {
+		return nil, failed("stat", name, err)
+	}
+	info, err := Stat(path)
+	if err != nil {
+		return nil, named(err, name)
+	}
+	return info, nil
+}
+
+func (dir dirFS) Lstat(name string) (os.FileInfo, error) {
+	path, err := dir.join(name)
+	if err != nil {
+		return nil, failed("lstat", name, err)
+	}
+	info, err := Lstat(path)
+	if err != nil {
+		return nil, named(err, name)
+	}
+	return info, nil
+}
+
+func CopyFS(dir string, fsys fs.FS) error {
+	return fs.WalkDir(fsys, ".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if !isValid(path) {
+			return os.ErrInvalid
+		}
+		name := dir + "/" + path
+		if dir != "" && dir[len(dir)-1] == '/' {
+			name = dir + path
+		}
+		switch d.Type() {
+		case os.ModeDir:
+			return MkdirAll(name, 0o777)
+		case os.ModeSymlink:
+			copyLink()
+			return nil
+		case 0:
+			return copyFile(name, path, fsys)
+		}
+		return failed("CopyFS", path, os.ErrInvalid)
+	})
+}
+
+// copyLink stands for the copy of a symbolic link.
+func copyLink()
+
+func copyFile(name, path string, fsys fs.FS) error {
+	r, err := fsys.Open(path)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+	info, err := r.Stat()
+	if err != nil {
+		return err
+	}
+	w, err := OpenFile(name, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666|info.Mode()&0o777)
+	if err != nil {
+		return err
+	}
+	if _, err := File_ReadFrom(w, r); err != nil {
+		File_Close(w)
+		return failed("Copy", name, err)
+	}
+	return File_Close(w)
+}

@@ -1,0 +1,105 @@
+Directories, and what goes wrong if several goroutines use them.
+
+-- header --
+package p
+
+import (
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+)
+
+var wg sync.WaitGroup
+var seen int
+var _ = errors.Is
+var _ fs.FileInfo
+var _ = filepath.Join
+var _ = strings.Join
+func must(err error) { if err != nil { panic(err) } }
+func read(name string) string { b, err := os.ReadFile(name); must(err); return string(b) }
+func put(names ...string) { for _, n := range names { if strings.HasSuffix(n, "/") { must(os.MkdirAll(n, 0o755)) } else { must(os.WriteFile(n, []byte(n), 0o644)) } } }
+-- looked before it was made --
+//want panic: make a directory
+//tla:model
+func model() { for range 2 { wg.Go(func() { if _, err := os.Stat("a"); err != nil { must(os.Mkdir("a", 0o755)) } }) }; wg.Wait() }
+-- made by two at the same time --
+//want ok
+//tla:model
+func model() { for range 2 { wg.Go(func() { must(os.MkdirAll("a/b", 0o755)); put("a/b/c") }) }; wg.Wait(); if read("a/b/c") != "a/b/c" { panic("text") } }
+-- only one makes it --
+//want ok
+//tla:model
+func model() { var m sync.Mutex; n := 0; for range 2 { wg.Go(func() { if err := os.Mkdir("lock", 0o700); err == nil { m.Lock(); n++; m.Unlock() } else if !errors.Is(err, fs.ErrExist) { panic(err) } }) }; wg.Wait(); if n != 1 { panic(n) } }
+-- a new file is never seen half written after a rename --
+//want ok
+//tla:model
+func model() { put("a"); go func() { must(os.WriteFile("a.new", []byte("new"), 0o644)); must(os.Rename("a.new", "a")) }(); if s := read("a"); s != "a" && s != "new" { panic(s) } }
+-- two use the same name for the new file --
+//want panic: rename a file
+//tla:model
+func model() { for range 2 { wg.Go(func() { must(os.WriteFile("a.new", []byte("new"), 0o644)); must(os.Rename("a.new", "a")) }) }; wg.Wait() }
+-- each has a name for its new file --
+//want ok
+//tla:model
+func model() { for range 2 { wg.Go(func() { f, err := os.CreateTemp(".", "a*"); must(err); _, err = f.WriteString("new"); must(err); must(f.Close()); must(os.Rename(f.Name(), "a")) }) }; wg.Wait(); if read("a") != "new" { panic("text") } }
+-- a file comes while all are removed --
+//want panic: remove a directory
+//tla:model
+func model() { put("a/", "a/b"); go os.WriteFile("a/c", nil, 0o644); must(os.RemoveAll("a")) }
+-- two remove the same --
+//want ok
+//tla:model
+func model() { put("a/", "a/b"); for range 2 { wg.Go(func() { must(os.RemoveAll("a")) }) }; wg.Wait(); if _, err := os.Stat("a"); !os.IsNotExist(err) { panic("there") } }
+-- removed once --
+//want panic: remove a directory
+//tla:model
+func model() { put("a"); for range 2 { wg.Go(func() { must(os.Remove("a")) }) }; wg.Wait() }
+-- removed after it was listed --
+//want panic: open a file
+//tla:model
+func model() { put("a/", "a/b"); go os.Remove("a/b"); ds, err := os.ReadDir("a"); must(err); for _, d := range ds { read("a/" + d.Name()) } }
+-- removed while a walk goes on --
+//want panic: remove a directory
+//tla:model
+func model() { put("a/", "a/b/"); go os.Remove("a/b"); must(filepath.WalkDir("a", func(_ string, _ fs.DirEntry, err error) error { return err })) }
+-- a walk past what is removed --
+//want ok
+//tla:model
+func model() { put("a/", "a/b/"); go os.Remove("a/b"); must(filepath.WalkDir("a", func(_ string, _ fs.DirEntry, err error) error { if errors.Is(err, fs.ErrNotExist) { return nil }; return err })) }
+-- another goroutine changes the working directory --
+//want panic: open a file
+//tla:model
+func model() { put("a/", "b"); go os.Chdir("a"); read("b") }
+-- an absolute path --
+//want ok
+//tla:model
+func model() { put("a/", "/b"); go os.Chdir("a"); read("/b") }
+-- in any order --
+//want invariant: read the list of a directory
+//tla:model
+func model() { put("a/", "a/b", "a/c"); f, err := os.Open("a"); must(err); names, err := f.Readdirnames(-1); must(err); if names[0] == "a/c"[2:] { seen = 1 } }
+//tla:invariant
+func sorted() bool { return seen == 0 }
+-- sorted --
+//want ok
+//tla:model
+func model() { put("a/", "a/c", "a/b", "a/d"); ds, err := os.ReadDir("a"); must(err); for i, d := range ds { if d.Name() != string(rune('b'+i)) { panic(d.Name()) } } }
+-- removed while it is open --
+//want ok
+//tla:model
+func model() { put("a"); f, err := os.Open("a"); must(err); go os.Remove("a"); b := make([]byte, 1); n, err := f.Read(b); must(err); if string(b[:n]) != "a" { panic("text") } }
+-- temporary files are others --
+//want ok
+//tla:model
+func model() { var names [2]string; for i := range names { wg.Go(func() { f, err := os.CreateTemp("", "a"); must(err); names[i] = f.Name(); f.Close() }) }; wg.Wait(); if names[0] == names[1] { panic("same") } }
+-- relative paths after the working directory was removed --
+//want unsupported: calling os.deletedDirectory, which has no model
+//tla:model
+func model() { put("a/"); must(os.Chdir("a")); must(os.Remove("/a")); os.Stat("b") }
+-- symbolic links --
+//want unsupported: calling os.Symlink, which has no model
+//tla:model
+func model() { os.Symlink("a", "b") }
