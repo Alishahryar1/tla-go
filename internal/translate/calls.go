@@ -254,6 +254,8 @@ func (g *generator) callKnown(req *request, method *types.Func) (string, string)
 		return pathSync, ""
 	case "sync.OnceValue", "sync.OnceValues":
 		return pathSync, g.callOnce(req)
+	case "reflect.TypeAssert":
+		return pathReflect, g.callTypeAssert(req)
 	case "unique.Make":
 		return pathUnique, g.callMake(req)
 	case "sort.Slice", "sort.SliceStable", "sort.SliceIsSorted":
@@ -382,6 +384,24 @@ func (g *generator) callOnce(req *request) string {
 
 	fmt.Fprintf(out, "\tonce := OnceFunc(func() { %s = f() })\n", vals)
 	fmt.Fprintf(out, "\treturn %s {\n\t\tonce()\n\t\treturn %s\n\t}\n}\n\n", typ, vals)
+
+	return ""
+}
+
+// callTypeAssert writes a function that does what reflect.TypeAssert does.
+func (g *generator) callTypeAssert(req *request) string {
+	typ := as[types.Tuple](g.typeOf(req.call)).At(0).Type()
+	if !req.knows(typ) {
+		return dependent
+	}
+
+	if g.src[pathReflect] == nil {
+		g.src[pathReflect] = new(strings.Builder)
+	}
+
+	alias := g.alias(typ)
+	fmt.Fprintf(g.src[pathReflect], "func %s(v anyValue) (%s, bool) {\n\tx, ok := asserted(v).(%s)\n\treturn x, ok\n}\n\n",
+		req.name, alias, alias)
 
 	return ""
 }
