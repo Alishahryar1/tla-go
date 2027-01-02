@@ -106,7 +106,7 @@ func translated(t *testing.T, dir string) string {
 			Unset: nil, Limits: nil, EveryOrder: false,
 		}
 
-		spec, err := pkg.Translate(model, opts)
+		spec, err := pkg.Translate(t.Context(), model, opts)
 		if err != nil {
 			t.Fatal(err)
 		}

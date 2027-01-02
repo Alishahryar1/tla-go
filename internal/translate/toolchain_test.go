@@ -94,7 +94,7 @@ func model() { _ = bits.Len(uint(rand.N(2))) }
 	} {
 		pkg := load(t, program, nil)
 
-		_, err := pkg.Translate(pkg.Models[0], opts)
+		_, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
 		if err != nil {
 			t.Errorf("%s: %v", name, err)
 		}

@@ -42,7 +42,7 @@ func Values() iter.Seq[byte] { return slices.Values([]byte("a")) }
 
 	t.Setenv("PATH", "")
 
-	_, err := pkg.Translate(pkg.Models[0], opts)
+	_, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
 	if err != nil {
 		t.Error(err)
 	}

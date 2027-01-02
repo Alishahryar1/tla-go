@@ -75,11 +75,12 @@ type compiler struct {
 	// where its steps end.
 	alone bool
 
-	refused []refusal // the steps that are not translated
-	stops   []stop    // where steps end, see refuse
-	limits  []string  // the places of limits, see limits.go
-	model   *ssa.Function
-	ahead   *ahead // the setup that is done before TLC starts
+	refused    []refusal       // the steps that are not translated
+	stops      []stop          // where steps end, see refuse
+	stopNumber map[stopKey]int // their indexes
+	limits     []string        // the places of limits, see limits.go
+	model      *ssa.Function
+	ahead      *ahead // the setup that is done before TLC starts
 }
 
 func newCompiler(pkg *Package, uses *usage) *compiler {
@@ -115,9 +116,10 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 
 		alone: false,
 
-		refused: nil,
-		stops:   nil,
-		ahead:   nil,
+		refused:    nil,
+		stops:      nil,
+		stopNumber: map[stopKey]int{},
+		ahead:      nil,
 	}
 }
 
@@ -768,13 +770,22 @@ func (c *compiler) requireSource(global *ssa.Global, pos token.Pos) {
 	if c.pkg.graph.standard(path) {
 		c.require(c.pkg.setters(path, global.Name())...)
 	} else {
-		c.require(c.pkg.graph.importers(path)...)
+		c.require(c.pkg.importers(path)...)
+	}
+}
+
+// checkTime ends the translation if its time is up.
+func (c *compiler) checkTime() {
+	err := c.uses.timeUp()
+	if err != nil {
+		panic(loadError{fmt.Errorf("it did not finish: %w", err)})
 	}
 }
 
 // global notes that a variable is in use, so that it gets a place in memory, and
 // returns the one that stands for it.
 func (c *compiler) global(global *ssa.Global, pos token.Pos) *ssa.Global {
+	c.checkTime()
 	c.require(homeOf(global))
 
 	global = c.pkg.variable(global)

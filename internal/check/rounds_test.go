@@ -170,7 +170,7 @@ func TestGoesOnWhereStepsAreSplit(t *testing.T) {
 	how.GoOn(far)
 
 	count := func() int {
-		spec, err := pkg.Translate(pkg.Models[0], how)
+		spec, err := pkg.Translate(t.Context(), pkg.Models[0], how)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -286,7 +286,7 @@ func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 func round(t *testing.T, pkg *translate.Package, how translate.Options) (*translate.Spec, *translate.FarError) {
 	t.Helper()
 
-	spec, err := pkg.Translate(pkg.Models[0], how)
+	spec, err := pkg.Translate(t.Context(), pkg.Models[0], how)
 	if err != nil {
 		t.Fatal(err)
 	}

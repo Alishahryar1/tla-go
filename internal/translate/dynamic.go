@@ -30,6 +30,8 @@ const (
 
 // usage is what a model uses.
 type usage struct {
+	timeUp func() error // returns why the translation has to end early, if it has to
+
 	globals []*ssa.Global
 	numbers typeutil.Map // of types
 	types   []types.Type // by number, less one

@@ -39,6 +39,7 @@ type Package struct {
 	graph     graph
 	settings  settings
 	setBy     map[string][]string        // the packages that set a variable of a standard one, by its name
+	importing map[string][]string        // the packages that import others, directly or not, by their paths
 	jumps     map[symbol]symbol          // the functions in assembly that only jump to others
 	followed  map[string]*ssa.Package    // other packages that are translated, by path
 	library   map[string]bool            // the files of those that are in the standard library
@@ -65,7 +66,7 @@ func (e *UnsupportedError) Error() string {
 func Load(ctx context.Context, dir string) (*Package, error) {
 	pkg := new(Package)
 	pkg.dir = dir
-	pkg.setBy = map[string][]string{}
+	pkg.setBy, pkg.importing = map[string][]string{}, map[string][]string{}
 
 	// Most of the time, those that go env shows are the same.
 	tags := tagsIn(os.Getenv("GOFLAGS"))
@@ -83,7 +84,7 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 		found, noSettings = settingsIn(ctx, dir)
 	}()
 
-	err := pkg.list(tags)
+	err := pkg.list(ctx, tags)
 
 	<-done
 
@@ -93,7 +94,7 @@ func Load(ctx context.Context, dir string) (*Package, error) {
 
 	pkg.settings = found
 	if found.tags != tags {
-		err = pkg.list(found.tags)
+		err = pkg.list(ctx, found.tags)
 	}
 
 	if err != nil {
@@ -176,6 +177,7 @@ func (p *Package) reset(pkg *ssa.Package, mod *packages.Module) {
 		graph:      p.graph,
 		settings:   p.settings,
 		setBy:      p.setBy,
+		importing:  p.importing,
 		jumps:      map[symbol]symbol{},
 		followed:   map[string]*ssa.Package{},
 		library:    map[string]bool{},

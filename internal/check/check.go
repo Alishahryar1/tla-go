@@ -141,7 +141,7 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 	}
 
 	for {
-		spec, err := pkg.Translate(model, how)
+		spec, err := pkg.Translate(ctx, model, how)
 		if err != nil {
 			return Result{}, fmt.Errorf("translating it: %w", err)
 		}
