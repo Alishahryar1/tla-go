@@ -14,7 +14,7 @@ func (p *Package) Missing() []string {
 
 	opts := Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	return p.attempt(context.Background(), p.Models[0], opts).more

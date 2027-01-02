@@ -137,7 +137,7 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 
 	how := translate.Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: map[string]translate.UnsupportedError{}, Limits: nil, EveryOrder: opts.EveryOrder,
+		Unset: map[string]translate.UnsupportedError{}, Limits: nil, Ordered: nil, EveryOrder: opts.EveryOrder,
 	}
 
 	for {
@@ -148,19 +148,8 @@ func checkModel(ctx context.Context, pkg *translate.Package, model *ssa.Function
 
 		result, err := run(ctx, model.Name(), spec, opts)
 
-		far, isFar := errors.AsType[*translate.FarError](err)
-		unset, isUnset := errors.AsType[*translate.UnsetError](err)
-		late, isLate := errors.AsType[*translate.LimitError](err)
-
 		switch {
-		case isFar:
-			how.GoOn(far)
-		case isUnset:
-			for _, name := range unset.Vars {
-				how.Unset[name] = unset.Why
-			}
-		case isLate:
-			how.Limits = append(how.Limits, late.Limit)
+		case how.Learn(err):
 		case errors.Is(err, ErrRange) && !spec.Wide:
 			how.Wide = true
 		default:

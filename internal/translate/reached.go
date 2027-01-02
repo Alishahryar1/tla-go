@@ -111,7 +111,7 @@ func (o *Options) GoOn(far *FarError) {
 }
 
 // Reached returns why TLC failed with the given output if it got to code that is not
-// translated, or knows too late: an *UnsupportedError, *UnsetError, *FarError or *LimitError.
+// translated, or knows too late: an *UnsupportedError, *UnsetError, *FarError, *LimitError or *OrderError.
 // It is nil if TLC failed for another reason.
 func (s *Spec) Reached(output string) error {
 	if _, stack, isFar := strings.Cut(output, tooFar); isFar {
@@ -134,6 +134,11 @@ func (s *Spec) Reached(output string) error {
 	late := s.limitIn(output)
 	if late != nil {
 		return late
+	}
+
+	ordered := s.orderIn(output)
+	if ordered != nil {
+		return ordered
 	}
 
 	return s.stopIn(output)
@@ -631,4 +636,35 @@ func catchUnsupported(translate func()) *UnsupportedError {
 	}()
 
 	return why
+}
+
+// Learn changes the options for the next translation if that is why TLC failed, see Reached. It
+// reports whether it did.
+func (o *Options) Learn(err error) bool {
+	if far, ok := errors.AsType[*FarError](err); ok {
+		o.GoOn(far)
+
+		return true
+	}
+
+	if unset, ok := errors.AsType[*UnsetError](err); ok {
+		for _, name := range unset.Vars {
+			o.Unset[name] = unset.Why
+		}
+
+		return true
+	}
+
+	if late, ok := errors.AsType[*LimitError](err); ok {
+		o.Limits = append(o.Limits, late.Limit)
+
+		return true
+	}
+
+	loop, ok := errors.AsType[*OrderError](err)
+	if ok {
+		o.Ordered = append(o.Ordered, loop.Loop)
+	}
+
+	return ok
 }

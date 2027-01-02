@@ -69,7 +69,7 @@ func TestNewerToolchain(t *testing.T) {
 
 	opts := translate.Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	for name, program := range map[string]string{

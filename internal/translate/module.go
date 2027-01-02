@@ -34,6 +34,7 @@ type Spec struct {
 	Begin       string                             // goroutine 1's first pc until the packages are initialized
 	stops       []stop                             // the code that TLC may stop at
 	limits      []string                           // the places of limits that may come too late
+	loops       []string                           // those of loops over maps whose order may matter
 	settings    map[string][]string                // the variables that initializers set at points, by pc
 	places      map[string]string                  // the names of the points, by pc
 }
@@ -60,6 +61,8 @@ type Options struct {
 	Unset map[string]UnsupportedError
 	// Limits has the durations that came too late in the translations before, see LimitError.
 	Limits []Limit
+	// Ordered has the places of loops over maps whose order matters, see OrderError.
+	Ordered []string
 	// EveryOrder has TLC try every order of the steps, also of those whose order cannot
 	// matter, or that use what a function was lent, see private.go. Two goroutines that
 	// race then get to be about to access the same memory, so the variable touched stays
@@ -248,6 +251,7 @@ func (m *module) spec() *Spec {
 
 		stops:    m.c.stops,
 		limits:   m.c.limits,
+		loops:    m.c.loops,
 		settings: m.c.settings(),
 		places:   m.c.places(),
 	}

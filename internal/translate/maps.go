@@ -85,7 +85,7 @@ EndLoop(m, loop) ==
   IF loop[1] = 0 THEN m
   ELSE [m EXCEPT ![Part(loop[1])][Cell(loop[1])].loops = {l \in @ : l[1] # loop[2]}]
 
-`
+` + mapLoopOperators
 
 func isMap(typ types.Type) bool {
 	_, ok := typ.Underlying().(*types.Map)
@@ -214,7 +214,7 @@ func (c *compiler) useMap(cur *run, instr ssa.Instruction, pick string) (string,
 		return c.bind(cur, inst, val), mapAccess(dict, false, false)
 	case *ssa.MapUpdate:
 		dict := arg(inst.Map)
-		text := cur.setMem(fmt.Sprintf("SetEntry(%s, %s, %s, %s)", cur.mem, dict, arg(inst.Key), arg(inst.Value)))
+		text := cur.setMem(c.setEntry(cur, inst, dict, arg(inst.Key), arg(inst.Value)))
 
 		return text, mapAccess(dict, true, false)
 	case *ssa.Next:

@@ -79,6 +79,8 @@ type compiler struct {
 	stops      []stop          // where steps end, see refuse
 	stopNumber map[stopKey]int // their indexes
 	limits     []string        // the places of limits, see limits.go
+	loops      []string        // those of loops, see maploops.go
+	mapLoops   map[*ssa.Next]*mapLoop
 	model      *ssa.Function
 	ahead      *ahead // the setup that is done before TLC starts
 }
@@ -97,6 +99,8 @@ func newCompiler(pkg *Package, uses *usage) *compiler {
 		chains:    false,
 		setup:     nil,
 		limits:    nil,
+		loops:     nil,
+		mapLoops:  map[*ssa.Next]*mapLoop{},
 		model:     nil,
 		endless:   newEndless(),
 		uses:      uses,

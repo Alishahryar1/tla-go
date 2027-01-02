@@ -54,7 +54,7 @@ func TestTranslationEndsInTime(t *testing.T) {
 
 	opts := translate.Options{
 		Wide: false, Steps: 1, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	_, err = pkg.Translate(ctx, pkg.Models[0], opts)
@@ -80,7 +80,7 @@ func TestTranslatesOnlyWhatIsNear(t *testing.T) {
 
 	opts := translate.Options{
 		Wide: false, Steps: limit, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
@@ -108,7 +108,7 @@ func TestFindsStepsQuickly(t *testing.T) {
 
 	opts := translate.Options{
 		Wide: false, Steps: 1000, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)
