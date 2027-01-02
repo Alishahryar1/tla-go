@@ -136,7 +136,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - uses: Alishahryar1/tla-go@v0.16.0
+      - uses: Alishahryar1/tla-go@v0.17.0
 ```
 
 It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the

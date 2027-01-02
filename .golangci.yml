@@ -30,10 +30,15 @@ linters:
             - github.com/jackc/puddle
             - github.com/jellydator/ttlcache
             - github.com/juju/ratelimit
+            - github.com/Masterminds/squirrel
+            - github.com/miekg/dns
             - github.com/oklog/run
             - github.com/orcaman/concurrent-map
             - github.com/patrickmn/go-cache
+            - github.com/quic-go/quic-go
+            - github.com/reactivex/rxgo
             - github.com/samber/lo
+            - github.com/silenceper/wechat
             - github.com/sony/gobreaker
             - github.com/sourcegraph/conc
             - go.uber.org/ratelimit
