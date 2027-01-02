@@ -1382,8 +1382,10 @@ func Value_Close(v reflect.Value) {
 func Value_IsNil(v reflect.Value) bool {
 	x := in(v)
 	switch x.kind() {
-	case reflect.Chan, reflect.Map, reflect.Pointer, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Map, reflect.Pointer:
 		return x.get() == nil
+	case reflect.UnsafePointer:
+		return pick(x.get(), 1) == nil
 	case reflect.Func:
 		return cast[func()](x.get()) == nil
 	case reflect.Interface:
@@ -1428,8 +1430,22 @@ func Value_IsZero(v reflect.Value) bool {
 	return Value_IsNil(v)
 }
 
+// typedAddress has the cells of an unsafe.Pointer.
+type typedAddress struct {
+	typ  *Type
+	addr held
+}
+
 func Value_UnsafePointer(v reflect.Value) unsafe.Pointer {
-	return cast[unsafe.Pointer](in(v).address("UnsafePointer"))
+	x := in(v)
+	if x.kind() == reflect.UnsafePointer {
+		return cast[unsafe.Pointer](x.get())
+	}
+	p := x.address("UnsafePointer")
+	if p == nil {
+		return nil
+	}
+	return cast[unsafe.Pointer](typedAddress{x.typ_, p})
 }
 
 func Value_Pointer(v reflect.Value) uintptr { return numberOfCell(in(v).address("Pointer")) }
@@ -1446,8 +1462,10 @@ func Value_UnsafeAddr(v reflect.Value) uintptr {
 
 func (v Value) address(method string) held {
 	switch v.kind() {
-	case reflect.Chan, reflect.Map, reflect.Pointer, reflect.UnsafePointer:
+	case reflect.Chan, reflect.Map, reflect.Pointer:
 		return v.get()
+	case reflect.UnsafePointer:
+		return pick(v.get(), 1)
 	case reflect.Func, reflect.Slice:
 		return pick(v.get(), 0)
 	}
@@ -1524,6 +1542,8 @@ func deepEqual(x, y Value, visited map[visit]bool) bool {
 			}
 		}
 		return true
+	case reflect.UnsafePointer:
+		return x.address("") == y.address("")
 	case reflect.Interface, reflect.Pointer:
 		return deepEqual(in(Value_Elem(a)), in(Value_Elem(b)), visited)
 	case reflect.Struct:

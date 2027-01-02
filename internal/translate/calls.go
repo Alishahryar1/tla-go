@@ -118,8 +118,11 @@ func (g *generator) addCalls() {
 				return true
 			})
 
+			g.viewTexts(decl)
+
 			for _, call := range calls {
 				g.unsafeCall(call)
+				g.atomicPointerCall(call)
 			}
 		}
 	}
@@ -151,21 +154,27 @@ func (g *generator) unsafeCall(call *ast.CallExpr) {
 func (g *generator) typeOf(expr ast.Expr) types.Type { return g.pkg.TypesInfo.TypeOf(expr) }
 
 // resign changes the types of the parameters and of the result of the function that call
-// calls.
+// calls. Without a result, that is nil.
 func (g *generator) resign(call *ast.CallExpr, params []types.Type, result types.Type) {
 	vars := make([]*types.Var, len(params))
 	for i, typ := range params {
 		vars[i] = types.NewParam(token.NoPos, nil, "", typ)
 	}
 
-	results := types.NewTuple(types.NewParam(token.NoPos, nil, "", result))
+	var results *types.Tuple
+	if result != nil {
+		results = types.NewTuple(types.NewParam(token.NoPos, nil, "", result))
+	}
+
 	fun := g.pkg.TypesInfo.Types[call.Fun]
 	fun.Type = types.NewSignatureType(nil, nil, nil, types.NewTuple(vars...), results, false)
 	g.pkg.TypesInfo.Types[call.Fun] = fun
 
-	value := g.pkg.TypesInfo.Types[call]
-	value.Type = result
-	g.pkg.TypesInfo.Types[call] = value
+	if result != nil {
+		value := g.pkg.TypesInfo.Types[call]
+		value.Type = result
+		g.pkg.TypesInfo.Types[call] = value
+	}
 }
 
 // conversion returns the conversion of expr to typ, at the position of call.
@@ -173,10 +182,12 @@ func (g *generator) conversion(call *ast.CallExpr, typ types.Type, expr ast.Expr
 	name := &ast.Ident{NamePos: call.Pos(), Name: typ.String(), Obj: nil}
 
 	// Only the type checker can make a value that says that name is a type.
-	known, err := types.Eval(token.NewFileSet(), nil, token.NoPos, typ.String())
+	known, err := types.Eval(token.NewFileSet(), nil, token.NoPos, "int")
 	if err != nil {
 		panic(err)
 	}
+
+	known.Type = typ
 
 	converted := &ast.CallExpr{
 		Fun: name, Lparen: call.Lparen, Args: []ast.Expr{expr}, Ellipsis: token.NoPos, Rparen: call.Rparen,

@@ -364,6 +364,11 @@ func (c *compiler) hashCheck(cur *run, here spot, typ types.Type, key string) st
 		check = c.refuseIf(cur, times, why)
 	}
 
+	if pointers := c.uses.keysWithPointers(typ, key); len(pointers) > 0 {
+		why := c.unsupportedError(c.pos(here.instr), "a map key that holds an unsafe.Pointer")
+		check += c.refuseIf(cur, pointers, why)
+	}
+
 	conds := c.uses.unhashable(typ, key)
 	if len(conds) == 0 {
 		return check

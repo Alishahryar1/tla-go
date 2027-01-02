@@ -37,6 +37,12 @@ func (c *compiler) callUnsafe(cur *run, here spot, call *ssa.Call) (string, bool
 
 		return c.shareBytes(cur, bytes+"[1]", bytes+"[2]") + c.bind(cur, call, bytes+"[1]"), true
 	case unsafeSlice, unsafeString:
+		if len(args) == 1 { // see viewTexts
+			bytes := c.operand(cur, args[0], pos)
+
+			return c.shareBytes(cur, bytes+"[1]", bytes+"[2]") + c.bind(cur, call, bytes), true
+		}
+
 		addr, num := c.operand(cur, args[0], pos), c.count(cur, args[1], pos)
 		text := c.must(cur, here, "0 <= "+num, "unsafe."+name+": len out of range") +
 			c.must(cur, here, addr+" # 0 \\/ "+num+" = 0", "unsafe."+name+": ptr is nil and len is not zero")
@@ -72,17 +78,18 @@ func (c *compiler) checkShared(cur *run, pos token.Pos, typ types.Type, addr, nu
 	return fmt.Sprintf("IF %s\nTHEN %s\nELSE ", strings.Join(conds, " /\\ "), c.refuse(cur, why))
 }
 
-// convertUnsafe returns the value of a conversion of a pointer to an unsafe one, which is the
-// same address. Such an address is a number only for the system, as nothing else would do the
-// same with it as in Go.
+// convertUnsafe translates a conversion to or from an unsafe pointer, see layouts.go. An address is
+// a number only for the system, as nothing else would do the same with it as in Go.
 func (c *compiler) convertUnsafe(cur *run, inst *ssa.Convert) (string, bool) {
 	from, target := inst.X.Type(), inst.Type()
 
 	switch {
 	case isUnsafePointer(target) && isPointer(from):
-		return c.operand(cur, inst.X, c.pos(inst)), true
+		return c.bind(cur, inst, c.toUnsafe(cur, inst)), true
+	case isUnsafePointer(from) && isPointer(target):
+		return c.fromUnsafe(cur, inst), true
 	case isUnsafePointer(from) && isInt(target) && c.onlyForSystem(inst):
-		return c.fromInt("1"), true
+		return c.bind(cur, inst, c.fromInt("1")), true
 	default:
 		return "", false
 	}

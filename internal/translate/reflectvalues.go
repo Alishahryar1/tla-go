@@ -109,6 +109,10 @@ func (c *compiler) cast(cur *run, call *ssa.Call) string {
 	c.uses.clock.mixed = c.uses.clock.mixed || !c.mayWait()
 	c.uses.anyKind = true
 
+	if isUnsafePointer(call.Type()) { // of types that are not known
+		c.uses.pointed[0], c.uses.pointed[-1] = true, true
+	}
+
 	return c.bind(cur, call, c.operand(cur, call.Call.Args[0], c.pos(call)))
 }
 
@@ -187,7 +191,9 @@ func keyKindOf(typ types.Type) keyKind {
 		return anyKey
 	case isFloat(typ):
 		return floatKey
-	case anyCell(typ, func(typ types.Type) bool { return types.IsInterface(typ) || isFloat(typ) || isMoment(typ) }):
+	case anyCell(typ, func(typ types.Type) bool {
+		return types.IsInterface(typ) || isFloat(typ) || isMoment(typ) || isUnsafePointer(typ)
+	}):
 		return mixedKey
 	default:
 		return plainKey

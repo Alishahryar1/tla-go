@@ -38,9 +38,11 @@ type usage struct {
 	onlyInTables int // how many of the types only the tables for package reflect have
 
 	boxed map[int]bool // the numbers of types that are put in interfaces
-	open  openTypes
-	funcs []*ssa.Function
-	clock clockUse
+
+	pointed map[int]bool // the numbers of those of pointers that unsafe ones are made from
+	open    openTypes
+	funcs   []*ssa.Function
+	clock   clockUse
 
 	recovers  bool                        // whether a deferred call can stop a panic
 	exits     bool                        // whether a goroutine can call runtime.Goexit
@@ -69,7 +71,7 @@ func (u *usage) size() int {
 	}
 
 	num += len(u.globals) + len(u.types) - u.onlyInTables + len(u.boxed) + u.open.size()
-	num += len(u.funcs) + len(u.missing) + len(u.visible)
+	num += len(u.funcs) + len(u.missing) + len(u.visible) + len(u.pointed)
 
 	return num + u.clock.size()
 }
@@ -521,6 +523,7 @@ func newUsage(opts Options) *usage {
 	uses.boxed, uses.runes, uses.missing = map[int]bool{}, map[string]bool{}, map[string]bool{}
 	uses.visible, uses.noLending = map[*ssa.Parameter]bool{}, opts.EveryOrder
 	uses.made = map[int]bool{}
+	uses.pointed = map[int]bool{}
 	uses.wide, uses.unset = opts.Wide, opts.Unset
 	uses.clock.addLimits(opts.Limits)
 
