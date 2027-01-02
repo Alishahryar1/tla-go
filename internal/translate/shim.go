@@ -192,10 +192,8 @@ type importer struct {
 // that they all can.
 func neededBy(path string) []string {
 	switch path {
-	case pathLog:
+	case pathLog, pathSlog:
 		return []string{pathOS, pathSync}
-	case pathSlog:
-		return []string{pathOS}
 	case pathOS:
 		return []string{pathIO, pathSyscall}
 	case pathSignal:

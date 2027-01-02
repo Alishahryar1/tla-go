@@ -445,7 +445,7 @@ func (p *point) ways() int {
 // isWorthIt reports whether to guess that the program goes on from place to lead.
 func (c *compiler) isWorthIt(place, lead *point) bool {
 	return (c.formats || !place.startsFormat(lead)) && (c.logs || !makesLog(lead.block.Parent())) &&
-		!place.logsJSON(lead)
+		!place.logsRarely(lead)
 }
 
 // startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.
@@ -455,10 +455,19 @@ func (p *point) startsFormat(lead *point) bool {
 	return inPackage(lead.block.Parent(), pathFmt) && !inPackage(p.block.Parent(), pathFmt)
 }
 
-// logsJSON reports the same for package json, and those that belong to it, if a logger shows a
-// value with it. Few programs log values that it takes that for.
-func (p *point) logsJSON(lead *point) bool {
-	return inPackage(p.block.Parent(), shimPath+pathSlog) && strings.HasPrefix(packagePath(lead.block.Parent()), pathJSON)
+// logsRarely reports the same for what the replacement of slog leaves to others: numbers with a
+// fraction, texts with more than ASCII, and values that only package json, and those that belong to
+// it, know. Few programs log these.
+func (p *point) logsRarely(lead *point) bool {
+	if !inPackage(p.block.Parent(), shimPath+pathSlog) {
+		return false
+	}
+
+	function := lead.block.Parent()
+	path := packagePath(function)
+
+	return path == "strconv" || path == "internal/strconv" || strings.HasPrefix(path, pathJSON) ||
+		path == pathSlog && isLeftToSlog(function.Name())
 }
 
 // hasStep reports whether a goroutine can go on from the point.

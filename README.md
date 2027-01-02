@@ -244,7 +244,7 @@ the bug
 - **Texts of times** are as in Go, but that of a time from `time.Now` is without the reading
   of the monotonic clock, `m=`.
 - **Logs** that go to the terminal or nowhere cost little, as nobody in the program sees their
-  text. If a handler of `log/slog` writes to a file or a buffer, each line takes much longer.
+  text. If a handler of `log/slog` writes to a file or a buffer, each line takes longer.
 - **Times of files** can be a little before a time that the program read earlier, as on a real
   Linux, where they come from a clock that moves only every few milliseconds.
 - **Deadlines of contexts** make a check much slower if several contexts with

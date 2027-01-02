@@ -258,14 +258,14 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 }
 
 // onlyRetypes reports whether function is one without a body, in a replacement, that only
-// gives a pointer another type.
+// gives a pointer or a struct another type.
 func onlyRetypes(function *ssa.Function) bool {
 	if function == nil || !isShim(function) || len(function.Blocks) > 0 {
 		return false
 	}
 
 	switch function.Name() {
-	case "timerOf", "tickerOf", "asTimer", "asTicker", "loggerOf", "asText", "asJSON", "fileOf", "asFile":
+	case "timerOf", "tickerOf", "asTimer", "asTicker", "loggerOf", "asText", "asJSON", "recordOf", "fileOf", "asFile":
 		return true
 	default:
 		return false
