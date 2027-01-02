@@ -1,4 +1,4 @@
-Functions: makes makesAll removes removesOdd removesAll removesTree renames renamesOdd renamesOnto renamesTrees lists chunks rewinds listsGone listsOther entries infos moves movesOdd movesBack gone chmods chmodsOdd rights rightsToList rightsInside temps tempsOdd walks globs times timesMade timesMoved timesKept modified opened subtrees subtreesOdd readsFS sticky locks links copies copiesTwice
+Functions: makes makesAll removes removesOdd removesAll removesTree renames renamesOdd renamesOnto renamesTrees lists chunks rewinds listsGone listsOther entries infos moves movesOdd movesBack gone chmods chmodsOdd rights rightsToList rightsInside temps tempsOdd walks globs times timesMade timesMoved timesKept modified opened subtrees subtreesOdd readsFS sticky locks links copies copiesTwice shown
 -- programs --
 func sum(n int, s string) int { for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
 func must(err error) { if err != nil { panic(err) } }
@@ -56,3 +56,4 @@ func locks() int { n := 0; for range 2 { err := os.Mkdir("m1", 0o700); n = sum(n
 func links() int { put("n1/", "n1/a"); p, err := filepath.EvalSymlinks("n1/../n1/a"); must(err); q, err := filepath.Abs("n1"); must(err); _, e1 := filepath.EvalSymlinks("n1/no"); return sum(0, p+below(q, start)+text(e1)) }
 func copies() int { put("r1/", "r1/a", "r1/d/", "r1/d/b"); must(os.Chmod("r1/a", 0o500)); n := sum(0, text(os.CopyFS("s1", os.DirFS("r1")))+has("s1/a", "s1/d/b", "s1/d")); b, err := os.ReadFile("s1/d/b"); must(err); i, err := os.Stat("s1/a"); must(err); return sum(n, string(b)+i.Mode().String()) }
 func copiesTwice() int { put("t1/", "t1/a", "u1/", "u1/a"); return sum(0, text(os.CopyFS("u1/", os.DirFS("t1")))+text(os.CopyFS("u1", os.DirFS("no")))+text(os.CopyFS("u1/a", os.DirFS("t1")))) }
+func shown() int { defer os.Unsetenv("PWD"); defer os.Chdir(start); put("v1/", "v1/a/"); must(os.Chdir("v1/a")); n := 0; for _, dir := range []string{"", "a", start + "/v1/a/", start + "//v1/./a", start + "/v1", "/no"} { must(os.Setenv("PWD", dir)); w, err := os.Getwd(); n = sum(n, below(w, start)+text(err)) }; return n }

@@ -505,26 +505,37 @@ func File_Chdir(f *os.File) error {
 	return errorOf(own, "chdir", atomicFileChdir(own))
 }
 
-func atomicGetwd() (dir string, ok bool) {
-	if work == nil {
-		return "/", true
+// atomicGetwd returns what PWD says, if that is right, like the original. That takes more steps,
+// but as there are no links, others cannot change the result in between: both are the same path.
+func atomicGetwd() (dir, failedOp string, err syscall.Errno) {
+	if i := indexOf("PWD"); i >= 0 {
+		if dir := environment[i][len("PWD="):]; dir != "" && dir[0] == '/' {
+			here, err := lookUp(".")
+			if err != 0 {
+				return "", "stat", err
+			}
+			if there, err := lookUp(dir); err == 0 && here == there {
+				return dir, "", 0
+			}
+		}
 	}
-	return pathOf(work)
+	if work == nil {
+		return "/", "", 0
+	}
+	path, ok := pathOf(work)
+	if !ok {
+		return "", "getwd", syscall.ENOENT
+	}
+	return path, "", 0
 }
 
 func Getwd() (dir string, err error) {
-	if dir := Getenv("PWD"); dir != "" && dir[0] == '/' { // the original uses it if it is right
-		_, err, here := atomicStat(".")
-		if err != 0 {
-			return "", failed("stat", ".", err)
-		}
-		if _, err, there := atomicStat(dir); err == 0 && here == there {
-			return dir, nil
-		}
-	}
-	dir, ok := atomicGetwd()
-	if !ok {
-		return "", NewSyscallError("getwd", syscall.ENOENT)
+	dir, op, code := atomicGetwd()
+	switch op {
+	case "stat":
+		return "", failed(op, ".", code)
+	case "getwd":
+		return "", NewSyscallError(op, code)
 	}
 	return dir, nil
 }
