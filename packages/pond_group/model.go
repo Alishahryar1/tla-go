@@ -10,7 +10,7 @@ var errTask = errors.New("task")
 
 // Model runs a group of tasks of which one fails.
 //
-// want 5240 states
+// want 4553 states
 //
 //tla:model
 func Model() {

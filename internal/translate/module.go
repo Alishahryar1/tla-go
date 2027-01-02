@@ -201,6 +201,7 @@ type module struct {
 	steps      []*step
 	crashes    []string // the pcs at which the program has crashed
 	goFirst    []string // the pcs at which a goroutine goes on before the others do
+	goRound    []string // those at which it does so until it has started many rounds of loops
 	invariants strings.Builder
 	names      map[string]string // the Go names of the invariants by their names in the model
 	config     strings.Builder
@@ -219,7 +220,7 @@ func (p *Package) newModule(model *ssa.Function, uses *usage, opts Options) *mod
 	mod.start = append([]string{fmt.Sprintf("[pc |-> %q]", mod.first.pc)}, comp.initFrames()...)
 
 	mod.addSteps(opts)
-	mod.goFirst = mod.firstPcs(opts.EveryOrder, len(p.Invariants))
+	mod.findFirst(opts.EveryOrder, len(p.Invariants))
 
 	for _, step := range mod.steps {
 		step.forgets = opts.EveryOrder
@@ -291,10 +292,12 @@ const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 \* goroutine it handed a value to, if any. It only explains traces, so View
 \* leaves it out of what makes two states different.
 \* touched[g] is the memory that goroutine g accessed since it last synchronized.
-VARIABLES stacks, mem, touched, action
+\* laps[g] is how many rounds of loops it has started since then, or since others had their turn.
+VARIABLES stacks, mem, touched, laps, action
 
-vars == <<stacks, mem, touched, action>>
+vars == <<stacks, mem, touched, laps, action>>
 
+MostRounds == ` + mostRoundsText + `
 PartSize == 1048576
 FirstPart == 1073741824
 Address(part, cell) == IF part = 1 THEN cell ELSE FirstPart + (part - 2) * PartSize + cell - 1
@@ -375,6 +378,7 @@ Init ==
   /\ mem = <<%s>>
   /\ stacks = <<%s>>
   /\ touched = <<{}>>
+  /\ laps = <<0>>
   /\ action = <<0, "", 0, 0>>
   /\ TLCSet(1, {})
 
@@ -435,7 +439,7 @@ func (m *module) writeNext(out *strings.Builder) {
 	fmt.Fprintf(out, "  /\\ \\A g \\in Goroutines : Running(g) => Last(stacks[g]).pc \\in {%s}\n",
 		strings.Join(idle, ", "))
 	out.WriteString("  /\\ UNCHANGED vars\n\n")
-	writeFirst(out, m.goFirst)
+	m.writeFirst(out)
 	out.WriteString("Next == NoStop /\\\n  \\/ \\E g \\in Turns :\n       /\\ Running(g)\n")
 
 	out.WriteString("       /\\ Step(g)\n  \\/ Finished\n\n")
@@ -460,7 +464,8 @@ func (s *step) write(out *strings.Builder) {
 		fmt.Fprintf(out, "      next(pick) ==\n        %s\n  IN\n  /\\ f.pc = %q\n", indentBy(stepMargin, s.next), s.pc)
 		fmt.Fprintf(out, "  /\\ \\E pick \\in %s :\n       LET new == next(pick) IN\n", s.picks)
 		out.WriteString("       /\\ mem' = new.mem\n       /\\ stacks' = [stacks EXCEPT ![g] = new.stack]\n")
-		fmt.Fprintf(out, "       /\\ touched' = %s\n       /\\ action' = <<g, %q, pick, 0>>\n\n", s.touch(""), s.pc)
+		fmt.Fprintf(out, "       /\\ touched' = %s\n       /\\ laps' = %s\n", s.touch(""), s.round(""))
+		fmt.Fprintf(out, "       /\\ action' = <<g, %q, pick, 0>>\n\n", s.pc)
 	default:
 		s.writeSingle(out)
 	}
@@ -468,9 +473,9 @@ func (s *step) write(out *strings.Builder) {
 
 // writeSingle writes a step that can go only one way.
 func (s *step) writeSingle(out *strings.Builder) {
-	stacks, touched := "[stacks EXCEPT ![g] = next.stack]", s.touch("")
+	stacks, touched, laps := "[stacks EXCEPT ![g] = next.stack]", s.touch(""), s.round("")
 	if s.Op == Exit { // the program has no goroutines any more
-		stacks, touched = noFrames, emptyTuple
+		stacks, touched, laps = noFrames, emptyTuple, emptyTuple
 	}
 
 	if s.born != "" {
@@ -486,8 +491,9 @@ func (s *step) writeSingle(out *strings.Builder) {
 		fmt.Fprintf(out, "  /\\ %s\n", s.guard)
 	}
 
-	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ action' = <<g, %q, 0, 0>>\n\n",
-		stacks, touched, s.pc)
+	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ laps' = %s\n",
+		stacks, touched, laps)
+	fmt.Fprintf(out, "  /\\ action' = <<g, %q, 0, 0>>\n\n", s.pc)
 }
 
 // access returns an access to count cells of memory from addr on, as TLA+.

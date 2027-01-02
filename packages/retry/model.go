@@ -15,7 +15,7 @@ var errFailed = errors.New("failed")
 
 // Model retries, after random delays, until it succeeds or its context is canceled.
 //
-// want 247 states
+// want 216 states
 //
 //tla:model
 func Model() {

@@ -5,7 +5,7 @@ import "github.com/gammazero/workerpool"
 
 // Model has one worker, which must run the tasks in order.
 //
-// want 5996 states
+// want 5954 states
 //
 //tla:model
 func Model() {

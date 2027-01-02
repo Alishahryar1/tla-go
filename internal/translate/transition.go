@@ -16,6 +16,7 @@ type step struct {
 	addr  string // what an operation on memory uses
 
 	accesses []string // to memory, see access
+	counted  bool     // whether it adds to laps, see orders.go
 	forgets  bool     // whether touched leaves out the accesses, see Options.EveryOrder
 	born     string   // first state of the started goroutine, if any
 	next     string   // new state of the goroutine and of memory

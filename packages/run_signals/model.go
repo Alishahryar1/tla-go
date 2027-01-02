@@ -11,7 +11,7 @@ import (
 
 // Model runs a worker until a signal arrives.
 //
-// want 1278 states
+// want 948 states
 //
 //tla:model
 func Model() {

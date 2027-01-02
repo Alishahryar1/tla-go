@@ -22,9 +22,10 @@ import (
 //
 // Some steps still take turns with those of the other goroutines:
 //
-//   - Those that start another round of a loop, unless it surely ends. Otherwise it could
-//     keep the others from running forever, and TLC would not find what they do wrong.
-//     For the same reason, so do all steps of a goroutine with many calls on its stack.
+//   - Every so often, those that start another round of a loop, unless it surely ends. Otherwise
+//     it could keep the others from running forever, and TLC would not find what they do wrong.
+//     So the variable laps counts them for each goroutine, since it last synchronized. For the
+//     same reason, all steps of a goroutine with many calls on its stack take turns.
 //   - Those that an invariant can notice, which are all that write to memory.
 
 // plainOps are the operations that do not synchronize, though others may notice them.
@@ -38,22 +39,24 @@ func plainOps() []Op {
 // isPlain reports whether the step does not synchronize.
 func (s *step) isPlain() bool { return s.Op.isOneOf(plainOps()...) && s.kind != finish }
 
-// firstPcs returns the pcs of the steps that go before those of other goroutines.
-func (m *module) firstPcs(everyOrder bool, invariants int) []string {
+// findFirst finds the steps that go before those of other goroutines.
+func (m *module) findFirst(everyOrder bool, invariants int) {
 	if everyOrder {
-		return nil
+		return
 	}
-
-	var pcs []string
 
 	for _, step := range m.steps {
 		noticed := invariants > 0 && step.Op.isOneOf(writeOps()...)
-		if step.isPlain() && !step.repeats && !noticed {
-			pcs = append(pcs, step.pc)
+
+		switch {
+		case !step.isPlain() || noticed:
+		case step.repeats:
+			step.counted = true
+			m.goRound = append(m.goRound, step.pc)
+		default:
+			m.goFirst = append(m.goFirst, step.pc)
 		}
 	}
-
-	return pcs
 }
 
 // writeOps are the plain operations that change memory.
@@ -71,6 +74,8 @@ Remember(old, new) ==
       end == CHOOSE n \in {a[1] + a[2] : a \in near} : \A a \in near : a[1] + a[2] <= n
       joined == <<first, end - first, new[3], FALSE>>
   IN {a \in old : ~Tells(joined, a)} \cup {joined}
+\* The variable laps after goroutine g has started another round of a loop.
+AnotherRound(g) == IF Len(stacks) = 1 THEN laps ELSE [laps EXCEPT ![g] = (@ + 1) % (MostRounds + 1)]
 
 `
 
@@ -97,24 +102,54 @@ func (s *step) touch(partner string) string {
 	}
 }
 
+// round returns the new value of laps after the step, like touch.
+func (s *step) round(partner string) string {
+	switch {
+	case s.counted:
+		return "AnotherRound(g)"
+	case s.alone || s.isPlain():
+		return "laps"
+	case partner != "":
+		return fmt.Sprintf("[laps EXCEPT ![g] = 0, ![%s] = 0]", partner)
+	case s.born != "":
+		return "Append([laps EXCEPT ![g] = 0], 0)"
+	default:
+		return "[laps EXCEPT ![g] = 0]"
+	}
+}
+
+// mostRoundsText is how many rounds of loops a goroutine may start before the others have their turn.
+// Most loops have fewer. If two goroutines take turns in each of n rounds, there are n*n states.
+const mostRoundsText = "50"
+
 // maxAhead is how many calls deep a goroutine may be to go before the others. Few programs get
 // there, except for those whose recursion does not end.
 const maxAhead = 100
 
 // writeFirst writes which goroutines can run next.
-func writeFirst(out *strings.Builder, pcs []string) {
-	quoted := make([]string, len(pcs))
-	for i, pc := range pcs {
-		quoted[i] = strconv.Quote(pc)
-	}
-
+func (m *module) writeFirst(out *strings.Builder) {
 	fmt.Fprintf(out, `\* Where the order of the next step and those of other goroutines does not matter. A
-\* goroutine that is at one of these goes on, and the others wait.
+\* goroutine that is at one of these goes on, and the others wait. That is so for those that start
+\* another round of a loop only until there have been many.
 First == {%s}
-GoesFirst(g) == Running(g) /\ Last(stacks[g]).pc \in First /\ Len(stacks[g]) <= %d
+Rounds == {%s}
+GoesFirst(g) ==
+  /\ Running(g)
+  /\ Last(stacks[g]).pc \in First \/ (Last(stacks[g]).pc \in Rounds /\ laps[g] < MostRounds)
+  /\ Len(stacks[g]) <= %d
 Turns ==
   LET first == {g \in Goroutines : GoesFirst(g)}
   IN IF first = {} THEN Goroutines ELSE {CHOOSE g \in first : \A h \in first : g <= h}
 
-`, strings.Join(quoted, ", "), maxAhead)
+`, inQuotes(m.goFirst), inQuotes(m.goRound), maxAhead)
+}
+
+// inQuotes returns the elements of the set of all texts.
+func inQuotes(texts []string) string {
+	all := make([]string, len(texts))
+	for i, text := range texts {
+		all[i] = strconv.Quote(text)
+	}
+
+	return strings.Join(all, ", ")
 }
