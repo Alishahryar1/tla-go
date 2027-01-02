@@ -284,11 +284,16 @@ func hasOnlyValues(typ types.Type) bool {
 
 // formatsItself reports whether fmt may call methods of a value.
 func formatsItself(typ types.Type) bool {
+	return hasAnyOf(typ, formatMethods())
+}
+
+func formatMethods() []string { return []string{"Error", stringMethod, "GoString", methodFormat} }
+
+// hasAnyOf reports whether values of type typ have a method with one of these names.
+func hasAnyOf(typ types.Type, names []string) bool {
 	methods := types.NewMethodSet(typ)
 
-	return slices.ContainsFunc([]string{"Error", stringMethod, "GoString", methodFormat}, func(name string) bool {
-		return methods.Lookup(nil, name) != nil
-	})
+	return slices.ContainsFunc(names, func(name string) bool { return methods.Lookup(nil, name) != nil })
 }
 
 // isTerminal reports whether val is os.Stdout or os.Stderr as the writer of a call of

@@ -54,10 +54,27 @@ func asJSON(h *JSONHandler) *slog.JSONHandler
 // boxAs returns v with the type of the package that has this name instead of its own.
 func boxAs(name string, v any) any
 
-// typeName returns the name of the type of what v holds. The translator knows it, and
-// basicText, which fails if v holds no number, string or boolean.
+// typeName returns the name of the type of what v holds. The translator knows it, and isFlat, which
+// reports whether v has nothing but numbers, strings and booleans in it, and no methods that
+// give a text. isFlatJSON does so for JSON.
 func typeName(v any) string
-func basicText(v any) string
+func isFlat(v any) bool
+func isFlatJSON(v any) bool
+
+// isSpecial is that of package errors.
+func isSpecial(v any) bool
+
+// sprintf is fmt.Sprintf, and marshal is json.Marshal. They have much code, which the translator
+// looks at only once a program gets there.
+func sprintf(format string, args ...any) string
+func marshal(v any) ([]byte, error)
+
+// appendsText reports whether a handler for text prefers the method AppendText to MarshalText,
+// as from Go 1.27 on, and appendsJSON whether package json does. marshalsTo reports whether v has
+// the method that package json prefers to all others then. The translator knows them.
+func appendsText() bool
+func appendsJSON() bool
+func marshalsTo(v any) bool
 
 // nowhere is the kind of a writer whose text nobody in the program sees.
 const nowhere = "io.discard"
@@ -199,26 +216,58 @@ func showText(v any) {
 		showPart(v.Value)
 	case slog.Value:
 		showPart(v)
-	case interface{ MarshalText() ([]byte, error) }:
-		v.MarshalText()
 	default:
-		print_Text(v)
+		if isFlat(v) || !marshalsText(v, appendsText()) {
+			print_Text(v)
+		}
 	}
 }
 
-// print_Text calls the methods that %v does, of a value that is not from this package.
+// marshalsText calls the method that encodes v as text, if it has one.
+func marshalsText(v any, appends bool) bool {
+	if v, ok := v.(interface{ AppendText(b []byte) ([]byte, error) }); ok && appends {
+		v.AppendText(nil)
+		return true
+	}
+	if v, ok := v.(interface{ MarshalText() ([]byte, error) }); ok {
+		v.MarshalText()
+		return true
+	}
+	return false
+}
+
+// print_Text does what %+v does with a value that is not from this package.
 func print_Text(v any) {
+	if v == nil || isFlat(v) || onlyReads(v) {
+		return
+	}
+	if isSpecial(v) {
+		sprintf("%+v", v)
+		return
+	}
 	switch v := v.(type) {
-	case nil:
 	case error:
 		v.Error()
 	case interface{ String() string }:
 		v.String()
+	default:
+		sprintf("%+v", v)
+	}
+}
+
+// onlyReads reads v if it is a common slice of simple values. It reports whether it did.
+func onlyReads(v any) bool {
+	switch v := v.(type) {
 	case []byte:
 		look(v)
+	case []int:
+		look(v)
+	case []string:
+		look(v)
 	default:
-		basicText(v)
+		return false
 	}
+	return true
 }
 
 // look reads the elements of s. The translator does so in one step.
@@ -236,18 +285,22 @@ func showPart(v slog.Value) {
 	}
 }
 
-// showJSON does so for JSON, which has all that v points to. It knows only simple values.
+// showJSON does so for JSON. It leaves all but simple values to package json.
 func showJSON(v any) {
 	defer func() { recover() }()
+	if appendsJSON() && marshalsTo(v) {
+		marshal(v)
+		return
+	}
 	switch v := v.(type) {
 	case nil, *slog.Source, slog.Level, slog.Kind:
 	case interface{ MarshalJSON() ([]byte, error) }:
 		v.MarshalJSON()
 	case error:
 		v.Error()
-	case interface{ MarshalText() ([]byte, error) }:
-		v.MarshalText()
 	default:
-		basicText(v)
+		if !isFlatJSON(v) && !onlyReads(v) && !marshalsText(v, appendsJSON()) {
+			marshal(v)
+		}
 	}
 }

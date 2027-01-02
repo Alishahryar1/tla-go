@@ -246,8 +246,6 @@ func (c *compiler) timerCall(cur *run, here spot, call *ssa.Call, name string) (
 		return c.nilCheck(cur, here, call.Call.Args[0], arg) + c.bind(cur, call, arg), true
 	case "keepsValues":
 		return c.bind(cur, call, boolean(c.pkg.oldTimers)), true
-	case "isHeard":
-		return c.bind(cur, call, boolean(c.pkg.heard)), true
 	case "fill":
 		return c.fill(cur, arg), true
 	case "drain":

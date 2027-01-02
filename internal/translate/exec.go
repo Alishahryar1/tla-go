@@ -511,7 +511,9 @@ func (c *compiler) callNumber(cur *run, inst *ssa.Call) (string, bool) {
 func (c *compiler) callShim(cur *run, here spot, inst *ssa.Call, name string) (string, bool) {
 	arg := func() string { return c.operand(cur, inst.Call.Args[0], c.pos(inst)) }
 
-	for _, translate := range []func(*run, *ssa.Call, string) (string, bool){c.callText, c.callMath, c.callReflect} {
+	for _, translate := range []func(*run, *ssa.Call, string) (string, bool){
+		c.callText, c.callMath, c.callReflect, c.callLog,
+	} {
 		if text, ok := translate(cur, inst, name); ok {
 			return text, true
 		}

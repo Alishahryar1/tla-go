@@ -35,7 +35,10 @@ func inReflect(function *ssa.Function) bool {
 }
 
 // inPackage reports whether function is in the package at path.
-func inPackage(function *ssa.Function, path string) bool {
+func inPackage(function *ssa.Function, path string) bool { return packagePath(function) == path }
+
+// packagePath returns the path of the package of function, if it has one.
+func packagePath(function *ssa.Function) string {
 	if function.Origin() != nil {
 		function = function.Origin()
 	}
@@ -44,7 +47,11 @@ func inPackage(function *ssa.Function, path string) bool {
 		function = function.Parent()
 	}
 
-	return function.Pkg != nil && function.Pkg.Pkg.Path() == path
+	if function.Pkg == nil {
+		return ""
+	}
+
+	return function.Pkg.Pkg.Path()
 }
 
 // reflectText returns what a step in the replacement of reflect does.
