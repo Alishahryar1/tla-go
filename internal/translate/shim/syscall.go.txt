@@ -38,9 +38,6 @@ func Signal_String(s syscall.Signal) string { return signalText(int(s)) }
 
 func Errno_Error(e syscall.Errno) string { return errnoText(int(e)) }
 
-// systemText returns the text of an error that is not in the table of the package.
-func systemText(num int) string { return "errno " + itoa(num) }
-
 func Errno_Is(e syscall.Errno, target error) bool {
 	switch target {
 	case oserror.ErrPermission:

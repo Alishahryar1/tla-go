@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -17,7 +18,17 @@ import (
 // that is not released, such as "devel go1.28-0a1b2c3d".
 var language = regexp.MustCompile(`\bgo1\.\d+`)
 
-var errNoVersion = errors.New("unknown version of Go")
+var (
+	errNoVersion = errors.New("unknown version of Go")
+	errSystem    = errors.New("only code for Linux can be checked, on any system: unset GOOS")
+)
+
+// system is the one that programs run on in models, whatever this one is. So the same code gives
+// the same result on all computers, and it is the system that most programs in Go are for.
+const system = "linux"
+
+// environment returns what the go command needs to read code for that system.
+func environment() []string { return append(os.Environ(), "GOOS="+system) }
 
 // settings are those of the go command for a module.
 type settings struct {
@@ -31,6 +42,10 @@ func buildFlags(tags string) []string { return []string{"-tags=" + tags} }
 // settingsIn returns the settings for the module in dir.
 func settingsIn(ctx context.Context, dir string) (settings, error) {
 	var found settings
+
+	if chosen := os.Getenv("GOOS"); chosen != "" && chosen != system {
+		return found, fmt.Errorf("GOOS=%s: %w", chosen, errSystem)
+	}
 
 	cmd := exec.CommandContext(ctx, "go", "env", "GOVERSION", "GOFLAGS")
 	cmd.Dir = dir

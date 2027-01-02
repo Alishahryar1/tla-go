@@ -9,11 +9,10 @@ import (
 	"github.com/Alishahryar1/tla-go/internal/translate"
 )
 
-// TestTerminal checks that programs run without a terminal, on Linux. They ask the system
+// TestTerminal checks that programs run without a terminal. They ask the system
 // about it, often with functions in assembly that jump to those of package syscall.
 func TestTerminal(t *testing.T) {
 	shard.Select(t)
-	t.Setenv("GOOS", "linux")
 	t.Setenv("GOARCH", "amd64")
 
 	const header = `package p

@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"runtime"
 	"sync"
 	"time"
 )
@@ -17,7 +16,6 @@ var x, seen int
 var wg sync.WaitGroup
 var _ = errors.Is
 var _ fs.FileInfo
-var _ = runtime.GOOS
 var _ = log.Print
 func changed(name string) time.Time { i, err := os.Stat(name); must(err); return i.ModTime() }
 func must(err error) { if err != nil { panic(err) } }
@@ -152,10 +150,10 @@ func model() { must(os.WriteFile("a", []byte("a"), 0o600)); t := changed("a"); m
 //want panic: later
 //tla:model
 func model() { t := time.Now(); must(os.WriteFile("a", nil, 0o600)); if changed("a").After(t) { panic("later") } }
--- a change is earlier than the clock before, unless on Windows --
+-- a change is earlier than the clock before --
 //want panic: earlier
 //tla:model
-func model() { t := time.Now(); must(os.WriteFile("a", nil, 0o600)); if changed("a").Before(t) || runtime.GOOS == "windows" { panic("earlier") } }
+func model() { t := time.Now(); must(os.WriteFile("a", nil, 0o600)); if changed("a").Before(t) { panic("earlier") } }
 -- a change long after another --
 //want ok
 //tla:model

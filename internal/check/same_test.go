@@ -108,6 +108,7 @@ func (f *functions) runInGo(t *testing.T) {
 	cmd := exec.CommandContext(t.Context(), "go", "run", ".")
 	main := program{name: "main", text: text, others: f.others}
 	cmd.Dir = main.write(t)
+	cmd.Env = append(cmd.Environ(), "GOOS=linux") // on other systems, this needs go_linux_amd64_exec, see go help run
 
 	out, err := cmd.CombinedOutput()
 	if err != nil {
