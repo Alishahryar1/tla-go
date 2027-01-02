@@ -292,10 +292,10 @@ const header = `EXTENDS Integers, Sequences, FiniteSets, TLC
 \* goroutine it handed a value to, if any. It only explains traces, so View
 \* leaves it out of what makes two states different.
 \* touched[g] is the memory that goroutine g accessed since it last synchronized.
-\* rounds[g] is how many rounds of loops it has started since then, or since others had their turn.
-VARIABLES stacks, mem, touched, rounds, action
+\* laps[g] is how many rounds of loops it has started since then, or since others had their turn.
+VARIABLES stacks, mem, touched, laps, action
 
-vars == <<stacks, mem, touched, rounds, action>>
+vars == <<stacks, mem, touched, laps, action>>
 
 MostRounds == ` + mostRoundsText + `
 PartSize == 1048576
@@ -378,7 +378,7 @@ Init ==
   /\ mem = <<%s>>
   /\ stacks = <<%s>>
   /\ touched = <<{}>>
-  /\ rounds = <<0>>
+  /\ laps = <<0>>
   /\ action = <<0, "", 0, 0>>
   /\ TLCSet(1, {})
 
@@ -464,7 +464,7 @@ func (s *step) write(out *strings.Builder) {
 		fmt.Fprintf(out, "      next(pick) ==\n        %s\n  IN\n  /\\ f.pc = %q\n", indentBy(stepMargin, s.next), s.pc)
 		fmt.Fprintf(out, "  /\\ \\E pick \\in %s :\n       LET new == next(pick) IN\n", s.picks)
 		out.WriteString("       /\\ mem' = new.mem\n       /\\ stacks' = [stacks EXCEPT ![g] = new.stack]\n")
-		fmt.Fprintf(out, "       /\\ touched' = %s\n       /\\ rounds' = %s\n", s.touch(""), s.round(""))
+		fmt.Fprintf(out, "       /\\ touched' = %s\n       /\\ laps' = %s\n", s.touch(""), s.round(""))
 		fmt.Fprintf(out, "       /\\ action' = <<g, %q, pick, 0>>\n\n", s.pc)
 	default:
 		s.writeSingle(out)
@@ -473,9 +473,9 @@ func (s *step) write(out *strings.Builder) {
 
 // writeSingle writes a step that can go only one way.
 func (s *step) writeSingle(out *strings.Builder) {
-	stacks, touched, rounds := "[stacks EXCEPT ![g] = next.stack]", s.touch(""), s.round("")
+	stacks, touched, laps := "[stacks EXCEPT ![g] = next.stack]", s.touch(""), s.round("")
 	if s.Op == Exit { // the program has no goroutines any more
-		stacks, touched, rounds = noFrames, emptyTuple, emptyTuple
+		stacks, touched, laps = noFrames, emptyTuple, emptyTuple
 	}
 
 	if s.born != "" {
@@ -491,8 +491,8 @@ func (s *step) writeSingle(out *strings.Builder) {
 		fmt.Fprintf(out, "  /\\ %s\n", s.guard)
 	}
 
-	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ rounds' = %s\n",
-		stacks, touched, rounds)
+	fmt.Fprintf(out, "  /\\ mem' = next.mem\n  /\\ stacks' = %s\n  /\\ touched' = %s\n  /\\ laps' = %s\n",
+		stacks, touched, laps)
 	fmt.Fprintf(out, "  /\\ action' = <<g, %q, 0, 0>>\n\n", s.pc)
 }
 

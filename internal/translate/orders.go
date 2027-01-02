@@ -24,7 +24,7 @@ import (
 //
 //   - Every so often, those that start another round of a loop, unless it surely ends. Otherwise
 //     it could keep the others from running forever, and TLC would not find what they do wrong.
-//     So the variable rounds counts them for each goroutine, since it last synchronized. For the
+//     So the variable laps counts them for each goroutine, since it last synchronized. For the
 //     same reason, all steps of a goroutine with many calls on its stack take turns.
 //   - Those that an invariant can notice, which are all that write to memory.
 
@@ -74,8 +74,8 @@ Remember(old, new) ==
       end == CHOOSE n \in {a[1] + a[2] : a \in near} : \A a \in near : a[1] + a[2] <= n
       joined == <<first, end - first, new[3], FALSE>>
   IN {a \in old : ~Tells(joined, a)} \cup {joined}
-\* The variable rounds after goroutine g has started another round of a loop.
-AnotherRound(g) == IF Len(stacks) = 1 THEN rounds ELSE [rounds EXCEPT ![g] = (@ + 1) % (MostRounds + 1)]
+\* The variable laps after goroutine g has started another round of a loop.
+AnotherRound(g) == IF Len(stacks) = 1 THEN laps ELSE [laps EXCEPT ![g] = (@ + 1) % (MostRounds + 1)]
 
 `
 
@@ -102,19 +102,19 @@ func (s *step) touch(partner string) string {
 	}
 }
 
-// round returns the new value of rounds after the step, like touch.
+// round returns the new value of laps after the step, like touch.
 func (s *step) round(partner string) string {
 	switch {
 	case s.counted:
 		return "AnotherRound(g)"
 	case s.alone || s.isPlain():
-		return "rounds"
+		return "laps"
 	case partner != "":
-		return fmt.Sprintf("[rounds EXCEPT ![g] = 0, ![%s] = 0]", partner)
+		return fmt.Sprintf("[laps EXCEPT ![g] = 0, ![%s] = 0]", partner)
 	case s.born != "":
-		return "Append([rounds EXCEPT ![g] = 0], 0)"
+		return "Append([laps EXCEPT ![g] = 0], 0)"
 	default:
-		return "[rounds EXCEPT ![g] = 0]"
+		return "[laps EXCEPT ![g] = 0]"
 	}
 }
 
@@ -135,7 +135,7 @@ First == {%s}
 Rounds == {%s}
 GoesFirst(g) ==
   /\ Running(g)
-  /\ Last(stacks[g]).pc \in First \/ (Last(stacks[g]).pc \in Rounds /\ rounds[g] < MostRounds)
+  /\ Last(stacks[g]).pc \in First \/ (Last(stacks[g]).pc \in Rounds /\ laps[g] < MostRounds)
   /\ Len(stacks[g]) <= %d
 Turns ==
   LET first == {g \in Goroutines : GoesFirst(g)}
