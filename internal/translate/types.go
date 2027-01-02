@@ -38,6 +38,7 @@ const (
 	pathJSON    = "encoding/json"
 	pathUnsafe  = "unsafe"
 	pathOS      = "os"
+	pathFS      = "io/fs"
 	pathStrings = "strings"
 	pathSort    = "sort"
 	pathBytes   = "bytes"

@@ -133,7 +133,7 @@ func (p *Package) parseShim(path string, gen *generator) ([]*ast.File, error) {
 	}
 
 	if path == pathOS {
-		names = append(names, "os_files")
+		names = append(names, "os_files", "os_directories")
 	}
 
 	files := make([]*ast.File, 0, len(names)+1)
@@ -190,7 +190,7 @@ func neededBy(path string) []string {
 	case pathLog, pathSlog:
 		return []string{pathOS, pathSync}
 	case pathOS:
-		return []string{pathIO, pathSyscall}
+		return []string{pathFS, pathIO, pathSyscall}
 	case pathSignal:
 		return []string{pathContext, pathOS, pathRuntime, pathSyscall}
 	case pathSyscall:
@@ -334,9 +334,18 @@ func isAtomic(function *ssa.Function) bool {
 // shownStep is what a function of a replacement that runs in one step does.
 type shownStep struct{ function, text string }
 
-// changesFile reports whether the step of this name can change a file, at some time.
-func changesFile(name string) bool {
-	return slices.Contains([]string{"atomicOpen", "atomicWrite", "atomicTruncate", "atomicTruncatePath"}, name)
+// changesFile reports whether the step that function does can change a file, at some time.
+func changesFile(function *ssa.Function) bool {
+	for _, block := range function.Blocks {
+		for _, instr := range block.Instrs {
+			call, ok := instr.(*ssa.Call)
+			if ok && call.Call.StaticCallee() != nil && call.Call.StaticCallee().Name() == "changeTime" {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func fileSteps() []shownStep {
@@ -353,6 +362,23 @@ func fileSteps() []shownStep {
 		{"atomicStat", "look at a file"},
 		{"atomicFileStat", "look at a file"},
 		{"atomicNumber", "Fd of a file"},
+		{"atomicMkdir", "make a directory"},
+		{"atomicUnlink", "remove a file"},
+		{"atomicRmdir", "remove a directory"},
+		{"atomicUnlinkAt", "remove a file"},
+		{"atomicRmdirAt", "remove a directory"},
+		{"atomicNamesAt", "list a directory"},
+		{"atomicRename", "rename a file"},
+		{"atomicChdir", "change the working directory"},
+		{"atomicFileChdir", "change the working directory"},
+		{"atomicGetwd", "ask for the working directory"},
+		{"atomicChmod", "change the mode of a file"},
+		{"atomicFileChmod", "change the mode of a file"},
+		{"atomicList", "list a directory"},
+		{"atomicKeep", "keep the list of a directory"},
+		{"atomicTake", "read the list of a directory"},
+		{"atomicOpenTemp", "make a temporary file"},
+		{"atomicMkdirTemp", "make a temporary directory"},
 	}
 }
 

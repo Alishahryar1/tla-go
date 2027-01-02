@@ -171,7 +171,7 @@ same code gives the same result. These inputs are optional:
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Everything. The file and line in a text are always the same                                                                                                                                                     |                                                 |
 | `log/slog`        | Everything                                                                                                                                                                                                      | Methods that encode JSON, of parts of values    |
-| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`, `Chtimes`. `Stdout` and `Stderr`, and `Stdin` if unread. If they are terminals                           | Directories, renaming and deleting              |
+| `os`              | `Exit`, `Args`, environment variables, errors, files, directories, temporary files, `DirFS`, `CopyFS`. `Stdout` and `Stderr`, and `Stdin` if unread. If they are terminals                                      | Links, owners, pipes, `Root`                    |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `net`             | Addresses, networks, `SplitHostPort`, `Pipe`, errors, and all of `net/netip` and `net/url`                                                                                                                      | Real connections, looking up names              |
@@ -226,8 +226,8 @@ the bug
   status, such as that of `log.Fatal`, is reported like a panic.
 - **Package initialization** runs only the code that sets what the model uses.
 - **Environment variables** are a part of the scenario. There are none at the start, so set
-  what the code needs with `os.Setenv` in the model. The working directory is the root
-  directory, and the user is not `root`.
+  what the code needs with `os.Setenv` in the model. The program starts in the
+  root directory, which it can write to, and the user is not `root`.
 - **Arguments:** `os.Args` has only the name of the program. If the code needs more, set
   `os.Args` in the model, before `flag.Parse`.
 - **Assembly** has no model, so packages are read with the build tag `purego`. With it, those
@@ -248,6 +248,9 @@ the bug
   of the monotonic clock, `m=`.
 - **Logs** that go to the terminal or nowhere cost little, as nobody in the program sees their
   text. If a handler of `log/slog` writes to a file or a buffer, each line takes longer.
+- **Directories:** `ReadDir` of a file, `Readdir` and `Readdirnames` return names in any order, so
+  a check tries all. That is slow for many files. Those of `os.ReadDir` are sorted, as in Go.
+- **Temporary files** have numbers in their names that count up, while those in Go are random.
 - **Times of files** can be a little before a time that the program read earlier, as on a real
   disk, where they come from a clock that moves only every few milliseconds.
 - **Deadlines of contexts** make a check much slower if several contexts with

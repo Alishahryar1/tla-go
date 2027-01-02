@@ -162,10 +162,6 @@ func model() { must(os.WriteFile("a", nil, 0o600)); t := changed("a"); time.Slee
 //want ok
 //tla:model
 func model() { f, err := os.Create("a"); must(err); _ = changed("a"); for { f.Truncate(1) } }
--- when a directory was changed --
-//want unsupported: calling os.directoryTimes, which has no model
-//tla:model
-func model() { _ = changed(".") }
 -- a log in a file --
 //want ok
 //tla:model

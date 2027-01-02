@@ -22,7 +22,10 @@ type node struct {
 
 // The paths of what is on the disk, so the root is empty.
 var paths = []string{"", "/tmp"}
-var nodes = []*node{{mode: os.ModeDir | 0o755}, {mode: os.ModeDir | 0o777}}
+var nodes = []*node{
+	{mode: os.ModeDir | 0o755, changed: timeAt(0, 0)},
+	{mode: os.ModeDir | os.ModeSticky | 0o777, changed: timeAt(0, 0)},
+}
 
 // keepsTimes reports whether the disk knows when files were changed. It does if anything calls
 // needTimes, and then there is a clock.
@@ -78,6 +81,9 @@ type file struct {
 	flag   int
 	number uintptr // 0 if nobody has asked for it
 	closed bool
+
+	entries []*entry // those that are left, if it is a directory and listed
+	listed  bool
 }
 
 const access = os.O_RDONLY | os.O_WRONLY | os.O_RDWR
@@ -127,10 +133,15 @@ func place(name string) (path string, directory bool, err syscall.Errno) {
 	if name == "" {
 		return "", false, syscall.ENOENT
 	}
-	for i := 0; i < len(name); i++ {
-		if name[i] == 0 {
-			return "", false, syscall.EINVAL
+	if hasZero(name) {
+		return "", false, syscall.EINVAL
+	}
+	if work != nil && name[0] != '/' {
+		there, ok := pathOf(work)
+		if !ok {
+			deletedDirectory()
 		}
+		path = there
 	}
 	start, named := 0, false // whether the last part is a name, as the others are directories
 	for end := 0; end <= len(name); end++ {
@@ -155,10 +166,7 @@ func place(name string) (path string, directory bool, err syscall.Errno) {
 			path += "/" + part
 		}
 	}
-	if path != "" {
-		err = enter(parent(path))
-	}
-	return path, directory, err
+	return path, directory, 0
 }
 
 // enter returns the error for names in the directory at path.
@@ -169,6 +177,8 @@ func enter(path string) syscall.Errno {
 		return syscall.ENOENT
 	case dir.mode&os.ModeDir == 0:
 		return syscall.ENOTDIR
+	case dir.mode&0o100 == 0:
+		return syscall.EACCES
 	}
 	return 0
 }
@@ -223,6 +233,10 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 	if flag&(os.O_CREATE|os.O_TRUNC) != 0 {
 		now = changeTime()
 	}
+	return open(name, flag, perm, now)
+}
+
+func open(name string, flag int, perm os.FileMode, now time.Time) (f *file, size int, err syscall.Errno) {
 	if isNull(name) {
 		return &file{name: name, node: &node{}, flag: flag}, 0, 0
 	}
@@ -241,9 +255,12 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 		if flag&os.O_CREATE == 0 {
 			return nil, 0, syscall.ENOENT
 		}
+		if !changeable(path) {
+			return nil, 0, syscall.EACCES
+		}
 		found = &node{mode: newMode(perm)}
 		found.touch(now)
-		paths, nodes = append(paths, path), append(nodes, found)
+		add(path, found, now)
 		return &file{name: name, node: found, flag: flag}, 0, 0
 	}
 	isDir := found.mode&os.ModeDir != 0
@@ -254,7 +271,9 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 		return nil, 0, syscall.EEXIST
 	case isDir && (flag&access != os.O_RDONLY || flag&os.O_CREATE != 0):
 		return nil, 0, syscall.EISDIR
-	case !isDir && !allowed(found.mode, flag):
+	case flag&syscall.O_DIRECTORY != 0 && !isDir:
+		return nil, 0, syscall.ENOTDIR
+	case !allowed(found.mode, flag):
 		return nil, 0, syscall.EACCES
 	}
 	if flag&os.O_TRUNC != 0 && !isDir {
@@ -491,7 +510,7 @@ func File_WriteAt(f *os.File, b []byte, off int64) (n int, err error) {
 	return len(b), nil
 }
 
-// otherSeeks stands for those to holes in files.
+// otherSeeks stands for those to holes in files, and in directories but to the start.
 func otherSeeks()
 
 func atomicSeek(f *file, offset, whence int) (at, code int) {
@@ -510,7 +529,7 @@ func atomicSeek(f *file, offset, whence int) (at, code int) {
 	if offset < 0 {
 		return 0, int(syscall.EINVAL)
 	}
-	f.at = offset
+	f.at, f.entries, f.listed = offset, nil, false
 	return offset, noErrors
 }
 
@@ -522,7 +541,7 @@ func File_Seek(f *os.File, offset int64, whence int) (ret int64, err error) {
 	if own.node == nil {
 		noPlace()
 	}
-	if own.node.mode&os.ModeDir != 0 || whence == 3 || whence == 4 {
+	if own.node.isDir() && (offset != 0 || whence != 0) || whence == 3 || whence == 4 {
 		otherSeeks()
 	}
 	at, code := atomicSeek(own, int(offset), whence)
@@ -786,13 +805,13 @@ func (s *fileStat) Size() int64       { return int64(s.size) }
 func (s *fileStat) Mode() os.FileMode { return s.mode }
 func (s *fileStat) IsDir() bool       { return s.mode&os.ModeDir != 0 }
 
-// directoryTimes and systemInfo stand for what models do not have.
-func directoryTimes()
+// deviceTimes and systemInfo stand for what models do not have.
+func deviceTimes()
 func systemInfo()
 
 func (s *fileStat) ModTime() time.Time {
-	if s.mode&(os.ModeDir|os.ModeDevice) != 0 {
-		directoryTimes()
+	if s.mode&os.ModeDevice != 0 {
+		deviceTimes()
 	}
 	needTimes()
 	return s.changed

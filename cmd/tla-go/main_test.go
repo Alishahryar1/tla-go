@@ -57,9 +57,9 @@ func TestRun(t *testing.T) {
 	two := writeModule(t, model, "var x int\n\n//tla:model\nfunc model() { go func() { x++ }(); x++ }\n")
 	none := writeModule(t, "", "")
 	misspelled := writeModule(t, model, "//tla:modle\nfunc model() {}\n")
-	unsupported := writeModule(t, "import \"os\"\n\n//tla:model\nfunc model() { os.Remove(\"a\") }\n", model)
+	unsupported := writeModule(t, "import \"os\"\n\n//tla:model\nfunc model() { os.Pipe() }\n", model)
 	partly := writeModule(t,
-		"import \"os\"\n\n//tla:model\nfunc model() { os.Remove(\"a\") }\n\n//tla:model\nfunc broken() { panic(1) }\n", "")
+		"import \"os\"\n\n//tla:model\nfunc model() { os.Pipe() }\n\n//tla:model\nfunc broken() { panic(1) }\n", "")
 	tested := writeModule(t, model, "")
 
 	err := os.WriteFile(filepath.Join(tested, "p_test.go"), []byte("package p\n\n//tla:model\nfunc other() {}\n"), 0o600)

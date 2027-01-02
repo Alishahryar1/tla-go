@@ -309,11 +309,12 @@ func (c *compiler) describeShim(place *point, instr ssa.Instruction) {
 	if place.Op.isOneOf(
 		Atomic, OnceBegin, OnceEnd, PoolTake, PoolGive, CondJoin, CondWait, CondSignal, CondBroadcast, Exit,
 	) {
-		name := call.Common().StaticCallee().Name()
+		function := call.Common().StaticCallee()
+		name := function.Name()
 		place.key = c.uses.formatItem // for PoolTake
 		place.Text = shimText(name)
 		place.Idle = name == "atomicFire"
-		place.clock = strings.HasPrefix(name, "atomicReadClock") || c.uses.clock.files && changesFile(name)
+		place.clock = strings.HasPrefix(name, "atomicReadClock") || c.uses.clock.files && changesFile(function)
 		c.describeRandom(place, call)
 	}
 }

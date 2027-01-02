@@ -40,9 +40,6 @@ func IsPathSeparator(c uint8) bool { return c == '/' }
 
 func Exit(code int) { errors.Exit(code) }
 
-// Getwd returns the root, as models have no other directories.
-func Getwd() (dir string, err error) { return "/", nil }
-
 func TempDir() string {
 	if dir := Getenv("TMPDIR"); dir != "" {
 		return dir
