@@ -247,6 +247,8 @@ func reason(spec *translate.Spec, err error) error {
 		{translate.FloatError, ErrFloat},
 		{translate.LoopError, ErrEndless},
 		{"StackOverflowError", ErrEndless},
+		{tlc.NoMemory, tlc.ErrMemory},
+		{"Java ran out of memory", tlc.ErrMemory},
 	} {
 		if strings.Contains(failed.Output, known.text) {
 			return known.err
