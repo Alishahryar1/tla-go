@@ -26,7 +26,7 @@ const (
 
 // stateName matches the state of TLC. A local step gets what it uses of that from the step
 // before.
-var stateName = regexp.MustCompile(`(?:^|[^\w.])(?:stacks|mem|touched)\b(?: \|->)?`)
+var stateName = regexp.MustCompile(`(?:^|[^\w.])(?:stacks|mem|touched|rounds)\b(?: \|->)?`)
 
 // isLocal reports whether only the goroutine itself can notice the step at the point.
 func (p *point) isLocal() bool {
@@ -115,6 +115,7 @@ LocalSteps(g) ==
        /\ mem' = next.mem
        /\ stacks' = [stacks EXCEPT ![g] = next.stack]
        /\ touched' = touched
+       /\ rounds' = IF pc \in Loops THEN AnotherRound(g) ELSE rounds
        /\ action' = <<g, pc, 0, 0>>
 
 `, strings.Join(pcs, ", "), strings.Join(loops, ", "), search("f.pc", local, "now"), maxAhead, maxChain-1)

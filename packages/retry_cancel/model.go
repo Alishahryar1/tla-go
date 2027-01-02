@@ -12,7 +12,7 @@ var errFailed = errors.New("failed")
 
 // Model cancels a call that is tried again and again.
 //
-// want 165 states
+// want 135 states
 //
 //tla:model
 func Model() {

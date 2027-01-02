@@ -282,6 +282,7 @@ func (s *step) writeAlternatives(out *strings.Builder) {
 		fmt.Fprintf(out, "%s/\\ LET new == %s IN\n", pad, alt.state)
 		fmt.Fprintf(out, "%s   /\\ mem' = new.mem\n%s   /\\ stacks' = [stacks EXCEPT ![g] = new.stack%s]\n", pad, pad, others)
 		fmt.Fprintf(out, "%s   /\\ touched' = %s\n", pad, s.touch(strings.TrimPrefix(partner, "0")))
+		fmt.Fprintf(out, "%s   /\\ rounds' = %s\n", pad, s.round(strings.TrimPrefix(partner, "0")))
 		fmt.Fprintf(out, "%s   /\\ action' = <<g, %q, %d, %s>>\n", pad, s.pc, alt.which, partner)
 	}
 

@@ -165,10 +165,10 @@ AgedView ==
                 /\ \A d \in clock.lengths : d[1] < 10000000
                 /\ reach < MostSeconds(grid)
                 /\ \A d \in near : clock.now[1] - d[1] \in -MostSeconds(grid)..MostSeconds(grid)
-  IN IF ~canAge THEN <<stacks, mem, touched>>
+  IN IF ~canAge THEN <<stacks, mem, touched, rounds>>
      ELSE <<[g \in DOMAIN stacks |-> [i \in DOMAIN stacks[g] |-> AgedFrame(stacks[g][i], ages)]],
             [p \in DOMAIN mem |-> agedCells(p, 1, Len(mem[p]), {Cell(i) : i \in {i \in timed : Part(i) = p}})],
-            touched>>
+            touched, rounds>>
 
 `
 
@@ -769,7 +769,7 @@ func (c *compiler) measureMarker(val ssa.Value) {
 func (c *compiler) ageRules() string {
 	use := &c.uses.clock
 	if !use.ages() {
-		return "View == <<stacks, mem, touched>>\n\n"
+		return "View == <<stacks, mem, touched, rounds>>\n\n"
 	}
 
 	var frames []string
