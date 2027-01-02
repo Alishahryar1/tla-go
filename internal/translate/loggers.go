@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/types"
+	"go/version"
 	"slices"
 	"strings"
 
@@ -178,6 +179,13 @@ func (p *Package) standsFor(function *ssa.Function) *ssa.Function {
 		return originalMethod(function.Prog, strings.TrimPrefix(function.Pkg.Pkg.Path(), shimPath), name)
 	}
 
+	switch function.Name() {
+	case "sprintf":
+		return function.Prog.ImportedPackage(pathFmt).Func("Sprintf")
+	case "marshal":
+		return function.Prog.ImportedPackage(pathJSON).Func("Marshal")
+	}
+
 	path, name := elsewhere(function.Name())
 	if pkg := p.shims[path]; pkg != nil {
 		return pkg.Func(name)
@@ -209,4 +217,80 @@ func originalMethod(prog *ssa.Program, path, name string) *ssa.Function {
 	pkg := prog.ImportedPackage(path)
 
 	return prog.LookupMethod(types.NewPointer(pkg.Type(typ).Type()), pkg.Pkg, method)
+}
+
+// callLog translates the call of a function without a body in the replacement of a package with
+// loggers, if name is that of one that is translated here.
+func (c *compiler) callLog(cur *run, call *ssa.Call, name string) (string, bool) {
+	holds := func(is func(types.Type) bool) string {
+		return c.uses.holds(c.operand(cur, call.Call.Args[0], c.pos(call)), is)
+	}
+
+	switch name {
+	case "isHeard":
+		return c.bind(cur, call, boolean(c.pkg.heard)), true
+	case "appendsText":
+		return c.bind(cur, call, boolean(c.pkg.appendsText())), true
+	case "appendsJSON":
+		return c.bind(cur, call, boolean(c.pkg.appendsJSON())), true
+	case "marshalsTo":
+		return c.bind(cur, call, holds(marshalsTo)), true
+	case "isFlat":
+		return c.bind(cur, call, holds(func(typ types.Type) bool {
+			return isFlat(typ, append(formatMethods(), "AppendText", "MarshalText"))
+		})), true
+	case "isFlatJSON":
+		return c.bind(cur, call, holds(func(typ types.Type) bool {
+			return isFlat(typ, []string{"AppendText", "MarshalText", "MarshalJSON", marshalTo, "IsZero"})
+		})), true
+	default:
+		return "", false
+	}
+}
+
+// appendsText reports whether the handler for text of this version of Go calls AppendText.
+func (p *Package) appendsText() bool {
+	const first = "go1.27"
+
+	return version.Compare(p.ssa.Prog.ImportedPackage(pathSlog).Pkg.GoVersion(), first) >= 0
+}
+
+// appendsJSON reports whether package json is made from its second version, which calls
+// AppendText and MarshalJSONTo.
+func (p *Package) appendsJSON() bool {
+	return slices.ContainsFunc(p.ssa.Prog.ImportedPackage(pathJSON).Pkg.Imports(), func(pkg *types.Package) bool {
+		return pkg.Path() == pathJSON+"/v2"
+	})
+}
+
+// isFlat reports whether nobody can notice that a program makes a text of a value of type typ, for
+// which it calls such methods: there are none, and there is no other memory to read.
+func isFlat(typ types.Type, methods []string) bool {
+	if hasAnyOf(types.NewPointer(typ), methods) {
+		return false
+	}
+
+	switch under := typ.Underlying().(type) {
+	case *types.Basic:
+		return under.Kind() != types.UnsafePointer
+	case *types.Array:
+		return isFlat(under.Elem(), methods)
+	case *types.Struct:
+		for field := range under.Fields() {
+			if !isFlat(field.Type(), methods) {
+				return false
+			}
+		}
+
+		return true
+	default:
+		return false
+	}
+}
+
+const marshalTo = "MarshalJSONTo"
+
+// marshalsTo reports whether values of type typ have the method MarshalJSONTo.
+func marshalsTo(typ types.Type) bool {
+	return hasAnyOf(typ, []string{marshalTo})
 }

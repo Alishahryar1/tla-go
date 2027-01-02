@@ -281,7 +281,7 @@ func (m *module) addRan(ran map[string]bool) {
 			if !place.done && (ran[place.name()] || place.alone && m.c.inits[place.block.Parent()] != nil) {
 				m.add(place)
 
-				m.c.formats = m.c.formats || inPackage(place.block.Parent(), pathFmt)
+				m.c.formats = m.c.formats || inPackage(place.block.Parent(), pathFmt) && m.c.inits[place.block.Parent()] == nil
 				m.c.logs = m.c.logs || makesLog(place.block.Parent())
 				again = true
 			}
@@ -444,7 +444,8 @@ func (p *point) ways() int {
 
 // isWorthIt reports whether to guess that the program goes on from place to lead.
 func (c *compiler) isWorthIt(place, lead *point) bool {
-	return (c.formats || !place.startsFormat(lead)) && (c.logs || !makesLog(lead.block.Parent()))
+	return (c.formats || !place.startsFormat(lead)) && (c.logs || !makesLog(lead.block.Parent())) &&
+		!place.logsJSON(lead)
 }
 
 // startsFormat reports whether the source of package fmt starts at lead, where the step at p leads.
@@ -452,6 +453,12 @@ func (c *compiler) isWorthIt(place, lead *point) bool {
 // is not worth a guess until the program has got to some of it.
 func (p *point) startsFormat(lead *point) bool {
 	return inPackage(lead.block.Parent(), pathFmt) && !inPackage(p.block.Parent(), pathFmt)
+}
+
+// logsJSON reports the same for package json, and those that belong to it, if a logger shows a
+// value with it. Few programs log values that it takes that for.
+func (p *point) logsJSON(lead *point) bool {
+	return inPackage(p.block.Parent(), shimPath+pathSlog) && strings.HasPrefix(packagePath(lead.block.Parent()), pathJSON)
 }
 
 // hasStep reports whether a goroutine can go on from the point.

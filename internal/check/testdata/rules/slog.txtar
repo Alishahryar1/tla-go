@@ -127,6 +127,18 @@ func model() { l := slog.Default(); slog.SetDefault(slog.New(quiet{})); l.Info("
 //want panic: called
 //tla:model
 func model() { slog.NewLogLogger(strict{}, slog.LevelInfo).Print("a") }
+-- a method of a part --
+//want deadlock
+//tla:model
+func model() { v := struct{ N *named }{&named{1}}; mu.Lock(); slog.New(slog.NewTextHandler(os.Stderr, nil)).Info("a", "v", struct{ N any }{[]any{v.N}}); mu.Unlock() }
+-- JSON of what another goroutine changes --
+//want data race
+//tla:model
+func model() { v := []int{1}; go func() { v[0] = 2 }(); slog.New(slog.NewJSONHandler(os.Stderr, nil)).Info("a", "v", v) }
+-- JSON of a struct that another goroutine changes --
+//want data race
+//tla:model
+func model() { v := &struct{ N int }{1}; go func() { v.N = 2 }(); slog.New(slog.NewJSONHandler(os.Stderr, nil)).Info("a", "v", v) }
 -- a file --
 //want ok
 //tla:model

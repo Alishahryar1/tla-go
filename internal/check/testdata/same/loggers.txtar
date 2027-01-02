@@ -1,4 +1,4 @@
-Functions: memory flags prefixes files calls panics own nested discards formats spreads behindInterface shared writers outputs texts json groups replaced defaults swapped levels logLogger
+Functions: memory flags prefixes files calls panics own nested discards formats spreads behindInterface shared writers outputs texts json groups replaced defaults swapped levels logLogger appendsText appendsJSON insideText
 -- programs --
 func sum(n int, s string) int { for i := 0; i < len(s); i++ { n = (n*31 + int(s[i])) % 100003 }; return n }
 func must(err error) { if err != nil { panic(err) } }
@@ -34,5 +34,17 @@ func defaults() int { var b strings.Builder; log.SetFlags(0); log.SetOutput(&b);
 func swapped() int { var b strings.Builder; slog.SetDefault(slog.New(slog.NewTextHandler(&b, quiet))); log.Print("from log"); return sum(0, b.String()) }
 func levels() int { var b strings.Builder; v := new(slog.LevelVar); h := slog.NewTextHandler(&b, &slog.HandlerOptions{Level: v}); debug := func(msg string) { if h.Enabled(nil, slog.LevelDebug) { show(h, slog.LevelDebug, msg) } }; debug("a"); v.Set(slog.LevelDebug); debug("b"); v.Set(slog.LevelError); debug("c"); return sum(0, b.String()+v.Level().String()) }
 func logLogger() int { var b strings.Builder; l := slog.NewLogLogger(slog.NewTextHandler(&b, quiet), slog.LevelWarn); l.Println("b", 1); return sum(0, b.String()) }
+type appender struct{ called *string }
+func (v appender) AppendText(b []byte) ([]byte, error) { *v.called += "a"; return append(b, 'x'), nil }
+func (v appender) MarshalText() ([]byte, error) { *v.called += "m"; return []byte("x"), nil }
+type jsonAppender struct{ appender }
+func (v jsonAppender) MarshalJSON() ([]byte, error) { *v.called += "j"; return []byte("1"), nil }
+func appendsText() int { var s string; show(slog.NewTextHandler(io.Discard, nil), slog.LevelInfo, "m", "v", appender{&s}, "w", jsonAppender{appender{&s}}); return sum(0, s) }
+func appendsJSON() int { var s string; show(slog.NewJSONHandler(io.Discard, nil), slog.LevelInfo, "m", "v", appender{&s}, "w", jsonAppender{appender{&s}}); return sum(0, s) }
+type part struct{ called *string }
+func (v part) String() string { *v.called += "s"; return "p" }
+type exact struct{ called *string }
+func (v *exact) Format(f fmt.State, verb rune) { *v.called += "f"; f.Write([]byte("x")) }
+func insideText() int { var s string; show(slog.NewTextHandler(io.Discard, nil), slog.LevelInfo, "m", "v", struct{ P part }{part{&s}}, "w", &exact{&s}); return sum(0, s) }
 type secret string
 func (secret) LogValue() slog.Value { return slog.StringValue("hidden") }
