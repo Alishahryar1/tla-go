@@ -67,15 +67,16 @@ func settingsIn(ctx context.Context, dir string) (settings, error) {
 	return found, nil
 }
 
-// pure is the build tag for code without assembly in the packages for cryptography, and in
-// many others. That code does the same.
-const pure = "purego"
+// pure has the build tags for code in Go alone: without assembly in the packages for cryptography
+// and in many others, and without C in net and os/user. These two have code in C only where there is
+// a C compiler, so the result would depend on the computer.
+const pure = "purego,netgo,osusergo"
 
 // tagging matches the flag with the build tags in the variable GOFLAGS, which can be in quotes.
 var tagging = regexp.MustCompile(`(?:^|\s)(?:'--?tags=([^']*)'|"--?tags=([^"]*)"|--?tags=(\S*))`)
 
-// tagsIn returns the build tags in flags, the value of GOFLAGS, and the one for code without
-// assembly. As in Go, the last flag counts, and spaces can be between tags too.
+// tagsIn returns the build tags in flags, the value of GOFLAGS, and those for code in
+// Go alone. As in Go, the last flag counts, and spaces can be between tags too.
 func tagsIn(flags string) string {
 	var tags []string
 

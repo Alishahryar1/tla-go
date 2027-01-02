@@ -233,9 +233,9 @@ the bug
   root directory, which it can write to, and the user is not `root`.
 - **Arguments:** `os.Args` has only the name of the program. If the code needs more, set
   `os.Args` in the model, before `flag.Parse`.
-- **Assembly** has no model, so packages are read with the build tag `purego`. With it, those
-  for cryptography and many others use code in Go that does the same. Your own build tags
-  count too, if `go env GOFLAGS` has them.
+- **Assembly and C** have no model, so packages are read with the build tags `purego`, `netgo` and
+  `osusergo`. With them, those for cryptography, `net`, `os/user` and many others use code in Go
+  that does the same. Your own build tags count too, if `go env GOFLAGS` has them.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
   that loops over 9 can take a minute.
