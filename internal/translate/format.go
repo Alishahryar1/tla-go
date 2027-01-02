@@ -147,7 +147,7 @@ func (u *usage) formatReference(mem Memory, cell tlc.Value, typ types.Type, dept
 		return u.formatMap(mem, cell.Field("entries").Items(), types.NewMap(value, value), depth), true
 	case isSlice(typ):
 		return u.formatSlice(mem, cell.Items(), sliceType(typ).Elem(), depth), true
-	case types.IsInterface(typ):
+	case types.IsInterface(typ), isUnsafePointer(typ):
 		value := cell.Items()
 
 		number := value[0].Int()

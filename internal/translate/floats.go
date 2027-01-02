@@ -242,7 +242,7 @@ func floatLiteral(known constant.Value, typ types.Type) string {
 // on other values if there may be such numbers in them.
 func (u *usage) floatOp(oper token.Token, typ types.Type, left, right string) (string, bool) {
 	switch {
-	case !u.hasFloats(typ):
+	case !u.comparesOddly(typ):
 		return "", false
 	case oper == token.EQL:
 		return u.equal(typ, left, right), true
@@ -318,16 +318,23 @@ func (c *compiler) convertToInt(expr string, target types.Type) string {
 	}
 }
 
-// hasFloats reports whether TLA+'s equality may be wrong for values of type typ, because
-// there is a floating-point number in them.
-func (u *usage) hasFloats(typ types.Type) bool {
-	return anyCell(typ, isFloat) || anyCell(typ, types.IsInterface) && u.boxesFloats()
+// comparesOddly reports whether TLA+'s equality may be wrong for values of type typ, because
+// there is a floating-point number or an unsafe pointer in them.
+func (u *usage) comparesOddly(typ types.Type) bool {
+	return anyCell(typ, u.isOdd) || anyCell(typ, types.IsInterface) && u.boxes(u.isOdd)
+}
+
+func (u *usage) isOdd(typ types.Type) bool {
+	return isFloat(typ) || isUnsafePointer(typ) && u.mixesPointers()
 }
 
 // boxesFloats reports whether an interface can hold a value with such a number.
-func (u *usage) boxesFloats() bool {
+func (u *usage) boxesFloats() bool { return u.boxes(isFloat) }
+
+// boxes reports whether an interface can hold a value with a cell for which holds is true.
+func (u *usage) boxes(holds func(types.Type) bool) bool {
 	for index, typ := range u.types {
-		if u.isBoxed(index+1) && anyCell(typ, isFloat) {
+		if u.isBoxed(index+1) && anyCell(typ, holds) {
 			return true
 		}
 	}
@@ -346,7 +353,7 @@ func (u *usage) extremeOfFloats(name, left, right string) string {
 
 // equal returns whether two values of type typ are equal in Go.
 func (u *usage) equal(typ types.Type, left, right string) string {
-	if !u.hasFloats(typ) || size(typ) == 0 {
+	if !u.comparesOddly(typ) || size(typ) == 0 {
 		return "(" + left + " = " + right + ")"
 	}
 
@@ -377,19 +384,23 @@ func (u *usage) equal(typ types.Type, left, right string) string {
 		return "(" + strings.Join(parts, " /\\ ") + ")"
 	}
 
+	if isUnsafePointer(typ) {
+		return fmt.Sprintf("(%s[2] = %s[2])", left, right)
+	}
+
 	return u.float("FloatEqual(%s, %s)", left, right)
 }
 
 // floatRules returns the operators for floating-point numbers if the module uses them.
 func (u *usage) floatRules() string {
-	if !u.floats && !u.boxesFloats() {
+	if !u.floats && !u.boxes(u.isOdd) {
 		return ""
 	}
 
 	var cases strings.Builder
 
 	for index, typ := range u.types {
-		if u.isBoxed(index+1) && types.Comparable(typ) && !types.IsInterface(typ) && u.hasFloats(typ) {
+		if u.isBoxed(index+1) && types.Comparable(typ) && !types.IsInterface(typ) && u.comparesOddly(typ) {
 			fmt.Fprintf(&cases, "IF x[1] = %d THEN %s\n    ELSE ", index+1, u.equal(typ, "x[2]", "y[2]"))
 		}
 	}

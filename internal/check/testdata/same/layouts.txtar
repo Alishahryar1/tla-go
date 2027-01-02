@@ -1,0 +1,54 @@
+Pointers that package unsafe makes other ones of, to memory with the same layout.
+Functions: renamed fields nested starts numbers slices maps kept keptNil fromField swap loads stores loadsNil text textOfNamed textOfField textEmpty sameAddress inInterface inStruct ofReflect reflectNil reflectKept deep generic listed elems recursive channel later
+-- programs --
+func same(got, want string) int { if got == want { return 1 }; println("got", got, "want", want); return 2 }
+type point struct{ x, y int }
+type pair struct{ a, b int }
+func renamed() int { p := &point{1, 2}; q := (*pair)(unsafe.Pointer(p)); q.b = 7; return p.y*10 + q.a }
+type outer struct { name string; at point; ok bool }
+type other struct { Title string; X, Y int; OK bool }
+func fields() int { p := &outer{"a", point{3, 4}, true}; q := (*other)(unsafe.Pointer(p)); q.Title += "b"; if !q.OK { return 1 }; return len(p.name)*100 + q.X*10 + q.Y }
+type wrap struct{ in []point }
+type wrap2 struct{ in []pair }
+func nested() int { w := wrap{[]point{{1, 2}, {3, 4}}}; q := *(*wrap2)(unsafe.Pointer(&w)); q.in[1].a = 8; return w.in[1].x*10 + len(q.in) }
+func starts() int { p := &outer{"abc", point{3, 4}, true}; s := (*string)(unsafe.Pointer(p)); *s += "d"; return len(p.name) }
+type id int64
+func numbers() int { x := 5; *(*int64)(unsafe.Pointer(&x)) = 6; y := id(3); *(*int64)(unsafe.Pointer(&y))++; u := uint64(7); return x*100 + int(y)*10 + int(*(*uintptr)(unsafe.Pointer(&u))) }
+type name string
+func slices() int { a := []name{"a", "bc"}; b := *(*[]string)(unsafe.Pointer(&a)); b[0] = "xyz"; return len(a[0])*10 + len(b) }
+func maps() int { a := map[string]name{"k": "v"}; b := *(*map[string]string)(unsafe.Pointer(&a)); b["l"] = "ww"; return len(a)*10 + len(a["l"]) }
+func kept() int { var ps []unsafe.Pointer; x, s := 4, "abc"; ps = append(ps, unsafe.Pointer(&x), unsafe.Pointer(&s), nil); *(*int)(ps[0]) = 9; if ps[2] != nil { return 1 }; return x*10 + len(*(*string)(ps[1])) }
+func keptNil() int { var q *int; p := unsafe.Pointer(q); if p != nil { return 1 }; if (*string)(p) == nil { return 2 }; return 3 }
+func fromField() int { p := &outer{"a", point{3, 4}, true}; var q unsafe.Pointer = unsafe.Pointer(&p.at); r := (*pair)(q); r.b = 6; return p.at.y }
+type node struct { val int; next *node }
+type cell struct{ p unsafe.Pointer }
+func swap() int { a, b := &node{1, nil}, &node{2, nil}; c := cell{unsafe.Pointer(a)}; if atomic.CompareAndSwapPointer(&c.p, unsafe.Pointer(b), nil) { return 1 }; if !atomic.CompareAndSwapPointer(&c.p, unsafe.Pointer(a), unsafe.Pointer(b)) { return 2 }; old := (*node)(atomic.SwapPointer(&c.p, nil)); if atomic.LoadPointer(&c.p) != nil { return 3 }; return old.val + 10 }
+func loads() int { n := &node{1, &node{2, nil}}; p := (*node)(atomic.LoadPointer((*unsafe.Pointer)(unsafe.Pointer(&n.next)))); return p.val + 5 }
+func stores() int { n := &node{1, nil}; m := &node{4, nil}; at := &n.next; atomic.StorePointer((*unsafe.Pointer)(unsafe.Pointer(at)), unsafe.Pointer(m)); ok := atomic.CompareAndSwapPointer((*unsafe.Pointer)(unsafe.Pointer(at)), unsafe.Pointer(m), unsafe.Pointer(n)); if !ok || n.next != n { return 1 }; old := (*node)(atomic.SwapPointer((*unsafe.Pointer)(unsafe.Pointer(at)), nil)); if old != n || n.next != nil { return 2 }; return m.val }
+func loadsNil() int { n := &node{1, nil}; if atomic.LoadPointer((*unsafe.Pointer)(unsafe.Pointer(&n.next))) != nil { return 1 }; if atomic.CompareAndSwapPointer((*unsafe.Pointer)(unsafe.Pointer(&n.next)), nil, unsafe.Pointer(n)) && n.next == n { return 2 }; return 3 }
+func toText(b []byte) string { return *(*string)(unsafe.Pointer(&b)) }
+func text() int { return same(toText([]byte("héllo")), "héllo") }
+type raw []byte
+func textOfNamed() int { b := raw("abc"); return same(string(*(*name)(unsafe.Pointer(&b))), "abc") }
+type buffer struct { n int; buf []byte }
+func (b *buffer) String() string { return *(*string)(unsafe.Pointer(&b.buf)) }
+func textOfField() int { b := &buffer{1, []byte("xy")}; return same(b.String()+b.String(), "xyxy") }
+func textEmpty() int { return len(toText(nil)) + len(toText([]byte{})) + 5 }
+func sameAddress() int { p := &outer{}; a, b, c := unsafe.Pointer(p), unsafe.Pointer(&p.name), unsafe.Pointer(&p.ok); n := 0; if a == b { n++ }; if a != c { n += 10 }; if (cell{a}) == (cell{b}) { n += 100 }; return n }
+func inInterface() int { p := &outer{}; var a, b any = unsafe.Pointer(p), unsafe.Pointer(&p.name); n := 0; if a == b { n++ }; if a.(unsafe.Pointer) == unsafe.Pointer(p) { n += 10 }; if a != any(unsafe.Pointer(&p.ok)) { n += 100 }; return n }
+func inStruct() int { x := 3; c := cell{unsafe.Pointer(&x)}; d := c; *(*int)(d.p)++; return *(*int)(c.p) }
+func ofReflect() int { x := 3; p := reflect.ValueOf(&x).UnsafePointer(); *(*int)(p) = 8; if p != unsafe.Pointer(&x) { return 1 }; return x }
+func reflectNil() int { var x *int; if reflect.ValueOf(x).UnsafePointer() != nil { return 1 }; if !reflect.ValueOf(unsafe.Pointer(x)).IsNil() { return 2 }; if !reflect.ValueOf(cell{}).IsZero() { return 3 }; return 4 }
+func reflectKept() int { x := 3; v := reflect.ValueOf(unsafe.Pointer(&x)); if v.Kind() != reflect.UnsafePointer || v.IsNil() { return 1 }; return *(*int)(v.UnsafePointer()) }
+func deep() int { p := &outer{}; n := 0; if reflect.DeepEqual(cell{unsafe.Pointer(p)}, cell{unsafe.Pointer(&p.name)}) { n++ }; if !reflect.DeepEqual(cell{unsafe.Pointer(p)}, cell{}) { n += 10 }; return n }
+func as[T, F any](f *F) *T { return (*T)(unsafe.Pointer(f)) }
+func generic() int { p := &point{1, 2}; as[pair](p).a = 5; return p.x*10 + as[pair](&(&outer{at: point{1, 9}}).at).b }
+type list[T any] struct { val T; next unsafe.Pointer }
+func (l *list[T]) after() *list[T] { return (*list[T])(atomic.LoadPointer(&l.next)) }
+func listed() int { b := &list[string]{val: "bc"}; a := &list[string]{"a", unsafe.Pointer(b)}; return len(a.after().val)*10 + len(a.val) }
+func elems() int { xs := [3]point{{1, 2}, {3, 4}, {5, 6}}; q := (*[3]pair)(unsafe.Pointer(&xs)); r := (*[2]pair)(unsafe.Pointer(&xs)); q[2].a = 0; return xs[2].x*100 + r[1].b*10 + len(q) }
+type node2 struct { v int64; link *node2 }
+func recursive() int { n := &node{1, &node{2, nil}}; m := (*node2)(unsafe.Pointer(n)); m.link.v = 7; return n.next.val }
+func channel() int { c := make(chan point, 1); d := *(*chan pair)(unsafe.Pointer(&c)); d <- pair{1, 2}; return (<-c).y }
+func clearLater(n *node) { defer atomic.SwapPointer((*unsafe.Pointer)(unsafe.Pointer(&n.next)), nil); atomic.LoadPointer((*unsafe.Pointer)(unsafe.Pointer(&n.next))); n.val = n.next.val }
+func later() int { n := &node{1, &node{2, nil}}; clearLater(n); if n.next != nil { return 1 }; return n.val + 1 }

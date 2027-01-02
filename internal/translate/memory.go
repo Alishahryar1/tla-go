@@ -80,7 +80,7 @@ func zeroCell(typ types.Type) string {
 		return zeroTime
 	case isSlice(typ):
 		return nilSlice
-	case types.IsInterface(typ):
+	case types.IsInterface(typ), isUnsafePointer(typ):
 		return nilInterface
 	case isFunc(typ):
 		return nilFunc

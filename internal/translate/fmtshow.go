@@ -193,7 +193,7 @@ func (c *compiler) callField(cur *run, call *ssa.Call) string {
 // each time the program runs, but here it would always be the same. So the check stops, unless
 // nobody can see the text.
 func (c *compiler) showAddress(cur *run, inst *ssa.Convert) string {
-	addr, pos := c.operand(cur, inst.X, c.pos(inst)), c.pos(inst)
+	addr, pos := cur.part(c.operand(cur, inst.X, c.pos(inst)), heldValue), c.pos(inst)
 	why := c.unsupportedError(pos, "the text of a pointer, which is another one each time a program runs")
 
 	for _, frame := range slices.Backward(cur.frames) {

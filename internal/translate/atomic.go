@@ -31,7 +31,7 @@ func atomicOp(function *types.Func) Op {
 		return atomicOpCalled(name)
 	}
 
-	for _, typ := range []string{"Int32", "Int64", "Uint32", "Uint64", "Uintptr"} {
+	for _, typ := range []string{"Int32", "Int64", "Uint32", "Uint64", "Uintptr", "Pointer"} {
 		if op, ok := strings.CutSuffix(name, typ); ok {
 			return atomicOpCalled(op)
 		}
@@ -113,7 +113,7 @@ func (t *transition) atomic(call *ssa.CallCommon, args []string) atomicUse {
 	}
 
 	if t.Op == AtomicCompareAndSwap {
-		use.result = fmt.Sprintf("(%s = %s)", t.cell(), args[0])
+		use.result = t.c.uses.equal(typ, t.cell(), args[0])
 	}
 
 	if t.Op == AtomicAdd {
@@ -132,7 +132,7 @@ func (t *transition) newValue(typ types.Type, args []string) string {
 	case t.Op.isOneOf(AtomicStore, AtomicSwap):
 		return args[0]
 	case t.Op == AtomicCompareAndSwap:
-		return fmt.Sprintf("IF @ = %s THEN %s ELSE @", args[0], args[1])
+		return fmt.Sprintf("IF %s THEN %s ELSE @", t.c.uses.equal(typ, "@", args[0]), args[1])
 	case t.Op == AtomicAdd:
 		return t.c.add(typ, "@", args[0])
 	}

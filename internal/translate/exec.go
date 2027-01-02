@@ -254,8 +254,8 @@ func (c *compiler) execConversion(cur *run, here spot) string {
 		return text + c.learnFrom(cur, val, result, cur.top().env[result])
 	}
 
-	if addr, ok := c.convertUnsafe(cur, as[ssa.Convert](here.instr)); ok {
-		return c.bind(cur, result, addr)
+	if text, ok := c.convertUnsafe(cur, as[ssa.Convert](here.instr)); ok {
+		return text
 	}
 
 	text, ok := c.convertText(cur, as[ssa.Convert](here.instr))

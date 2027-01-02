@@ -1,0 +1,121 @@
+Pointers that package unsafe makes other ones of. The model knows what is at an address, and the
+check stops if the program treats that as something else.
+
+-- header --
+package p
+
+import (
+	"sync"
+	"sync/atomic"
+	"unsafe"
+)
+
+var wg sync.WaitGroup
+var n int
+var text string
+var _ atomic.Int32
+type node struct { val int; next *node }
+type other struct { val int64; next *node }
+type stack struct { top unsafe.Pointer }
+func (s *stack) push(val int) {
+	for {
+		old := atomic.LoadPointer(&s.top)
+		if atomic.CompareAndSwapPointer(&s.top, old, unsafe.Pointer(&node{val, (*node)(old)})) { return }
+	}
+}
+func (s *stack) pop() (int, bool) {
+	for {
+		old := (*node)(atomic.LoadPointer(&s.top))
+		if old == nil { return 0, false }
+		if atomic.CompareAndSwapPointer(&s.top, unsafe.Pointer(old), unsafe.Pointer(old.next)) { return old.val, true }
+	}
+}
+func (s *stack) sum() int { sum := 0; for n := (*node)(atomic.LoadPointer(&s.top)); n != nil; n = n.next { sum += n.val }; return sum }
+-- a stack without locks --
+//want ok
+//tla:model
+func model() { var s stack; for i := range 2 { wg.Go(func() { s.push(i + 1) }) }; wg.Wait(); if s.sum() != 3 { panic("lost") } }
+-- each is popped once --
+//want ok
+//tla:model
+func model() { var s stack; s.push(1); s.push(2); var got [2]int; for i := range 2 { wg.Go(func() { got[i], _ = s.pop() }) }; wg.Wait(); if got[0]+got[1] != 3 { panic("lost") } }
+-- a push that does not compare --
+//want panic: lost
+func (s *stack) put(val int) { old := atomic.LoadPointer(&s.top); atomic.StorePointer(&s.top, unsafe.Pointer(&node{val, (*node)(old)})) }
+//tla:model
+func model() { var s stack; for i := range 2 { wg.Go(func() { s.put(i + 1) }) }; wg.Wait(); if s.sum() != 3 { panic("lost") } }
+-- a pointer of another type that only atomic operations change --
+//want ok
+type list struct { head *node }
+//tla:model
+func model() { var l list; for i := range 2 { wg.Go(func() { for { old := (*node)(atomic.LoadPointer((*unsafe.Pointer)(unsafe.Pointer(&l.head)))); if atomic.CompareAndSwapPointer((*unsafe.Pointer)(unsafe.Pointer(&l.head)), unsafe.Pointer(old), unsafe.Pointer(&node{i, old})) { return } } }) }; wg.Wait(); if l.head.next == nil { panic("lost") } }
+-- read without an atomic operation --
+//want data race
+var head *node
+//tla:model
+func model() { go func() { atomic.StorePointer((*unsafe.Pointer)(unsafe.Pointer(&head)), unsafe.Pointer(&node{1, nil})) }(); if head != nil { n = 1 } }
+-- what it points to changes later --
+//want data race
+//tla:model
+func model() { var s stack; go func() { x := &node{1, nil}; atomic.StorePointer(&s.top, unsafe.Pointer(x)); x.val = 2 }(); n = s.sum() }
+-- written as another type --
+//want data race
+//tla:model
+func model() { x := &node{1, nil}; go func() { (*other)(unsafe.Pointer(x)).val = 2 }(); n = x.val }
+-- other fields --
+//want ok
+//tla:model
+func model() { x := &node{1, nil}; go func() { (*other)(unsafe.Pointer(x)).val = 2 }(); if x.next != nil { n = 1 } }
+-- kept as something else --
+//want unsupported: converting an unsafe.Pointer to *string, as something else is at its address
+//tla:model
+func model() { var s stack; s.push(1); text = *(*string)(s.top) }
+-- one of two types --
+//want unsupported: as something else is at its address
+//tla:model
+func model() { ps := []unsafe.Pointer{unsafe.Pointer(&n), unsafe.Pointer(&text)}; for i, p := range ps { *(*int)(p) = i } }
+-- a type that is longer --
+//want unsupported: converting *int to *p.node through unsafe.Pointer
+//tla:model
+func model() { n = (*node)(unsafe.Pointer(&n)).val }
+-- fields at other places --
+//want unsupported: through unsafe.Pointer
+type inner struct { a int64; b bool }
+//tla:model
+func model() { x := struct { in inner; c bool }{}; y := (*struct { a int64; b, c bool })(unsafe.Pointer(&x)); y.c = true }
+-- numbers of other sizes --
+//want unsupported: converting *int to *int32 through unsafe.Pointer
+//tla:model
+func model() { *(*int32)(unsafe.Pointer(&n)) = 1 }
+-- an atomic number as an ordinary one --
+//want unsupported: through unsafe.Pointer
+//tla:model
+func model() { var x atomic.Int32; *(*int32)(unsafe.Pointer(&x)) = 1 }
+-- a text of bytes that change --
+//want unsupported: changing bytes that a string of package unsafe shares
+//tla:model
+func model() { b := []byte("ab"); text = *(*string)(unsafe.Pointer(&b)); b[0] = 'x' }
+-- a text of bytes that change at the same time --
+//want data race
+var b = []byte("ab")
+//tla:model
+func model() { go func() { b[0] = 'x' }(); text = *(*string)(unsafe.Pointer(&b)) }
+-- keys of one type --
+//want ok
+//tla:model
+func model() { m := map[unsafe.Pointer]int{}; x, y := new(int), new(int); m[unsafe.Pointer(x)] = 1; m[unsafe.Pointer(y)] = 2; if m[unsafe.Pointer(x)] != 1 || len(m) != 2 { panic("key") } }
+-- keys of several types --
+//want unsupported: a map key that holds an unsafe.Pointer
+//tla:model
+func model() { m := map[unsafe.Pointer]int{}; x := &node{1, nil}; m[unsafe.Pointer(x)] = 1; if m[unsafe.Pointer(&x.val)] != 1 { panic("key") } }
+-- keys in interfaces --
+//want unsupported: a map key that holds an unsafe.Pointer
+//tla:model
+func model() { m := map[any]int{}; x := &node{1, nil}; m[unsafe.Pointer(x)] = 1; if m[unsafe.Pointer(&x.val)] != 1 { panic("key") } }
+-- in an invariant --
+//want invariant: compare-and-swap s.top
+var s stack
+//tla:model
+func model() { s.push(1) }
+//tla:invariant
+func empty() bool { return s.top == nil }

@@ -50,9 +50,9 @@ func small() bool { for _, x := range unsafe.Slice(unsafe.SliceData(xs), 3) { if
 //tla:model
 func model() { n = *(*int)(unsafe.Add(unsafe.Pointer(&xs[0]), 8)) }
 -- the same pointer again --
-//want unsupported: converting unsafe.Pointer to *int
+//want data race
 //tla:model
-func model() { p := unsafe.Pointer(&n); *(*int)(p) = 1 }
+func model() { p := unsafe.Pointer(&n); go func() { *(*int)(p) = 1 }(); n++ }
 -- addresses that are kept --
 //want ok
 var kept unsafe.Pointer
@@ -72,9 +72,9 @@ func model() { n = int(uintptr(unsafe.Pointer(&n)) % 8) }
 //tla:model
 func model() { text = fmt.Sprint(unsafe.Pointer(&n)) }
 -- another type at the same place --
-//want unsupported: unsafe.Pointer
+//want unsupported: converting *[]byte to *[3]int through unsafe.Pointer
 //tla:model
-func model() { text = *(*string)(unsafe.Pointer(&bs)) }
+func model() { n = (*(*[3]int)(unsafe.Pointer(&bs)))[1] }
 -- slice that is too long --
 //want error
 //tla:model
