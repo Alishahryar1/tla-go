@@ -137,7 +137,7 @@ jobs:
 ```
 
 It installs Go, Java, TLC and `tla-go` in the versions that were tested together, so the
-same code gives the same result. It is tested on Linux. These inputs are optional:
+same code gives the same result. These inputs are optional:
 
 | Input               | Meaning                                                             | Default |
 | ------------------- | ------------------------------------------------------------------- | ------- |
@@ -171,7 +171,7 @@ same code gives the same result. It is tested on Linux. These inputs are optiona
 | `fmt`             | Everything: all verbs and flags, values of any type, also if the format is in a variable, and reading, such as `Sscan`                                                                                          | Complex numbers, texts of pointers              |
 | `log`             | Everything. The file and line in a text are always the same                                                                                                                                                     |                                                 |
 | `log/slog`        | Everything                                                                                                                                                                                                      | Methods that encode JSON, of parts of values    |
-| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`, `Chtimes`. `Stdout` and `Stderr`, and `Stdin` if unread. On Linux, if they are terminals                 | Directories, renaming and deleting              |
+| `os`              | `Exit`, `Args`, environment variables, `Getwd` and similar, errors, reading and writing files, `Stat`, `Chtimes`. `Stdout` and `Stderr`, and `Stdin` if unread. If they are terminals                           | Directories, renaming and deleting              |
 | `os/signal`       | `Notify`, `NotifyContext`, `Stop`, `Ignore`, `Ignored`, `Reset`                                                                                                                                                 | All signals at once                             |
 | `context`         | Everything                                                                                                                                                                                                      |                                                 |
 | `net`             | Addresses, networks, `SplitHostPort`, `Pipe`, errors, and all of `net/netip` and `net/url`                                                                                                                      | Real connections, looking up names              |
@@ -212,6 +212,9 @@ the bug
 ## Good to know
 
 - **Results** are the same each time.
+- **Linux:** `tla-go` runs on Linux, macOS and Windows, and always checks code as it runs on
+  Linux. So the same code gives the same result on all of them. It does not check files that
+  are only for other systems, such as `file_windows.go`, nor find what goes wrong only there.
 - **Interleavings** differ only in the order of locks, channel operations and whatever
   else synchronizes goroutines. The order of other steps cannot matter unless there is
   a data race, which is an error in itself. So of these orders, only one is tried, except
@@ -246,7 +249,7 @@ the bug
 - **Logs** that go to the terminal or nowhere cost little, as nobody in the program sees their
   text. If a handler of `log/slog` writes to a file or a buffer, each line takes longer.
 - **Times of files** can be a little before a time that the program read earlier, as on a real
-  Linux, where they come from a clock that moves only every few milliseconds.
+  disk, where they come from a clock that moves only every few milliseconds.
 - **Deadlines of contexts** make a check much slower if several contexts with
   timeouts are nested, so they are kept only if the program calls `Deadline` or
   `WithDeadline`.
@@ -291,9 +294,9 @@ the bug
 - **Signals** that the program asks for with `signal.Notify` can arrive at any moment, and
   more than once. So a program that waits for Ctrl+C is not stuck, and a check finds what
   goes wrong if it comes early. One that nobody asked for never arrives.
-- **Terminals:** programs run without one, as in CI. On Linux, asking the system whether
+- **Terminals:** programs run without one, as in CI. Asking the system whether
   `os.Stdin`, `os.Stdout` or `os.Stderr` is a terminal fails. Other calls of the system
-  are not supported. To check such code on Windows or macOS, set `GOOS=linux`.
+  are not supported.
 - **Copying** a value that has a `sync.Mutex` or the like in it is supported only
   where `go vet` allows it: when the value is new.
 - **The text of a pointer** is another one each time a Go program runs, so a check stops
@@ -333,6 +336,10 @@ To run the tests, put `tla2tools.jar` in `.tools/` and run:
 ```shell
 go test ./...
 ```
+
+Many tests compare a model with the same program on Linux. On other systems, they need a
+program `go_linux_amd64_exec` that runs one for Linux, for example in WSL or Docker. See
+`go help run`.
 
 Install [pre-commit](https://pre-commit.com) and turn on the hooks, which run
 `go fmt`, `go mod tidy` and `golangci-lint` before each commit:

@@ -31,8 +31,7 @@ func (p *Package) describeSystem(gen *generator) {
 		p.writeTable(out, "signals", "signalText", `"signal " + itoa(num)`)
 	}
 
-	p.writeTable(out, "errors", "errnoText", "systemText(num)")
-	fmt.Fprintf(out, "const windowsOnly = %s\n", p.systemNumber("EWINDOWS"))
+	p.writeTable(out, "errors", "errnoText", `"errno " + itoa(num)`)
 }
 
 // writeTable writes a function called name that returns the text in table for a number, or else
@@ -54,26 +53,13 @@ func (p *Package) writeTable(out *strings.Builder, table, name, other string) {
 	fmt.Fprintf(out, "\t}\n\treturn %s\n}\n\n", other)
 }
 
-// numberOf returns the number that key, an index of a table, stands for. On Windows, that is
-// the name of an error minus where the table starts.
+// numberOf returns the number that key, an index of a table, stands for.
 func (p *Package) numberOf(key ast.Expr) string {
-	switch key := key.(type) {
-	case *ast.BasicLit:
-		return key.Value
-	case *ast.BinaryExpr:
-		return p.systemNumber(as[ast.Ident](key.X).Name)
-	default:
-		return p.systemNumber(as[ast.Ident](key).Name)
+	if number, ok := key.(*ast.BasicLit); ok {
+		return number.Value
 	}
-}
 
-// systemNumber returns the value of a constant of package syscall, or 0 if this system does not
-// have that.
-func (p *Package) systemNumber(name string) string {
-	number, ok := p.graph[pathSyscall].Types.Scope().Lookup(name).(*types.Const)
-	if !ok {
-		return "0"
-	}
+	number := as[types.Const](p.graph[pathSyscall].Types.Scope().Lookup(as[ast.Ident](key).Name))
 
 	return constant.ToInt(number.Val()).ExactString()
 }

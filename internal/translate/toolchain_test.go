@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -185,5 +186,42 @@ func TestFindsTagged(t *testing.T) {
 	found, err := translate.Find(t.Context(), []string{dir + "/..."})
 	if err != nil || len(found) != 1 {
 		t.Errorf("found %v, %v, want one package", found, err)
+	}
+}
+
+// TestSystem checks that code is read as on Linux, and that nobody can choose another system
+// and believe that it was checked.
+func TestSystem(t *testing.T) {
+	const program = `package p
+
+//tla:model
+func model() { if !linux { panic("others") } }
+`
+
+	others := map[string]string{
+		"p_linux.go":   "package p\n\nconst linux = true\n",
+		"p_windows.go": "package p\n\nconst linux = false\n",
+		"p_darwin.go":  "package p\n\nconst linux = false\n",
+	}
+
+	t.Setenv("GOOS", "")
+	load(t, program, others)
+	t.Setenv("GOOS", "linux")
+	load(t, program, others)
+
+	dir := write(t, program, others)
+
+	for _, chosen := range []string{"windows", "darwin"} {
+		t.Setenv("GOOS", chosen)
+
+		_, err := translate.Load(t.Context(), dir)
+		if err == nil || !strings.Contains(err.Error(), "only code for Linux") {
+			t.Errorf("loading for %s: got %v", chosen, err)
+		}
+
+		_, err = translate.Find(t.Context(), []string{dir + "/..."})
+		if err == nil || !strings.Contains(err.Error(), "only code for Linux") {
+			t.Errorf("finding for %s: got %v", chosen, err)
+		}
 	}
 }

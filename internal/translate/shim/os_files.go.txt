@@ -20,8 +20,8 @@ type node struct {
 	changed time.Time // only if keepsTimes
 }
 
-// The paths of what is on the disk, without a volume and with slashes, so the root is empty.
-var paths = []string{"", temporary()}
+// The paths of what is on the disk, so the root is empty.
+var paths = []string{"", "/tmp"}
 var nodes = []*node{{mode: os.ModeDir | 0o755}, {mode: os.ModeDir | 0o777}}
 
 // keepsTimes reports whether the disk knows when files were changed. It does if anything calls
@@ -46,8 +46,7 @@ var lastChange = timeAt(0, 0)
 // changeTime returns the time for a change that is made now. Steps call it before they do
 // anything else, as they start with the choice of a moment.
 //
-// Unless on Windows, the times of files come from a clock that only moves every few
-// milliseconds, so the time of a change can be before one that the program read earlier. But it
+// The times of files come from a clock that only moves every few milliseconds, so the time of a change can be before one that the program read earlier. But it
 // is never before that of an earlier change.
 func changeTime() time.Time {
 	if !keepsTimes() {
@@ -55,7 +54,7 @@ func changeTime() time.Time {
 	}
 	before := clock()
 	now := timeAt(0, readClock(true))
-	if !isWindows && offset(now) == before {
+	if offset(now) == before {
 		now = later(now, -1)
 	}
 	if offset(now) < offset(lastChange) {
@@ -69,13 +68,6 @@ func (n *node) touch(now time.Time) {
 	if keepsTimes() {
 		n.changed, lastChange = now, now
 	}
-}
-
-func temporary() string {
-	if isWindows {
-		return "/Windows"
-	}
-	return "/tmp"
 }
 
 // file is what the copies of an os.File share.
@@ -93,49 +85,9 @@ const access = os.O_RDONLY | os.O_WRONLY | os.O_RDWR
 func (f *file) reads() bool  { return f.flag&access != os.O_WRONLY }
 func (f *file) writes() bool { return f.flag&access != os.O_RDONLY }
 
-// number returns the number of an error, which is another one on Windows.
-func number(unix, windows syscall.Errno) syscall.Errno {
-	if isWindows {
-		return windows
-	}
-	return unix
-}
-
-const (
-	windowsFunction  = 1
-	windowsNoFile    = 2
-	windowsNoPath    = 3
-	windowsDenied    = 5
-	windowsHandle    = 6
-	windowsExists    = 80
-	windowsParameter = 87
-	windowsSeek      = 131
-	windowsDirectory = 267
-)
-
-// samePath reports whether two paths are the same, which on Windows does not depend on case.
-func samePath(a, b string) bool {
-	if a == b || !isWindows || len(a) != len(b) {
-		return a == b
-	}
-	for i := 0; i < len(a); i++ {
-		if lower(a[i]) != lower(b[i]) {
-			return false
-		}
-	}
-	return true
-}
-
-func lower(char byte) byte {
-	if 'A' <= char && char <= 'Z' {
-		return char + 'a' - 'A'
-	}
-	return char
-}
-
 func find(path string) *node {
 	for i, other := range paths {
-		if samePath(path, other) {
+		if path == other {
 			return nodes[i]
 		}
 	}
@@ -153,9 +105,6 @@ func parent(path string) string {
 
 // base returns what filepath.Base does, for names of files that exist.
 func base(name string) string {
-	if isWindows && len(name) > 1 && name[1] == ':' {
-		name = name[2:]
-	}
 	end := len(name)
 	for end > 0 && IsPathSeparator(name[end-1]) {
 		end--
@@ -164,7 +113,7 @@ func base(name string) string {
 		if name == "" {
 			return "."
 		}
-		return string(rune(os.PathSeparator))
+		return "/"
 	}
 	start := end
 	for start > 0 && !IsPathSeparator(name[start-1]) {
@@ -176,20 +125,14 @@ func base(name string) string {
 // place returns the path of name on the disk, and whether that ends as only names of directories do.
 func place(name string) (path string, directory bool, err syscall.Errno) {
 	if name == "" {
-		return "", false, number(syscall.ENOENT, windowsNoFile)
+		return "", false, syscall.ENOENT
 	}
 	for i := 0; i < len(name); i++ {
 		if name[i] == 0 {
 			return "", false, syscall.EINVAL
 		}
 	}
-	if isWindows && len(name) > 1 && name[1] == ':' {
-		if name[0] != 'C' && name[0] != 'c' {
-			return "", false, windowsNoPath
-		}
-		name = name[2:]
-	}
-	start, named := 0, isWindows // whether the last part is a name, as the others are directories
+	start, named := 0, false // whether the last part is a name, as the others are directories
 	for end := 0; end <= len(name); end++ {
 		if end < len(name) && !IsPathSeparator(name[end]) {
 			continue
@@ -200,11 +143,9 @@ func place(name string) (path string, directory bool, err syscall.Errno) {
 		if part == "" {
 			continue
 		}
-		named = isWindows || part != "." && part != ".."
-		if !isWindows { // Windows only looks at what is left at the end
-			if err := enter(path); err != 0 {
-				return "", false, err
-			}
+		named = part != "." && part != ".."
+		if err := enter(path); err != 0 {
+			return "", false, err
 		}
 		switch part {
 		case ".":
@@ -225,9 +166,9 @@ func enter(path string) syscall.Errno {
 	dir := find(path)
 	switch {
 	case dir == nil:
-		return number(syscall.ENOENT, windowsNoPath)
+		return syscall.ENOENT
 	case dir.mode&os.ModeDir == 0:
-		return number(syscall.ENOTDIR, windowsNoPath)
+		return syscall.ENOTDIR
 	}
 	return 0
 }
@@ -236,7 +177,7 @@ func isTerminal(name string) bool {
 	return name == "/dev/stdin" || name == "/dev/stdout" || name == "/dev/stderr"
 }
 
-func isNull(name string) bool { return samePath(name, os.DevNull) }
+func isNull(name string) bool { return name == os.DevNull }
 
 // lookUp returns what is on the disk at name.
 func lookUp(name string) (*node, syscall.Errno) {
@@ -250,9 +191,9 @@ func lookUp(name string) (*node, syscall.Errno) {
 	found := find(path)
 	switch {
 	case found == nil:
-		return nil, number(syscall.ENOENT, windowsNoFile)
+		return nil, syscall.ENOENT
 	case directory && found.mode&os.ModeDir == 0:
-		return nil, number(syscall.ENOTDIR, windowsDirectory)
+		return nil, syscall.ENOTDIR
 	}
 	return found, 0
 }
@@ -267,22 +208,13 @@ func atomicStat(name string) (node, syscall.Errno, *node) {
 
 // allowed reports whether the program, which owns all files, can use one in this way.
 func allowed(mode os.FileMode, flag int) bool {
-	if isWindows {
-		return mode&0o200 != 0 || flag&access == os.O_RDONLY
-	}
 	return (mode&0o400 != 0 || flag&access == os.O_WRONLY) && (mode&0o200 != 0 || flag&access == os.O_RDONLY)
 }
 
 // newMode returns the mode of a new file.
 func newMode(perm os.FileMode) os.FileMode {
 	const mask = 0o022
-	switch {
-	case !isWindows:
-		return perm & os.ModePerm &^ mask
-	case perm&0o200 == 0:
-		return 0o444
-	}
-	return 0o666
+	return perm & os.ModePerm &^ mask
 }
 
 // atomicOpen opens the file called name. The size of the file is there too.
@@ -294,23 +226,20 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 	if isNull(name) {
 		return &file{name: name, node: &node{}, flag: flag}, 0, 0
 	}
-	if !isWindows && isTerminal(name) {
+	if isTerminal(name) {
 		return &file{name: name, flag: flag}, 0, 0
 	}
 	path, directory, err := place(name)
 	if err != 0 {
 		return nil, 0, err
 	}
-	if directory && !isWindows && flag&os.O_CREATE != 0 {
+	if directory && flag&os.O_CREATE != 0 {
 		return nil, 0, syscall.EISDIR
 	}
 	found := find(path)
 	if found == nil {
-		switch {
-		case flag&os.O_CREATE == 0:
-			return nil, 0, number(syscall.ENOENT, windowsNoFile)
-		case directory:
-			return nil, 0, windowsDirectory
+		if flag&os.O_CREATE == 0 {
+			return nil, 0, syscall.ENOENT
 		}
 		found = &node{mode: newMode(perm)}
 		found.touch(now)
@@ -320,17 +249,17 @@ func atomicOpen(name string, flag int, perm os.FileMode) (f *file, size int, err
 	isDir := found.mode&os.ModeDir != 0
 	switch {
 	case directory && !isDir:
-		return nil, 0, number(syscall.ENOTDIR, windowsDirectory)
+		return nil, 0, syscall.ENOTDIR
 	case flag&(os.O_CREATE|os.O_EXCL) == os.O_CREATE|os.O_EXCL:
-		return nil, 0, number(syscall.EEXIST, windowsExists)
+		return nil, 0, syscall.EEXIST
 	case isDir && (flag&access != os.O_RDONLY || flag&os.O_CREATE != 0):
 		return nil, 0, syscall.EISDIR
 	case !isDir && !allowed(found.mode, flag):
-		return nil, 0, number(syscall.EACCES, windowsDenied)
+		return nil, 0, syscall.EACCES
 	}
 	if flag&os.O_TRUNC != 0 && !isDir {
-		if isWindows && flag&access == os.O_RDONLY || !allowed(found.mode, os.O_WRONLY) {
-			return nil, 0, number(syscall.EACCES, windowsDenied)
+		if !allowed(found.mode, os.O_WRONLY) {
+			return nil, 0, syscall.EACCES
 		}
 		found.text = ""
 		found.touch(now)
@@ -398,9 +327,9 @@ func atomicRead(f *file, at, limit int) (text string, code int) {
 	}
 	switch {
 	case f.node.mode&os.ModeDir != 0:
-		return "", int(number(syscall.EISDIR, windowsFunction))
+		return "", int(syscall.EISDIR)
 	case !f.reads():
-		return "", int(number(syscall.EBADF, windowsDenied))
+		return "", int(syscall.EBADF)
 	}
 	all, start := f.node.text, at
 	if at < 0 {
@@ -482,7 +411,7 @@ func atomicWrite(f *file, at int, text string) (code int) {
 	case f.closed:
 		return isClosed
 	case !f.writes():
-		return int(number(syscall.EBADF, windowsDenied))
+		return int(syscall.EBADF)
 	case text == "" || f.node.mode == 0 && isNull(f.name):
 		return noErrors
 	}
@@ -575,11 +504,11 @@ func atomicSeek(f *file, offset, whence int) (at, code int) {
 		offset += f.at
 	case whence == 2:
 		offset += len(f.node.text)
-	case whence != 0 && !isWindows:
+	case whence != 0:
 		return 0, int(syscall.EINVAL)
 	}
 	if offset < 0 {
-		return 0, int(number(syscall.EINVAL, windowsSeek))
+		return 0, int(syscall.EINVAL)
 	}
 	f.at = offset
 	return offset, noErrors
@@ -606,9 +535,9 @@ func atomicTruncate(f *file, size int) (code int) {
 	case f.closed:
 		return isClosed
 	case !f.writes():
-		return int(number(syscall.EINVAL, windowsDenied))
+		return int(syscall.EINVAL)
 	case size < 0:
-		return int(number(syscall.EINVAL, windowsParameter))
+		return int(syscall.EINVAL)
 	}
 	return cut(f.node, size, now)
 }
@@ -655,13 +584,6 @@ func Truncate(name string, size int64) error {
 	if isNull(name) {
 		noPlace()
 	}
-	if isWindows {
-		f, err := OpenFile(name, os.O_WRONLY, 0o666)
-		if err != nil {
-			return err
-		}
-		return File_Truncate(f, size)
-	}
 	if err := atomicTruncatePath(name, int(size)); err != 0 {
 		return failed("truncate", name, err)
 	}
@@ -669,11 +591,8 @@ func Truncate(name string, size int64) error {
 }
 
 func atomicSync(f *file) (code int) {
-	switch {
-	case f.closed:
+	if f.closed {
 		return isClosed
-	case isWindows && !f.writes():
-		return windowsDenied
 	}
 	return noErrors
 }
@@ -848,9 +767,6 @@ func Chtimes(name string, atime time.Time, mtime time.Time) error {
 		noPlace()
 	}
 	if err := atomicChtimes(name, mtime); err != 0 {
-		if isWindows && name == "" {
-			err = windowsNoPath
-		}
 		return failed("chtimes", name, err)
 	}
 	return nil
@@ -892,11 +808,9 @@ func infoOf(name string, is node, at *node) os.FileInfo {
 	switch {
 	case isNull(name):
 		mode, at = os.ModeDevice|os.ModeCharDevice|0o666, nil
-	case isWindows && mode&os.ModeDir != 0:
-		mode = os.ModeDir | 0o777
 	}
 	size := len(is.text)
-	if mode&os.ModeDir != 0 && !isWindows {
+	if mode&os.ModeDir != 0 {
 		size = 4096
 	}
 	return &fileStat{base(name), size, mode, at, is.changed}
@@ -906,23 +820,6 @@ func stat(op, name string) (os.FileInfo, error) {
 	is, err, at := atomicStat(name)
 	if err == 0 {
 		return infoOf(name, is, at), nil
-	}
-	if isWindows {
-		switch {
-		case name == "" || err == syscall.EINVAL:
-			if name == "" {
-				err = windowsNoPath
-			}
-			if op == "stat" {
-				op = "Stat"
-			} else {
-				op = "Lstat"
-			}
-		case err == windowsDirectory:
-			op = "CreateFile"
-		default:
-			op = "GetFileAttributesEx"
-		}
 	}
 	return nil, failed(op, name, err)
 }
@@ -945,9 +842,6 @@ func File_Stat(f *os.File) (os.FileInfo, error) {
 	}
 	is, closed := atomicFileStat(own)
 	if closed {
-		if isWindows {
-			return nil, failed("GetFileType", own.name, syscall.Errno(windowsHandle))
-		}
 		return nil, errorOf(own, "stat", isClosed)
 	}
 	return infoOf(own.name, is, own.node), nil

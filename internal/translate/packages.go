@@ -28,6 +28,7 @@ type graph map[string]*packages.Package
 func (p *Package) list(tags string) error {
 	cfg := new(packages.Config)
 	cfg.Dir = p.dir
+	cfg.Env = environment()
 	cfg.BuildFlags = buildFlags(tags)
 	cfg.Mode = packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedImports |
 		packages.NeedEmbedFiles |

@@ -19,7 +19,7 @@ import (
 // Some standard packages are replaced, in models, by simpler ones written in
 // the Go that this package supports. They are translated like any other code.
 
-//go:embed shim/*.go.txt shim/os/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/internal/syscall/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
+//go:embed shim/*.go.txt shim/os/*.go.txt shim/log/*.go.txt shim/runtime/*.go.txt shim/unicode/*.go.txt shim/internal/*.go.txt shim/encoding/*.go.txt shim/math/*.go.txt shim/math/rand/*.go.txt shim/crypto/*.go.txt shim/crypto/internal/*.go.txt shim/crypto/internal/boring/*.go.txt
 var shimFiles embed.FS
 
 const shimPath = "tla-go/"
@@ -35,12 +35,7 @@ func (p *Package) addShims(imports map[string]*types.Package, gen *generator) er
 			continue
 		}
 
-		name := path
-		if path == pathSyscall && original.Scope().Lookup("TCGETS") == nil {
-			name = "syscall_other"
-		}
-
-		files, err := p.parseShim(path, name, gen)
+		files, err := p.parseShim(path, gen)
 		if err != nil {
 			return err
 		}
@@ -131,8 +126,8 @@ func structIn(pkg *types.Package, name string) *types.Struct {
 }
 
 // parseShim returns the files of the replacement of the package at path.
-func (p *Package) parseShim(path, name string, gen *generator) ([]*ast.File, error) {
-	names := []string{name}
+func (p *Package) parseShim(path string, gen *generator) ([]*ast.File, error) {
+	names := []string{path}
 	if path == pathTime {
 		names = append(names, "time_text")
 	}
@@ -523,7 +518,7 @@ func shimmed() []string {
 	return append(selfContained(),
 		pathErrors, pathOS, pathLog, pathSlog, pathReflect, pathCrypto, pathSyscall, pathSync, pathTime,
 		pathRuntime, pathDebug, pathSignal, pathContext, pathUnique, pathPoll,
-		pathWindows, pathEmbed)
+		pathEmbed)
 }
 
 // shimmedInPart returns those of which only some functions are replaced. The others

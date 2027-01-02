@@ -1,5 +1,0 @@
-// Package windows stands in for a part of the internal package in models: for what package net
-// calls when it is initialized.
-package windows
-
-func GetSystemDirectory() string { return "C:\\Windows\\System32" }

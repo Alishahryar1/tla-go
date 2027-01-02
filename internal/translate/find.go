@@ -51,6 +51,7 @@ func findAll(ctx context.Context, pattern string) ([]string, error) {
 	cfg := new(packages.Config)
 	cfg.Mode = packages.NeedName | packages.NeedFiles
 	cfg.Tests = true
+	cfg.Env = environment()
 
 	// The directory may be in another module than the current one.
 	if root, below := strings.CutSuffix(filepath.ToSlash(pattern), allBelow); below && isDir(root) {

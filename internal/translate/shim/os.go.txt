@@ -28,77 +28,46 @@ func asFile(f *File) *os.File
 func fileOf(f *os.File) *File
 
 // Args has only the name of the program. Models set it if they need more.
-var Args = []string{program()}
+var Args = []string{program}
 
-func program() string {
-	if isWindows {
-		return `C:\program.exe`
-	}
-	return "/program"
-}
+const program = "/program"
 
-func Executable() (string, error) { return program(), nil }
+func Executable() (string, error) { return program, nil }
 
 func Hostname() (name string, err error) { return "localhost", nil }
 
-func IsPathSeparator(c uint8) bool { return c == '/' || isWindows && c == '\\' }
+func IsPathSeparator(c uint8) bool { return c == '/' }
 
 func Exit(code int) { errors.Exit(code) }
 
-const isWindows = os.PathSeparator == '\\'
-
 // Getwd returns the root, as models have no other directories.
-func Getwd() (dir string, err error) {
-	if isWindows {
-		return `C:\`, nil
-	}
-	return "/", nil
-}
+func Getwd() (dir string, err error) { return "/", nil }
 
 func TempDir() string {
-	if !isWindows {
-		return firstSet("TMPDIR", "", "", "/tmp")
+	if dir := Getenv("TMPDIR"); dir != "" {
+		return dir
 	}
-	return firstSet("TMP", "TEMP", "USERPROFILE", `C:\Windows`)
-}
-
-// firstSet returns the value of the first of the variables that has one, or else none.
-func firstSet(first, second, third, none string) string {
-	for _, key := range [...]string{first, second, third} {
-		if value := Getenv(key); value != "" {
-			return value
-		}
-	}
-	return none
+	return "/tmp"
 }
 
 func UserHomeDir() (string, error) {
-	key, shown := "HOME", "$HOME"
-	if isWindows {
-		key, shown = "USERPROFILE", "%userprofile%"
-	}
-	if dir := Getenv(key); dir != "" {
+	if dir := Getenv("HOME"); dir != "" {
 		return dir, nil
 	}
-	return "", errors.New(shown + " is not defined")
+	return "", errors.New("$HOME is not defined")
 }
 
 // The program and the one that started it are the first two.
 func Getpid() int  { return 2 }
 func Getppid() int { return 1 }
 
-// The user is not root, and has the same number as its group. Windows has no numbers for them.
-func Getuid() int  { return user() }
-func Geteuid() int { return user() }
-func Getgid() int  { return user() }
-func Getegid() int { return user() }
+// The user is not root, and has the same number as its group.
+func Getuid() int  { return user }
+func Geteuid() int { return user }
+func Getgid() int  { return user }
+func Getegid() int { return user }
 
-func user() int {
-	if isWindows {
-		return -1
-	}
-	return 1000
-}
+const user = 1000
 
 // environment has a text such as "KEY=value" for each variable, in the order in which they
 // were set. The program starts without any.
