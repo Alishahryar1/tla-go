@@ -1,0 +1,39 @@
+Functions without a body that a directive links to others.
+
+-- header --
+package p
+
+import "p/link"
+
+-- link/link.go --
+package link
+
+import (
+	_ "p/hidden"
+	_ "unsafe"
+)
+
+//go:linkname Count p/hidden.count
+func Count() int
+
+//go:linkname First p/hidden.first
+func First(n *int) int
+-- link/link.s --
+-- hidden/hidden.go --
+package hidden
+
+import "unsafe"
+
+var calls int
+
+func count() int { calls++; return calls }
+
+func first(n unsafe.Pointer) int { return *(*int)(n) }
+-- race --
+//want data race: hidden.calls
+//tla:model
+func model() { go link.Count(); link.Count() }
+-- other types --
+//want unsupported: calling p/link.First, which has no model
+//tla:model
+func model() { link.First(new(int)) }
