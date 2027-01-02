@@ -118,6 +118,9 @@ Models have to be outside of `_test.go` files.
 The exit status is 0 if there are no violations, 1 if there is one, and 2 if
 something could not be checked.
 
+Java uses up to a quarter of the computer's memory. If that is too little for a large model, set the
+environment variable `JDK_JAVA_OPTIONS` to `-Xmx8g`, for example.
+
 ## In CI
 
 This workflow for GitHub Actions checks all packages that have models, and shows what is

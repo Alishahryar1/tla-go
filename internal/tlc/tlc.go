@@ -186,6 +186,14 @@ func runIn(ctx context.Context, meta, dir string, cmd command, out *output) (*an
 	return said, nil
 }
 
+// ErrMemory means that Java did not have enough memory for TLC.
+var ErrMemory = errors.New("java ran out of memory; to let it use 8 GB, for example, " +
+	"set the environment variable JDK_JAVA_OPTIONS to -Xmx8g")
+
+// NoMemory is what Java says if it ran out of memory. In some cases, TLC goes on after that, for
+// example without a trace, so its exit code does not tell.
+const NoMemory = "Java heap space"
+
 // result returns what the answer means. The error is an *Error if TLC failed.
 func (a *answer) result() (*Result, error) {
 	result, ok := parse(a.Output, a.Code)
@@ -198,6 +206,10 @@ func (a *answer) result() (*Result, error) {
 	}
 
 	trace, err := readTrace(a.Trace)
+	if err != nil && strings.Contains(a.Output, NoMemory) {
+		return nil, ErrMemory
+	}
+
 	if err != nil {
 		return nil, fmt.Errorf("reading TLC's trace: %w", err)
 	}
