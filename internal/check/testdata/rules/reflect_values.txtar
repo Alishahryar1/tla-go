@@ -86,9 +86,10 @@ func model() { reflect.ValueOf(func() {}).Call(nil) }
 //tla:model
 func model() { reflect.ValueOf(word("a")).MethodByName("String") }
 -- a generic function --
-//want unsupported: calling reflect.TypeAssert[string]
+//want unsupported: reflect.TypeAssert with a type that may depend on a type parameter
+func holds[T any](v reflect.Value) bool { _, ok := reflect.TypeAssert[T](v); return ok }
 //tla:model
-func model() { if _, ok := reflect.TypeAssert[string](reflect.ValueOf(1)); ok { x = 5 } }
+func model() { if holds[string](reflect.ValueOf(1)) { x = 5 } }
 -- in an invariant --
 //want invariant
 //tla:model

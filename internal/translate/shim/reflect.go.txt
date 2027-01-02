@@ -488,6 +488,20 @@ func Value_Interface(v reflect.Value) any {
 	return in(v).toAny()
 }
 
+// anyValue is for the functions for calls of TypeAssert, which are generated, see calls.go.
+type anyValue = reflect.Value
+
+// asserted returns what such a call looks at.
+func asserted(v reflect.Value) any {
+	if in(v).typ_ == nil {
+		panic(&reflect.ValueError{Method: "reflect.TypeAssert", Kind: reflect.Invalid})
+	}
+	if in(v).flag&readOnly != 0 {
+		panic("reflect.TypeAssert: cannot return value obtained from unexported field or method")
+	}
+	return in(v).toAny()
+}
+
 func Value_Addr(v reflect.Value) reflect.Value {
 	x := in(v)
 	if x.flag&inVar == 0 {
