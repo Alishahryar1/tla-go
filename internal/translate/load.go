@@ -236,6 +236,8 @@ func (p *Package) addSet(file *ast.File, pkg *packages.Package) {
 					p.set[variable] = directive
 					p.offered[variable] = words[1] == words[len(words)-1] // it names no other
 				}
+
+				p.addLink(pkg.PkgPath, words[1:])
 			case directive == "//go:embed":
 				p.addEmbedded(pkg, nextVariables(file, comment.Pos()), comment.Text[len(directive):])
 			}
