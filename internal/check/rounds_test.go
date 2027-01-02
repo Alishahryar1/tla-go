@@ -164,7 +164,7 @@ func TestGoesOnWhereStepsAreSplit(t *testing.T) {
 
 	how := translate.Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 	_, far := round(t, pkg, how)
 	how.GoOn(far)
@@ -265,7 +265,7 @@ func translations(t *testing.T, prog program, steps int) []*translate.Spec {
 
 	how := translate.Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	var all []*translate.Spec

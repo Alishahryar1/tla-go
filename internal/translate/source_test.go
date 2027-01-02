@@ -14,7 +14,7 @@ func TestTranslatesWithoutGo(t *testing.T) {
 
 	opts := translate.Options{
 		Wide: false, Steps: steps, Around: nil, Others: nil, Ran: nil, Known: nil,
-		Unset: nil, Limits: nil, EveryOrder: false,
+		Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 	}
 
 	pkg := load(t, `package p

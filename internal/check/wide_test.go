@@ -39,7 +39,7 @@ func TestWideOnlyIfNeeded(t *testing.T) {
 
 			opts := translate.Options{
 				Wide: false, Steps: math.MaxInt, Around: nil, Others: nil, Ran: nil, Known: nil,
-				Unset: nil, Limits: nil, EveryOrder: false,
+				Unset: nil, Limits: nil, Ordered: nil, EveryOrder: false,
 			}
 
 			spec, err := pkg.Translate(t.Context(), pkg.Models[0], opts)

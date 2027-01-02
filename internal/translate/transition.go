@@ -193,6 +193,9 @@ func (t *transition) runWhole() bool {
 	case t.Op.isOneOf(MapGet, MapSet, MapLen, MapDelete, MapClear, MapClone, MapNext, SyncMapNext):
 		if next, ok := t.instr.(*ssa.Next); ok {
 			t.picks = t.c.picks(t.cur, next)
+			if t.c.oneOrder(next) != nil {
+				t.picks = "OnePick(" + t.picks + ")"
+			}
 		}
 
 		text, access := t.c.useMap(t.cur, t.instr, "pick")

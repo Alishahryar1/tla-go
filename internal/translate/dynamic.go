@@ -30,7 +30,8 @@ const (
 
 // usage is what a model uses.
 type usage struct {
-	timeUp func() error // returns why the translation has to end early, if it has to
+	timeUp  func() error    // returns why the translation has to end early, if it has to
+	ordered map[string]bool // the places of loops over maps whose order matters
 
 	globals []*ssa.Global
 	numbers typeutil.Map // of types
@@ -528,6 +529,11 @@ func newUsage(opts Options) *usage {
 	uses.pointed = map[int]bool{}
 	uses.wide, uses.unset = opts.Wide, opts.Unset
 	uses.clock.addLimits(opts.Limits)
+	uses.ordered = map[string]bool{}
+
+	for _, loop := range opts.Ordered {
+		uses.ordered[loop] = true
+	}
 
 	return uses
 }

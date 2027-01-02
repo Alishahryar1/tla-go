@@ -238,7 +238,9 @@ the bug
   that does the same. Your own build tags count too, if `go env GOFLAGS` has them.
 - **Loops over maps** are checked for every order that Go allows, and an invariant
   must hold for all of them. That is fast for up to 7 entries, but an invariant
-  that loops over 9 can take a minute.
+  that loops over 9 can take a minute. If the order cannot matter, as in a loop that only
+  fills another map or adds up numbers, the size does not matter either. In a package with
+  invariants, that is so only for loops that run before the model starts.
 - **Time** is simulated. A timer or timeout can fire at any moment, whatever its
   length, so a check also finds what happens only when the machine is very slow.
   `time.Now` returns the same moment as before, one just after it, or one at or just
